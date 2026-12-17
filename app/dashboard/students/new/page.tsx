@@ -1,4 +1,5 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -111,7 +112,7 @@ export default function NewStudentPage() {
             href="/dashboard/students"
             className="text-xs text-teal-600 flex items-center gap-1 mb-1 hover:text-teal-700"
           >
-            <span className="material-symbols-outlined text-xs">arrow_back</span>
+            <Icon name="arrow_back" className="h-3.5 w-3.5" />
             Students
           </Link>
           <h1 className="text-xl font-semibold text-slate-900">Add Student</h1>
@@ -282,9 +283,9 @@ export default function NewStudentPage() {
             </Link>
             <Button type="submit" disabled={saving || dupCheck.exists}>
               {saving ? (
-                <span className="material-symbols-outlined text-lg animate-spin">progress_activity</span>
+                <Icon name="progress_activity" className="h-5 w-5 animate-spin" />
               ) : (
-                <span className="material-symbols-outlined text-lg">save</span>
+                <Icon name="save" className="h-5 w-5" />
               )}
               Save Student
             </Button>

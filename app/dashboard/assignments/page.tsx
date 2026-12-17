@@ -1,4 +1,5 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
 
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -54,10 +55,6 @@ export default function AssignmentsPage() {
     const map = new Map<string, string>();
     for (const s of staff) {
       if (s.email) map.set(s.email.trim().toLowerCase(), s.name || s.email);
-    }
-    map.delete("admin@school.local");
-    if (!map.has("teacher@school.local")) {
-      map.set("teacher@school.local", "Teacher login");
     }
     return Array.from(map, ([email, name]) => ({ email, name }));
   }, [staff]);
@@ -244,7 +241,7 @@ export default function AssignmentsPage() {
                               onClick={() => onRemove(a.id)}
                               className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose"
                             >
-                              <span className="material-symbols-outlined text-lg">person_remove</span>
+                              <Icon name="person_remove" className="h-5 w-5" />
                             </button>
                           )}
                         </td>
@@ -340,7 +337,7 @@ export default function AssignmentsPage() {
                             onClick={() => onRemove(a.id)}
                             className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose"
                           >
-                            <span className="material-symbols-outlined text-lg">person_remove</span>
+                            <Icon name="person_remove" className="h-5 w-5" />
                           </button>
                         </td>
                       </tr>

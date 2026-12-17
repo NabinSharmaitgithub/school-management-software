@@ -1,305 +1,295 @@
-'use client';
+"use client";
+
 /**
- * Login page = the upstream `demo.tsx` for the modern-animated-sign-in block,
- * wired to the real backend:
- * - submit → Firebase email sign-in (+ ensureUser) → /dashboard
- * - Google button → Firebase signInWithPopup (server-verified)
- * - forgot password → /forgot-password
- * Role chips were intentionally dropped (user decision): first-time
- * sign-ins default to the library's "Parent" role; existing users keep
- * their stored role.
+ * Sign-in only. Accounts are provisioned by the school administrator —
+ * there is deliberately no self-registration and no Google sign-up here:
+ * after Firebase authenticates, the account must already have a users/{email}
+ * profile with a recognised role, otherwise it is signed straight back out.
+ * (That is why the mockup's "Continue with Google" button is omitted: there
+ * is no existing Google flow to reuse, and adding one would need the same
+ * provisioned-only check wired and tested first.)
+ *
+ * Split-screen aurora / liquid-glass layout from the approved mockup; the
+ * brand panel is CSS-only (no imagery asset, no fabricated testimonial).
  */
-import { useState, ChangeEvent, FormEvent, ReactNode } from 'react';
-import { useRouter } from 'next/navigation';
-import Image from 'next/image';
-import { signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
+import { useState, type FormEvent } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { signInWithEmailAndPassword, signOut } from "firebase/auth";
+import {
+  ArrowRight,
+  BarChart3,
+  Eye,
+  EyeOff,
+  GraduationCap,
+  Landmark,
+  LoaderCircle,
+  LockKeyhole,
+  Mail,
+  ShieldCheck,
+  Users,
+} from "lucide-react";
+import { auth } from "@/lib/firebase";
+import { getUserByEmail } from "@/lib/data";
+import { Alert, FormField, Input, ThemeToggle } from "@/components/ui";
 
-import { Ripple, AuthTabs, TechOrbitDisplay } from '@/components/ui/modern-animated-sign-in';
-import { auth } from '@/lib/firebase';
-import { ensureUser } from '@/lib/data';
+const ROLES = ["Admin", "Teacher", "Student", "Parent"];
 
-type FormData = {
-  email: string;
-  password: string;
-};
-
-interface OrbitIcon {
-  component: () => ReactNode;
-  className: string;
-  duration?: number;
-  delay?: number;
-  radius?: number;
-  path?: boolean;
-  reverse?: boolean;
+function mapAuthError(code?: string): string {
+  if (code === "auth/invalid-credential" || code === "auth/user-not-found" || code === "auth/wrong-password")
+    return "Invalid email or password.";
+  if (code === "auth/invalid-email") return "Please enter a valid email address.";
+  if (code === "auth/user-disabled") return "This account has been disabled. Contact your school administrator.";
+  if (code === "auth/too-many-requests") return "Too many failed attempts. Please try again later.";
+  if (code === "auth/network-request-failed") return "Network error. Check your connection and try again.";
+  return "Sign-in failed. Please try again.";
 }
 
-const iconsArray: OrbitIcon[] = [
+const FEATURES = [
   {
-    component: () => (
-      <Image
-        width={30}
-        height={30}
-        src='https://cdn.21st.dev/assets/mirror/34/34826e5b3315daadf4fa15f723a3c1d5ba4a89277bfd94e22ac4d7d3d54338c5.svg'
-        alt='HTML5'
-        unoptimized
-      />
-    ),
-    className: 'size-[30px] border-none bg-transparent',
-    duration: 20,
-    delay: 20,
-    radius: 100,
-    path: false,
-    reverse: false,
+    icon: Users,
+    title: "Students, Teachers & Staff",
+    sub: "One secure record for everyone",
   },
   {
-    component: () => (
-      <Image
-        width={30}
-        height={30}
-        src='https://cdn.21st.dev/assets/mirror/36/36b7d94b657d571d3f94042acbf6a4c86a5301a222f83f4b4583ad2acf6e297d.svg'
-        alt='CSS3'
-        unoptimized
-      />
-    ),
-    className: 'size-[30px] border-none bg-transparent',
-    duration: 20,
-    delay: 10,
-    radius: 100,
-    path: false,
-    reverse: false,
+    icon: BarChart3,
+    title: "Fees, Attendance & Exams",
+    sub: "Real-time insights, less paperwork",
   },
   {
-    component: () => (
-      <Image
-        width={50}
-        height={50}
-        src='https://cdn.21st.dev/assets/mirror/c9/c9191199f4049920c2fc19035b8a6664f37f4689fcd9e8434e786097e78863f0.svg'
-        alt='TypeScript'
-        unoptimized
-      />
-    ),
-    className: 'size-[50px] border-none bg-transparent',
-    radius: 210,
-    duration: 20,
-    path: false,
-    reverse: false,
-  },
-  {
-    component: () => (
-      <Image
-        width={50}
-        height={50}
-        src='https://cdn.21st.dev/assets/mirror/06/0656ff65fc8eeacda5c78d7f9ffe91ec1eb919db64f56e0b7dcd460af4bbd36c.svg'
-        alt='JavaScript'
-        unoptimized
-      />
-    ),
-    className: 'size-[50px] border-none bg-transparent',
-    radius: 210,
-    duration: 20,
-    delay: 20,
-    path: false,
-    reverse: false,
-  },
-  {
-    component: () => (
-      <Image
-        width={50}
-        height={50}
-        src='https://cdn.21st.dev/assets/mirror/f8/f8cec54589553807eb603bcaf4e056aa090196211698b056542e3cc62a2f3448.svg'
-        alt='TailwindCSS'
-        unoptimized
-      />
-    ),
-    className: 'size-[30px] border-none bg-transparent',
-    duration: 20,
-    delay: 20,
-    radius: 150,
-    path: false,
-    reverse: true,
-  },
-  {
-    component: () => (
-      <Image
-        width={30}
-        height={30}
-        src='https://cdn.21st.dev/assets/mirror/d9/d9435c4ede7133b376c0173a80226bb3856729366707cd96e9a66e39448d0288.svg'
-        alt='Nextjs'
-        unoptimized
-      />
-    ),
-    className: 'size-[30px] border-none bg-transparent',
-    duration: 20,
-    delay: 10,
-    radius: 150,
-    path: false,
-    reverse: true,
-  },
-  {
-    component: () => (
-      <Image
-        width={50}
-        height={50}
-        src='https://cdn.21st.dev/assets/mirror/58/5825b649c8c04dec13ecf01d0182401bd0ec71789d2fa06224866d882cd1515f.svg'
-        alt='React'
-        unoptimized
-      />
-    ),
-    className: 'size-[50px] border-none bg-transparent',
-    radius: 270,
-    duration: 20,
-    path: false,
-    reverse: true,
-  },
-  {
-    component: () => (
-      <Image
-        width={50}
-        height={50}
-        src='https://cdn.21st.dev/assets/mirror/d3/d37c2bf1a1d4f10aeffb224e44da672cb8b9510f6e5a2e24b61758262995805e.svg'
-        alt='Figma'
-        unoptimized
-      />
-    ),
-    className: 'size-[50px] border-none bg-transparent',
-    radius: 270,
-    duration: 20,
-    delay: 60,
-    path: false,
-    reverse: true,
-  },
-  {
-    component: () => (
-      <Image
-        width={50}
-        height={50}
-        src='https://cdn.21st.dev/assets/mirror/71/717a57ea97bf7e86de721dab3e68afac66332a10676d5c9abce4ae6a5a9c9983.svg'
-        alt='Git'
-        unoptimized
-      />
-    ),
-    className: 'size-[50px] border-none bg-transparent',
-    radius: 320,
-    duration: 20,
-    delay: 20,
-    path: false,
-    reverse: false,
+    icon: Landmark,
+    title: "IEMIS-Ready Reports",
+    sub: "Compliant with CDC & CEHRD formats",
   },
 ];
 
 export default function LoginPage() {
   const router = useRouter();
-  const [formData, setFormData] = useState<FormData>({
-    email: '',
-    password: '',
-  });
-  const [error, setError] = useState('');
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const goToForgotPassword = (event: React.MouseEvent<HTMLButtonElement>) => {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    router.push('/forgot-password');
-  };
-
-  const handleInputChange = (event: ChangeEvent<HTMLInputElement>, name: keyof FormData) => {
-    const value = event.target.value;
-    setFormData((prevState) => ({ ...prevState, [name]: value }));
-  };
-
-  function mapAuthError(code?: string): string {
-    if (code === 'auth/invalid-credential') return 'Invalid email or password.';
-    if (code === 'auth/invalid-email') return 'Please enter a valid email address.';
-    if (code === 'auth/user-disabled') return 'This account has been disabled.';
-    if (code === 'auth/too-many-requests') return 'Too many failed attempts. Please try again later.';
-    if (code === 'auth/operation-not-allowed') return 'Google sign-in is not enabled for this project.';
-    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return '';
-    if (code === 'auth/unauthorized-domain') return 'This domain is not authorized for Google sign-in.';
-    return 'Sign-in failed. Please try again.';
+    setError("");
+    if (!auth) {
+      setError("Authentication service unavailable. Please try again later.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const trimmed = email.trim();
+      await signInWithEmailAndPassword(auth, trimmed, password);
+      // Provisioned accounts only: no profile / unknown role = no access,
+      // and never auto-create one here.
+      const profile = await getUserByEmail(trimmed).catch(() => null);
+      if (!profile || !ROLES.includes(profile.role)) {
+        await signOut(auth);
+        setError(
+          "This account has not been set up yet. Please contact your school administrator to activate your access."
+        );
+        return;
+      }
+      router.push("/dashboard");
+    } catch (err: unknown) {
+      setError(mapAuthError((err as { code?: string })?.code));
+    } finally {
+      setLoading(false);
+    }
   }
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setError('');
-    if (!auth) {
-      setError('Authentication service unavailable. Please try again.');
-      return;
-    }
-    setLoading(true);
-    try {
-      const email = formData.email.trim();
-      await signInWithEmailAndPassword(auth, email, formData.password);
-      await ensureUser(email); // first-time users default to the library role
-      router.push('/dashboard');
-    } catch (err: unknown) {
-      const code = (err as { code?: string })?.code;
-      setError(mapAuthError(code));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleGoogleSignIn = async () => {
-    setError('');
-    if (!auth) {
-      setError('Authentication service unavailable. Please try again.');
-      return;
-    }
-    setLoading(true);
-    try {
-      const result = await signInWithPopup(auth, new GoogleAuthProvider());
-      const email = result.user.email;
-      if (!email) throw { code: 'auth/user-not-found' };
-      await ensureUser(email);
-      router.push('/dashboard');
-    } catch (err: unknown) {
-      const code = (err as { code?: string })?.code;
-      setError(mapAuthError(code));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const formFields = {
-    header: 'Welcome back',
-    subHeader: 'Sign in to your account',
-    errorField: error || undefined,
-    fields: [
-      {
-        label: 'Email',
-        required: true,
-        type: 'email' as const,
-        placeholder: 'Enter your email address',
-        onChange: (event: ChangeEvent<HTMLInputElement>) => handleInputChange(event, 'email'),
-      },
-      {
-        label: 'Password',
-        required: true,
-        type: 'password' as const,
-        placeholder: 'Enter your password',
-        onChange: (event: ChangeEvent<HTMLInputElement>) => handleInputChange(event, 'password'),
-      },
-    ],
-    submitButton: loading ? 'Signing in…' : 'Sign in',
-    textVariantButton: 'Forgot password?',
-  };
-
   return (
-    <main className='flex max-lg:justify-center bg-white text-foreground'>
-      {/* Left Side */}
-      <span className='relative flex flex-col justify-center w-1/2 max-lg:hidden'>
-        <Ripple mainCircleSize={100} />
-        <TechOrbitDisplay text='Academix' iconsArray={iconsArray} />
-      </span>
+    <main id="main-content" className="aurora-surface grid min-h-dvh lg:grid-cols-2">
+      {/* Brand panel — aurora gradient, CSS only */}
+      <section className="aurora-hero relative hidden overflow-hidden p-10 lg:flex lg:flex-col xl:p-14">
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+          <div className="absolute -right-28 -top-28 h-96 w-96 rounded-full border border-white/15" />
+          <div className="absolute -right-16 -top-16 h-64 w-64 rounded-full border border-white/10" />
+          <div className="absolute -bottom-40 -left-24 h-[28rem] w-[28rem] rounded-full bg-teal-300/15 blur-3xl" />
+          <div className="absolute bottom-24 right-10 h-40 w-40 rounded-full bg-amber-200/15 blur-3xl" />
+        </div>
+        <div className="relative flex items-center gap-3">
+          <span className="glass-on-dark grid h-12 w-12 place-items-center rounded-2xl">
+            <GraduationCap className="h-7 w-7" aria-hidden="true" />
+          </span>
+          <span>
+            <span className="block text-xl font-bold leading-tight tracking-tight">Academix</span>
+            <span className="block text-sm text-teal-50/85">School Management, Simplified.</span>
+          </span>
+        </div>
 
-      {/* Right Side */}
-      <span className='w-1/2 h-[100dvh] flex flex-col justify-center items-center max-lg:w-full max-lg:px-[10%]'>
-        <AuthTabs
-          formFields={formFields}
-          goTo={goToForgotPassword}
-          handleSubmit={handleSubmit}
-          onGoogleClick={handleGoogleSignIn}
-        />
-      </span>
+        <div className="relative my-auto max-w-lg py-12">
+          <h2 className="text-5xl font-bold leading-[1.08] tracking-tight">
+            Run your{" "}
+            <span className="underline decoration-teal-300 decoration-4 underline-offset-8">
+              whole school
+            </span>{" "}
+            from one place
+          </h2>
+          <p className="mt-5 max-w-md text-[15px] leading-relaxed text-teal-50/90">
+            Admissions to results, fees to family communication — designed for
+            Nepali schools.
+          </p>
+          <ul className="mt-9 space-y-3">
+            {FEATURES.map(({ icon: Icon, title, sub }) => (
+              <li
+                key={title}
+                className="glass-on-dark flex items-center gap-3.5 rounded-3xl px-4 py-3.5"
+              >
+                <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white/15" aria-hidden="true">
+                  <Icon className="h-5 w-5" />
+                </span>
+                <span>
+                  <span className="block text-[15px] font-semibold">{title}</span>
+                  <span className="block text-sm text-teal-50/85">{sub}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <p className="glass-on-dark relative flex items-start gap-3 rounded-3xl px-4 py-3.5 text-sm leading-relaxed text-teal-50/95">
+          <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+          <span>
+            <strong className="font-semibold text-white">Provisioned accounts only.</strong>{" "}
+            Admins, teachers, students and parents sign in with the account their
+            school created for them — there is no public sign-up.
+          </span>
+        </p>
+      </section>
+
+      {/* Sign-in panel */}
+      <section className="relative flex flex-col px-4 py-5 sm:px-8 sm:py-6">
+        <div className="flex items-center justify-between">
+          <span className="flex items-center gap-2.5 font-bold tracking-tight text-on-surface lg:invisible">
+            <span className="btn-gradient grid h-10 w-10 place-items-center rounded-2xl">
+              <GraduationCap className="h-6 w-6" aria-hidden="true" />
+            </span>
+            Academix
+          </span>
+          <ThemeToggle />
+        </div>
+
+        <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center py-8">
+          {/* Compact brand line for small screens (hero panel is desktop-only) */}
+          <p className="mb-4 text-center text-sm font-medium text-on-surface-v2 lg:hidden">
+            Run your whole school from one place
+          </p>
+
+          <div className="glass-card p-6 sm:p-8">
+            <h1 className="text-3xl font-bold tracking-tight text-on-surface">Welcome back</h1>
+            <p className="mt-2 text-sm text-muted">
+              Sign in with the account your school administrator gave you.
+            </p>
+
+            <form onSubmit={handleSubmit} className="mt-7 space-y-4" noValidate={false}>
+              {error && <Alert message={error} type="error" />}
+              <FormField label="Email" htmlFor="login-email" required>
+                <div className="relative">
+                  <Mail
+                    className="pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-muted"
+                    aria-hidden="true"
+                  />
+                  <Input
+                    id="login-email"
+                    type="email"
+                    name="email"
+                    autoComplete="email"
+                    required
+                    placeholder="you@school.edu.np"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="glass-inset !rounded-2xl pl-10"
+                  />
+                </div>
+              </FormField>
+              <FormField label="Password" htmlFor="login-password" required>
+                <div className="relative">
+                  <LockKeyhole
+                    className="pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-muted"
+                    aria-hidden="true"
+                  />
+                  <Input
+                    id="login-password"
+                    type={showPassword ? "text" : "password"}
+                    name="password"
+                    autoComplete="current-password"
+                    required
+                    placeholder="Enter your password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="glass-inset !rounded-2xl pl-10 pr-12"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((s) => !s)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-pressed={showPassword}
+                    className="absolute right-1 top-1/2 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-full text-muted hover:text-on-surface"
+                  >
+                    {showPassword ? (
+                      <EyeOff className="h-5 w-5" aria-hidden="true" />
+                    ) : (
+                      <Eye className="h-5 w-5" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+              </FormField>
+
+              <div className="flex justify-end">
+                <Link
+                  href="/forgot-password"
+                  className="py-1 text-sm font-medium text-primary hover:underline"
+                >
+                  Forgot password?
+                </Link>
+              </div>
+
+              <button
+                type="submit"
+                disabled={loading}
+                aria-busy={loading || undefined}
+                className="btn-gradient flex min-h-12 w-full items-center justify-center gap-2 rounded-full px-5 py-3 text-[15px] font-semibold disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {loading ? (
+                  <>
+                    <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    Signing in…
+                  </>
+                ) : (
+                  <>
+                    Sign in
+                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  </>
+                )}
+              </button>
+            </form>
+
+            <p className="glass-inset mt-6 px-4 py-3 text-center text-sm leading-relaxed text-muted">
+              Don&rsquo;t have an account? Accounts are created by your school
+              administrator — please contact the school office for access.
+            </p>
+          </div>
+
+          <p className="mt-5 px-2 text-center text-xs leading-relaxed text-muted">
+            By signing in you agree to our{" "}
+            <Link href="/terms-of-service" className="font-medium text-primary hover:underline">
+              Terms of Service
+            </Link>{" "}
+            and acknowledge our{" "}
+            <Link href="/privacy-policy" className="font-medium text-primary hover:underline">
+              Privacy Policy
+            </Link>{" "}
+            and{" "}
+            <Link href="/children-privacy" className="font-medium text-primary hover:underline">
+              Children&rsquo;s Privacy &amp; Data Rights
+            </Link>
+            .
+          </p>
+        </div>
+      </section>
     </main>
   );
 }

@@ -1,204 +1,952 @@
 rules_version = '2';
+
+// School Management Software — Firestore security rules.
+//
+// Model:
+// - NO wildcard / authenticated-only access. Every collection is listed;
+//   anything not listed is denied by default.
+// - Access requires a *provisioned* identity: a users/{uid} document created
+//   by an admin (or, during migration, a legacy users/{email} document used
+//   only when the token's email is verified), or equivalent custom claims
+//   (role / student_id / staff_id) set via the Admin SDK.
+// - Self-provisioning is denied: a signed-in account with no provisioned
+//   record can read nothing. Admins create users records; see
+//   FIREBASE_SETUP.md for bootstrap + migration steps.
+// - Roles: Admin (full, except audit logs are append-only for everyone),
+//   Teacher (school operational data; scoped writes for marks/attendance;
+//   no finance, payroll of others, settings or audit logs),
+//   Student/Parent (only records linked via users.student_id /
+//   users.student_ids, plus school-public reference data).
+// - Teacher scoping uses the deterministic assignment docs the app already
+//   writes: assignments/ct_{classId} (class teacher) and
+//   assignments/st_{classId}_{subjectId} (subject teacher), matched against
+//   the provisioned record's email.
+//
+// Rules are not filters: list queries must be constrained (e.g. parents query
+// fee_invoices where student_id == their linked id) or Firestore rejects the
+// whole query. See FIREBASE_SETUP.md "Client query requirements".
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Helper: check if the requesting user is an admin by looking up their email in users/
-    function isAdmin() {
-      return exists(/databases/$(database)/documents/users/$(request.auth.token.email))
-        && get(/databases/$(database)/documents/users/$(request.auth.token.email)).data.role == "Admin";
-    }
+    // ---------- identity helpers ----------
 
-    // Helper: check if the requesting user is authenticated
-    function isAuthenticated() {
+    function signedIn() {
       return request.auth != null;
     }
 
-    // Helper: check if the user owns the student record (linked via users/{email}.student_id)
-    function isStudentOwner(studentId) {
-      return exists(/databases/$(database)/documents/users/$(request.auth.token.email))
-        && get(/databases/$(database)/documents/users/$(request.auth.token.email)).data.student_id == studentId;
+    function uid() {
+      return signedIn() ? request.auth.uid : '';
     }
 
-    // ── Public read for all authenticated users ──
-    match /{document=**} {
-      allow read: if isAuthenticated();
+    function tokenEmail() {
+      return signedIn() ? request.auth.token.get('email', '') : '';
     }
 
-    // ── Users: only admins can write; users can read their own record ──
-    match /users/{user} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
+    function emailVerified() {
+      return signedIn() && request.auth.token.get('email_verified', false) == true;
     }
 
-    // ── Students: admins full access; teachers can write only their assigned classes ──
-    match /students/{student} {
-      allow create, update, delete: if isAdmin();
+    function uidDocPath() {
+      return /databases/$(database)/documents/users/$(uid());
     }
 
-    // ── Classes / Subjects / Academics: admins only ──
-    match /classes/{class} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-    match /subjects/{subject} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
+    function emailDocPath() {
+      return /databases/$(database)/documents/users/$(tokenEmail());
     }
 
-    // ── Marks: teachers can write marks for their assigned subjects/classes; admins full ──
-    match /marks/{mark} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated();
-      allow update: if isAdmin() || !resource.data.published;
+    // Provisioned record: users/{uid} preferred; legacy users/{email} only
+    // with a verified email (an unverified email/password account can claim
+    // any address, so it must never unlock an email-keyed record).
+    function me() {
+      return !signedIn() ? {}
+        : exists(uidDocPath()) ? get(uidDocPath()).data
+        : (tokenEmail() != '' && emailVerified() && exists(emailDocPath()))
+            ? get(emailDocPath()).data
+            : {};
+    }
+
+    // Role from the provisioned record, falling back to a custom claim
+    // (claims can only be set with the Admin SDK, so they are trustworthy).
+    function role() {
+      return me().get('role',
+        signedIn() ? request.auth.token.get('role', '') : '');
+    }
+
+    function provisioned() {
+      return role() in ['Admin', 'Teacher', 'Student', 'Parent'];
+    }
+
+    function isAdmin() {
+      return role() == 'Admin';
+    }
+
+    function isTeacher() {
+      return role() == 'Teacher';
+    }
+
+    function isStaffRole() {
+      return isAdmin() || isTeacher();
+    }
+
+    // The provisioned record's email must match the token email before
+    // email-keyed linkage (teacher assignments) is trusted.
+    function myEmail() {
+      return me().get('email', tokenEmail());
+    }
+
+    function emailMatchesRecord() {
+      return tokenEmail() != '' && myEmail() == tokenEmail();
+    }
+
+    // Student/Parent linkage: users.student_id and/or users.student_ids[],
+    // or a student_id custom claim.
+    function linkedStudent(studentId) {
+      return studentId is string && studentId != '' && (
+        me().get('student_id', '') == studentId
+        || studentId in me().get('student_ids', [])
+        || (signedIn() && request.auth.token.get('student_id', '') == studentId)
+      );
+    }
+
+    function linkedStaff(staffId) {
+      return staffId is string && staffId != '' && (
+        me().get('staff_id', '') == staffId
+        || (signedIn() && request.auth.token.get('staff_id', '') == staffId)
+      );
+    }
+
+    // Teacher assignment scoping (deterministic doc ids written by the app).
+    function assignmentEmail(docId) {
+      return exists(/databases/$(database)/documents/assignments/$(docId))
+        ? get(/databases/$(database)/documents/assignments/$(docId)).data.get('email', '')
+        : '';
+    }
+
+    function isClassTeacher(classId) {
+      return isTeacher() && emailMatchesRecord()
+        && classId is string && classId != ''
+        && assignmentEmail('ct_' + classId) == tokenEmail();
+    }
+
+    function teachesSubject(classId, subjectId) {
+      return isTeacher() && emailMatchesRecord()
+        && classId is string && classId != ''
+        && subjectId is string && subjectId != ''
+        && (assignmentEmail('ct_' + classId) == tokenEmail()
+            || assignmentEmail('st_' + classId + '_' + subjectId) == tokenEmail());
+    }
+
+    // ---------- validation helpers ----------
+
+    function isStr(v, max) {
+      return v is string && v.size() > 0 && v.size() <= max;
+    }
+
+    function optStr(data, key, max) {
+      return !(key in data) || data[key] == null
+        || (data[key] is string && data[key].size() <= max);
+    }
+
+    function isNum(v) {
+      return v is number;
+    }
+
+    function posNum(v) {
+      return v is number && v > 0 && v <= 10000000;
+    }
+
+    function nonNegNum(v) {
+      return v is number && v >= 0 && v <= 10000000;
+    }
+
+    function optNonNeg(data, key) {
+      return !(key in data) || data[key] == null || nonNegNum(data[key]);
+    }
+
+    function isDateStr(v) {
+      return v is string && v.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function optDate(data, key) {
+      return !(key in data) || data[key] == null || data[key] == ''
+        || isDateStr(data[key]);
+    }
+
+    // Reject absurd documents (field-count cap) on every write.
+    function saneDoc(data) {
+      return data.keys().size() <= 40;
+    }
+
+    function validUser(data) {
+      return saneDoc(data)
+        && data.keys().hasOnly(['email', 'role', 'student_id', 'student_ids',
+                                'staff_id', 'name', 'uid', 'createdAt'])
+        && isStr(data.get('email', ''), 254)
+        && data.get('role', '') in ['Admin', 'Teacher', 'Student', 'Parent']
+        && optStr(data, 'student_id', 128)
+        && optStr(data, 'staff_id', 128)
+        && optStr(data, 'name', 200)
+        && (!('student_ids' in data)
+            || (data.student_ids is list && data.student_ids.size() <= 20));
+    }
+
+    function validStudent(data) {
+      return saneDoc(data)
+        && isStr(data.get('name', ''), 200)
+        && isStr(data.get('class_id', ''), 128)
+        && optStr(data, 'roll_number', 64)
+        && optStr(data, 'admission_number', 64)
+        && optStr(data, 'email', 254)
+        && optStr(data, 'phone', 32)
+        && optStr(data, 'guardian', 200)
+        && optStr(data, 'father_name', 200)
+        && optStr(data, 'mother_name', 200)
+        && optStr(data, 'address', 500)
+        && optStr(data, 'photo_url', 2048)
+        && optDate(data, 'dob');
+    }
+
+    function validMark(data) {
+      return saneDoc(data)
+        && isStr(data.get('student_id', ''), 128)
+        && isStr(data.get('subject_id', ''), 128)
+        && optStr(data, 'class_id', 128)
+        && isStr(data.get('exam_term', ''), 100)
+        && posNum(data.get('max_marks', 0)) && data.max_marks <= 10000
+        // marks_obtained is optional (absent/exempt bulk entries) but when
+        // present must be within 0..max_marks.
+        && (!('marks_obtained' in data) || data.marks_obtained == null
+            || (isNum(data.marks_obtained)
+                && data.marks_obtained >= 0
+                && data.marks_obtained <= data.max_marks))
+        && (!('max_practical_marks' in data) || data.max_practical_marks == null
+            || (posNum(data.max_practical_marks)
+                && data.max_practical_marks <= 10000))
+        && (!('practical_marks' in data) || data.practical_marks == null
+            || (isNum(data.practical_marks) && data.practical_marks >= 0
+                && (!('max_practical_marks' in data)
+                    || data.max_practical_marks == null
+                    || data.practical_marks <= data.max_practical_marks)))
+        && (!('status' in data)
+            || data.status in ['marked', 'absent', 'exempt'])
+        && (!('published' in data) || data.published is bool)
+        && optStr(data, 'remarks', 1000);
+    }
+
+    function validAttendance(data) {
+      return saneDoc(data)
+        && isStr(data.get('student_id', ''), 128)
+        && isStr(data.get('class_id', ''), 128)
+        && isDateStr(data.get('date', ''))
+        && data.get('status', '') in ['present', 'absent', 'late'];
+    }
+
+    function validPayment(data) {
+      return saneDoc(data)
+        && isStr(data.get('student_id', ''), 128)
+        && posNum(data.get('amount', 0))
+        && isDateStr(data.get('date', ''))
+        && optStr(data, 'description', 500)
+        && optStr(data, 'method', 64)
+        && optStr(data, 'invoice_id', 128)
+        && optStr(data, 'receipt_number', 64)
+        && optStr(data, 'transaction_ref', 128)
+        && optStr(data, 'recorded_by', 254);
+    }
+
+    function validInvoice(data) {
+      return saneDoc(data)
+        && isStr(data.get('student_id', ''), 128)
+        && optStr(data, 'student_name', 200)
+        && optStr(data, 'class_id', 128)
+        && optStr(data, 'class_name', 200)
+        && optStr(data, 'academic_year', 32)
+        && optStr(data, 'month', 16)
+        && nonNegNum(data.get('total', -1))
+        && nonNegNum(data.get('discount', -1))
+        && data.discount <= data.total
+        && nonNegNum(data.get('late_fee', -1))
+        && nonNegNum(data.get('payable', -1))
+        && nonNegNum(data.get('paid', -1))
+        && optDate(data, 'due_date')
+        && data.get('status', '') in ['PENDING', 'PARTIAL', 'PAID', 'OVERDUE']
+        && (!('fee_items' in data)
+            || (data.fee_items is list && data.fee_items.size() <= 50));
+    }
+
+    // Secrets must never be stored in Firestore settings (they would be
+    // readable by every admin client and leak with any rules mistake).
+    function noStoredSecrets(data) {
+      let notifications = data.get('notifications', {});
+      return !('smtp_pass' in data)
+        && !('smtp_password' in data)
+        && !(notifications is map
+             && ('smtp_pass' in notifications
+                 || 'smtp_password' in notifications));
+    }
+
+    // ---------- identity / provisioning ----------
+
+    match /users/{userId} {
+      // Admins manage provisioning; everyone else may read only their own
+      // record (uid-keyed, or legacy email-keyed with a verified email).
+      allow get: if isAdmin()
+        || (signedIn() && userId == uid())
+        || (emailVerified() && userId == tokenEmail());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && validUser(request.resource.data);
       allow delete: if isAdmin();
     }
 
-    // ── Attendance: teachers can mark attendance for their classes ──
-    match /attendance/{attendance} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated();
+    // ---------- school reference data (readable by any provisioned user) ----------
+
+    match /classes/{classId} {
+      allow read: if provisioned();
+      allow create, update: if isAdmin() && saneDoc(request.resource.data)
+        && isStr(request.resource.data.get('name', ''), 200)
+        && optStr(request.resource.data, 'section', 64);
+      allow delete: if isAdmin();
     }
 
-    // ── Payments and fee invoices: admins for writes ──
-    match /payments/{payment} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-    match /fee_invoices/{invoice} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-
-    // ── Discounts and late fees: admins only ──
-    match /discounts/{discount} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-    match /late_fees/{cfg} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
+    match /subjects/{subjectId} {
+      allow read: if provisioned();
+      allow create, update: if isAdmin() && saneDoc(request.resource.data)
+        && isStr(request.resource.data.get('name', ''), 200)
+        && optStr(request.resource.data, 'code', 64)
+        && optStr(request.resource.data, 'description', 1000);
+      allow delete: if isAdmin();
     }
 
-    // ── Audit logs: append-only, admins write ──
-    match /fee_audit_logs/{log} {
+    match /exams/{examId} {
+      allow read: if provisioned();
+      allow create, update: if isAdmin() && saneDoc(request.resource.data)
+        && isStr(request.resource.data.get('name', ''), 200)
+        && optStr(request.resource.data, 'academic_year', 32);
+      allow delete: if isAdmin();
+    }
+
+    match /exam_sessions/{sessionId} {
+      allow read: if provisioned();
+      allow create, update: if isAdmin() && saneDoc(request.resource.data)
+        && isStr(request.resource.data.get('exam_id', ''), 128)
+        && isStr(request.resource.data.get('subject_id', ''), 128)
+        && optDate(request.resource.data, 'date')
+        && (!('class_ids' in request.resource.data)
+            || (request.resource.data.class_ids is list
+                && request.resource.data.class_ids.size() <= 100));
+      allow delete: if isAdmin();
+    }
+
+    match /timetable/{entryId} {
+      allow read: if provisioned();
+      allow create, update: if isAdmin() && saneDoc(request.resource.data)
+        && isStr(request.resource.data.get('class_id', ''), 128)
+        && isStr(request.resource.data.get('subject_id', ''), 128)
+        && optStr(request.resource.data, 'teacher', 200)
+        && optStr(request.resource.data, 'day', 16)
+        && optStr(request.resource.data, 'room', 64);
+      allow delete: if isAdmin();
+    }
+
+    match /books/{bookId} {
+      allow read: if provisioned();
+      allow create, update: if isAdmin() && saneDoc(request.resource.data)
+        && isStr(request.resource.data.get('title', ''), 500)
+        && optStr(request.resource.data, 'author', 200)
+        && optStr(request.resource.data, 'isbn', 32)
+        && optStr(request.resource.data, 'genre', 100)
+        && nonNegNum(request.resource.data.get('copies', -1))
+        && request.resource.data.copies <= 100000;
+      allow delete: if isAdmin();
+    }
+
+    match /routes/{routeId} {
+      allow read: if provisioned();
+      allow create, update: if isAdmin() && saneDoc(request.resource.data)
+        && isStr(request.resource.data.get('name', ''), 200)
+        && optStr(request.resource.data, 'driver_name', 200)
+        && (!('stops' in request.resource.data)
+            || (request.resource.data.stops is list
+                && request.resource.data.stops.size() <= 100));
+      allow delete: if isAdmin();
+    }
+
+    // Fee templates + late-fee config: parents need these to render invoices.
+    match /fee_structures/{structureId} {
+      allow read: if provisioned();
+      allow create, update: if isAdmin() && saneDoc(request.resource.data)
+        && isStr(request.resource.data.get('class_id', ''), 128)
+        && optStr(request.resource.data, 'name', 200)
+        && optStr(request.resource.data, 'academic_year', 32)
+        && (!('fees' in request.resource.data)
+            || (request.resource.data.fees is list
+                && request.resource.data.fees.size() <= 50));
+      allow delete: if isAdmin();
+    }
+
+    match /late_fees/{configId} {
+      allow read: if provisioned();
+      allow create, update: if isAdmin() && saneDoc(request.resource.data)
+        && nonNegNum(request.resource.data.get('grace_days', -1))
+        && request.resource.data.grace_days <= 365
+        && request.resource.data.get('penalty_type', '') in ['PERCENT', 'FIXED']
+        && nonNegNum(request.resource.data.get('penalty_value', -1))
+        && (request.resource.data.penalty_type != 'PERCENT'
+            || request.resource.data.penalty_value <= 100);
+      allow delete: if isAdmin();
+    }
+
+    // ---------- students ----------
+
+    match /students/{studentId} {
+      // Staff see the roster; Student/Parent only their linked record
+      // (or a record whose email matches their verified token email).
+      allow get: if isStaffRole()
+        || linkedStudent(studentId)
+        || (emailVerified() && resource.data.get('email', '') == tokenEmail()
+            && tokenEmail() != '');
+      allow list: if isStaffRole();
+      allow create, update: if isAdmin() && validStudent(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // ---------- marks & attendance (teacher-scoped writes) ----------
+
+    match /marks/{markId} {
+      allow get, list: if isStaffRole()
+        || (linkedStudent(resource.data.get('student_id', ''))
+            && resource.data.get('published', false) == true);
+      allow create: if validMark(request.resource.data) && (
+        isAdmin()
+        || teachesSubject(request.resource.data.get('class_id', ''),
+                          request.resource.data.get('subject_id', ''))
+      );
+      allow update: if validMark(request.resource.data) && (
+        isAdmin()
+        || (teachesSubject(resource.data.get('class_id', ''),
+                           resource.data.get('subject_id', ''))
+            && teachesSubject(request.resource.data.get('class_id', ''),
+                              request.resource.data.get('subject_id', ''))
+            // A teacher may not reassign a mark to another student.
+            && request.resource.data.student_id == resource.data.student_id)
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /attendance/{attendanceId} {
+      allow get, list: if isStaffRole()
+        || linkedStudent(resource.data.get('student_id', ''));
+      allow create: if validAttendance(request.resource.data) && (
+        isAdmin() || isClassTeacher(request.resource.data.get('class_id', ''))
+      );
+      allow update: if validAttendance(request.resource.data) && (
+        isAdmin()
+        || (isClassTeacher(resource.data.get('class_id', ''))
+            && isClassTeacher(request.resource.data.get('class_id', ''))
+            && request.resource.data.student_id == resource.data.student_id)
+      );
+      allow delete: if isAdmin();
+    }
+
+    // ---------- finance (admin writes; linked Student/Parent reads; no teacher) ----------
+
+    match /payments/{paymentId} {
+      allow get, list: if isAdmin()
+        || linkedStudent(resource.data.get('student_id', ''));
+      allow create, update: if isAdmin() && validPayment(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /fee_invoices/{invoiceId} {
+      allow get, list: if isAdmin()
+        || linkedStudent(resource.data.get('student_id', ''));
+      allow create, update: if isAdmin() && validInvoice(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /discounts/{discountId} {
+      allow get, list: if isAdmin()
+        || linkedStudent(resource.data.get('student_id', ''));
+      allow create, update: if isAdmin() && saneDoc(request.resource.data)
+        && isStr(request.resource.data.get('student_id', ''), 128)
+        && request.resource.data.get('type', '') in ['PERCENT', 'FIXED']
+        && nonNegNum(request.resource.data.get('value', -1))
+        && (request.resource.data.type != 'PERCENT'
+            || request.resource.data.value <= 100)
+        && optStr(request.resource.data, 'reason', 500)
+        && optStr(request.resource.data, 'approved_by', 254);
+      allow delete: if isAdmin();
+    }
+
+    match /hostel_fees/{feeId} {
+      allow get, list: if isAdmin()
+        || linkedStudent(resource.data.get('student_id', ''));
+      allow create, update: if isAdmin() && saneDoc(request.resource.data)
+        && isStr(request.resource.data.get('student_id', ''), 128)
+        && optStr(request.resource.data, 'room_id', 128)
+        && optStr(request.resource.data, 'fee_plan', 100)
+        && optNonNeg(request.resource.data, 'rent')
+        && optNonNeg(request.resource.data, 'mess')
+        && optNonNeg(request.resource.data, 'laundry')
+        && optDate(request.resource.data, 'due_date')
+        && optDate(request.resource.data, 'paid_date');
+      allow delete: if isAdmin();
+    }
+
+    match /route_assignments/{assignmentId} {
+      allow get, list: if isAdmin()
+        || linkedStudent(resource.data.get('student_id', ''));
+      allow create, update: if isAdmin() && saneDoc(request.resource.data)
+        && isStr(request.resource.data.get('student_id', ''), 128)
+        && optStr(request.resource.data, 'route_id', 128)
+        && optNonNeg(request.resource.data, 'monthly_fee')
+        && (!('status' in request.resource.data)
+            || request.resource.data.status
+                 in ['pending', 'draft', 'assigned', 'conflict']);
+      allow delete: if isAdmin();
+    }
+
+    // ---------- staff, payroll, leave ----------
+
+    match /staff/{staffId} {
+      // Directory for staff roles; contains phone/email so not for
+      // Student/Parent. Only admins write identity records.
+      allow read: if isStaffRole();
+      allow create, update: if isAdmin() && saneDoc(request.resource.data)
+        && isStr(request.resource.data.get('name', ''), 200)
+        && optStr(request.resource.data, 'role', 100)
+        && optStr(request.resource.data, 'department', 100)
+        && optStr(request.resource.data, 'email', 254)
+        && optStr(request.resource.data, 'phone', 32)
+        && optStr(request.resource.data, 'photo_url', 2048)
+        && optDate(request.resource.data, 'joined')
+        && (!('status' in request.resource.data)
+            || request.resource.data.status in ['active', 'on_leave', 'inactive']);
+      allow delete: if isAdmin();
+    }
+
+    match /payslips/{payslipId} {
+      allow get, list: if isAdmin()
+        || (isTeacher() && linkedStaff(resource.data.get('staff_id', '')));
+      allow create, update: if isAdmin() && saneDoc(request.resource.data)
+        && isStr(request.resource.data.get('staff_id', ''), 128)
+        && optStr(request.resource.data, 'staff_name', 200)
+        && optStr(request.resource.data, 'department', 100)
+        && optStr(request.resource.data, 'month', 16)
+        && nonNegNum(request.resource.data.get('basic', -1))
+        && nonNegNum(request.resource.data.get('allowances', -1))
+        && nonNegNum(request.resource.data.get('deductions', -1))
+        && request.resource.data.get('status', '') in ['paid', 'pending']
+        && optDate(request.resource.data, 'payment_date');
+      allow delete: if isAdmin();
+    }
+
+    match /staff_attendance/{recordId} {
+      allow get, list: if isAdmin()
+        || (isTeacher() && linkedStaff(resource.data.get('staff_id', '')));
+      allow create, update: if isAdmin() && saneDoc(request.resource.data)
+        && isStr(request.resource.data.get('staff_id', ''), 128)
+        && isDateStr(request.resource.data.get('date', ''))
+        && request.resource.data.get('status', '')
+             in ['present', 'absent', 'late'];
+      allow delete: if isAdmin();
+    }
+
+    // Actual collection name used by the app (not "leaves").
+    match /leave_requests/{leaveId} {
+      allow get, list: if isAdmin()
+        || (isTeacher() && linkedStaff(resource.data.get('staff_id', '')));
+      // Teachers may request leave for themselves (pending only); admins
+      // create/approve/reject for anyone.
+      allow create: if saneDoc(request.resource.data)
+        && isStr(request.resource.data.get('staff_id', ''), 128)
+        && isDateStr(request.resource.data.get('start_date', ''))
+        && isDateStr(request.resource.data.get('end_date', ''))
+        && request.resource.data.end_date >= request.resource.data.start_date
+        && optStr(request.resource.data, 'reason', 1000)
+        && request.resource.data.get('status', '')
+             in ['pending', 'approved', 'rejected']
+        && (isAdmin()
+            || (isTeacher()
+                && linkedStaff(request.resource.data.staff_id)
+                && request.resource.data.status == 'pending'));
+      allow update: if saneDoc(request.resource.data)
+        && isDateStr(request.resource.data.get('start_date', ''))
+        && isDateStr(request.resource.data.get('end_date', ''))
+        && request.resource.data.end_date >= request.resource.data.start_date
+        && optStr(request.resource.data, 'reason', 1000)
+        && (isAdmin()
+            || (isTeacher()
+                && linkedStaff(resource.data.get('staff_id', ''))
+                && resource.data.get('status', '') == 'pending'
+                && request.resource.data.status == 'pending'
+                && request.resource.data.staff_id == resource.data.staff_id));
+      allow delete: if isAdmin()
+        || (isTeacher() && linkedStaff(resource.data.get('staff_id', ''))
+            && resource.data.get('status', '') == 'pending');
+    }
+
+    // Teacher class/subject assignments (identity-adjacent: admin writes).
+    match /assignments/{assignmentId} {
+      allow read: if isStaffRole();
+      allow create, update: if isAdmin() && saneDoc(request.resource.data)
+        && request.resource.data.get('type', '')
+             in ['class_teacher', 'subject_teacher']
+        && isStr(request.resource.data.get('class_id', ''), 128)
+        && optStr(request.resource.data, 'subject_id', 128)
+        && isStr(request.resource.data.get('email', ''), 254)
+        && optStr(request.resource.data, 'name', 200);
+      allow delete: if isAdmin();
+    }
+
+    // ---------- library / hostel / transport operations ----------
+
+    match /loans/{loanId} {
+      allow get, list: if isStaffRole()
+        || linkedStudent(resource.data.get('student_id', ''));
+      allow create, update: if isAdmin() && saneDoc(request.resource.data)
+        && isStr(request.resource.data.get('book_id', ''), 128)
+        && isStr(request.resource.data.get('student_id', ''), 128)
+        && optDate(request.resource.data, 'issued_date')
+        && optDate(request.resource.data, 'due_date')
+        && optDate(request.resource.data, 'returned_date')
+        && optNonNeg(request.resource.data, 'fine');
+      allow delete: if isAdmin();
+    }
+
+    match /rooms/{roomId} {
+      // Occupant lists identify where students sleep: staff only.
+      allow read: if isStaffRole();
+      allow create, update: if isAdmin() && saneDoc(request.resource.data)
+        && optStr(request.resource.data, 'block', 16)
+        && optStr(request.resource.data, 'room_number', 32)
+        && request.resource.data.get('capacity', 0) is number
+        && request.resource.data.capacity >= 1
+        && request.resource.data.capacity <= 100
+        && (!('occupants' in request.resource.data)
+            || (request.resource.data.occupants is list
+                && request.resource.data.occupants.size()
+                     <= request.resource.data.capacity));
+      allow delete: if isAdmin();
+    }
+
+    match /vehicles/{vehicleId} {
+      // Driver phone + service costs: staff only.
+      allow read: if isStaffRole();
+      allow create, update: if isAdmin() && saneDoc(request.resource.data)
+        && optStr(request.resource.data, 'vehicle_no', 32)
+        && optStr(request.resource.data, 'plate', 32)
+        && optStr(request.resource.data, 'driver_name', 200)
+        && optStr(request.resource.data, 'driver_phone', 32)
+        && (!('services' in request.resource.data)
+            || (request.resource.data.services is list
+                && request.resource.data.services.size() <= 200));
+      allow delete: if isAdmin();
+    }
+
+    // ---------- communications ----------
+
+    match /announcements/{announcementId} {
+      // Staff see everything (incl. drafts/staff audience); Student/Parent
+      // only published all/parents announcements. Class-audience posts are
+      // staff-only until the client queries by the linked student's class.
+      allow get, list: if isStaffRole()
+        || (provisioned()
+            && resource.data.get('draft', false) == false
+            && resource.data.get('audience', '') in ['all', 'parents']);
+      allow create, update: if isAdmin() && saneDoc(request.resource.data)
+        && isStr(request.resource.data.get('title', ''), 500)
+        && optStr(request.resource.data, 'body', 10000)
+        && request.resource.data.get('audience', '')
+             in ['all', 'staff', 'parents', 'class']
+        && optStr(request.resource.data, 'class_id', 128)
+        && (!('priority' in request.resource.data)
+            || request.resource.data.priority in ['high', 'normal', 'low'])
+        && (!('draft' in request.resource.data)
+            || request.resource.data.draft is bool)
+        && optStr(request.resource.data, 'author', 200)
+        && optDate(request.resource.data, 'date');
+      allow delete: if isAdmin();
+    }
+
+    match /broadcasts/{broadcastId} {
+      allow read: if isStaffRole();
+      allow create, update: if isAdmin() && saneDoc(request.resource.data)
+        && optStr(request.resource.data, 'subject', 500)
+        && optStr(request.resource.data, 'body', 10000)
+        && (!('groups' in request.resource.data)
+            || (request.resource.data.groups is list
+                && request.resource.data.groups.size() <= 50));
+      allow delete: if isAdmin();
+    }
+
+    // Thread participants are display names in the current data model, so
+    // per-participant scoping is impossible; restrict to staff roles until
+    // participants carry uids/emails (see FIREBASE_SETUP.md).
+    match /threads/{threadId} {
+      allow read: if isStaffRole();
+      allow create, update: if isStaffRole() && saneDoc(request.resource.data)
+        && isStr(request.resource.data.get('name', ''), 200)
+        && (!('participants' in request.resource.data)
+            || (request.resource.data.participants is list
+                && request.resource.data.participants.size() <= 50))
+        && (!('messages' in request.resource.data)
+            || (request.resource.data.messages is list
+                && request.resource.data.messages.size() <= 1000));
+      allow delete: if isAdmin();
+    }
+
+    // ---- notifications ----
+    // Inbox docs are written by the server (service account) per recipient.
+    // Clients can only read their own and flip `read`. Legacy global docs
+    // (no recipient fields) stay readable by provisioned users so old
+    // notices don't vanish; new writes never create them.
+    function notificationMine() {
+      return provisioned() && (
+        (!('recipient_uid' in resource.data) && !('recipient_email' in resource.data)
+          && !('recipient_student_id' in resource.data))
+        || resource.data.get('recipient_uid', '') == uid()
+        || resource.data.get('recipient_email', '') == tokenEmail()
+        || linkedStudent(resource.data.get('recipient_student_id', ''))
+        || linkedStaff(resource.data.get('recipient_staff_id', ''))
+        || isAdmin()
+      );
+    }
+    match /notifications/{notificationId} {
+      allow read: if notificationMine();
+      allow create: if false; // server-only (service account)
+      allow update: if notificationMine()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+        && request.resource.data.read is bool;
+      allow delete: if notificationMine();
+    }
+
+    // Outbox: staff queue a notification event; the server dispatch route
+    // processes it and writes inbox/delivery docs. Clients can never set
+    // the outcome — updates are server-only (admin may clean up).
+    function validOutbox() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['category', 'event', 'status', 'created_by_uid',
+          'created_by_email', 'created_at'])
+        && d.status == 'queued'
+        && d.created_by_uid == uid()
+        && d.created_by_email == tokenEmail()
+        && d.event is map
+        && d.event.kind is string
+        && (
+          (isAdmin() && d.category in ['attendance', 'fee', 'results', 'broadcast', 'leave', 'system'])
+          || (isTeacher() && d.category in ['attendance', 'results', 'broadcast', 'system'])
+        );
+    }
+    match /notification_outbox/{outboxId} {
+      allow read: if isAdmin()
+        || (provisioned() && resource.data.get('created_by_uid', '') == uid());
+      allow create: if validOutbox();
+      allow update, delete: if isAdmin();
+    }
+
+    // Delivery log: written by the server only. Admins read; nobody can
+    // forge a "sent" status from a client.
+    match /notification_deliveries/{deliveryId} {
       allow read: if isAdmin();
-      allow create: if isAuthenticated();
+      allow create, update, delete: if false;
+    }
+
+    // FCM device tokens: strictly own-user. A token is a push address for
+    // one person's device; other users must never read or claim it.
+    function validDeviceToken() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['uid', 'email', 'token', 'platform', 'user_agent', 'updated_at'])
+        && d.uid == uid()
+        && d.email == tokenEmail()
+        && d.token is string && d.token.size() > 10 && d.token.size() < 1000
+        && d.platform in ['web', 'android', 'ios'];
+    }
+    match /device_tokens/{tokenId} {
+      allow read, delete: if provisioned()
+        && resource.data.get('uid', '') == uid();
+      allow create: if provisioned() && validDeviceToken();
+      allow update: if provisioned() && validDeviceToken()
+        && resource.data.get('uid', '') == uid();
+    }
+
+    // Per-user notification preferences / opt-outs: own doc only.
+    match /notification_preferences/{prefUid} {
+      allow read, delete: if provisioned() && prefUid == uid();
+      allow create, update: if provisioned() && prefUid == uid()
+        && request.resource.data.uid == uid()
+        && request.resource.data.email == tokenEmail();
+    }
+
+    // Monotonic sequence counters (e.g. receipt numbers). Admin-only;
+    // the sequence may only move forward.
+    match /counters/{counterId} {
+      allow get: if isAdmin();
+      allow list: if false;
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly(['seq'])
+        && request.resource.data.seq is int
+        && request.resource.data.seq >= 0;
+      allow update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['seq'])
+        && request.resource.data.seq is int
+        && request.resource.data.seq > resource.data.get('seq', -1);
+      allow delete: if false;
+    }
+
+    // ---------- settings ----------
+
+    match /settings/{settingId} {
+      // School branding + timetable layout are readable by provisioned
+      // users; admin_settings (and anything else) is admin-only.
+      allow get: if isAdmin()
+        || (provisioned() && settingId in ['school', 'timetable', 'notifications']);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && saneDoc(request.resource.data)
+        && noStoredSecrets(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // ---------- append-only audit / history ----------
+    // Nobody — including admins — may update or delete these from a client.
+    // Creates must attribute the action to the caller's own email.
+
+    match /fee_audit_logs/{logId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && saneDoc(request.resource.data)
+        && request.resource.data.get('action', '')
+             in ['payment', 'refund', 'adjustment', 'reversal', 'deletion']
+        && isStr(request.resource.data.get('student_id', ''), 128)
+        && nonNegNum(request.resource.data.get('amount', -1))
+        && request.resource.data.get('recorded_by', '') == tokenEmail()
+        && optStr(request.resource.data, 'invoice_id', 128)
+        && optStr(request.resource.data, 'reason', 1000);
       allow update, delete: if false;
     }
-    match /attendance_corrections/{log} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated();
+
+    match /attendance_corrections/{logId} {
+      allow read: if isStaffRole();
+      allow create: if isStaffRole() && saneDoc(request.resource.data)
+        && isStr(request.resource.data.get('student_id', ''), 128)
+        && isStr(request.resource.data.get('class_id', ''), 128)
+        && isDateStr(request.resource.data.get('date', ''))
+        && request.resource.data.get('previous_status', '')
+             in ['present', 'absent', 'late']
+        && request.resource.data.get('new_status', '')
+             in ['present', 'absent', 'late']
+        && request.resource.data.get('corrected_by', '') == tokenEmail()
+        && optStr(request.resource.data, 'reason', 1000);
       allow update, delete: if false;
     }
 
-    // ── Mark revisions: read all, create authenticated, no modify ──
-    match /mark_revisions/{rev} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated();
+    match /mark_revisions/{revisionId} {
+      allow read: if isStaffRole();
+      allow create: if isStaffRole() && saneDoc(request.resource.data)
+        && isStr(request.resource.data.get('mark_id', ''), 128)
+        && isStr(request.resource.data.get('student_id', ''), 128)
+        && isStr(request.resource.data.get('subject_id', ''), 128)
+        && request.resource.data.get('changed_by', '') == tokenEmail()
+        && optNonNeg(request.resource.data, 'previous_marks_obtained')
+        && optNonNeg(request.resource.data, 'new_marks_obtained')
+        && optStr(request.resource.data, 'reason', 1000);
       allow update, delete: if false;
     }
 
-    // ── Promotion history: read all, create authenticated ──
-    match /promotion_history/{hist} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated();
+    match /promotion_history/{historyId} {
+      allow get, list: if isStaffRole()
+        || linkedStudent(resource.data.get('student_id', ''));
+      allow create: if isAdmin() && saneDoc(request.resource.data)
+        && isStr(request.resource.data.get('student_id', ''), 128)
+        && isStr(request.resource.data.get('from_class_id', ''), 128)
+        && isStr(request.resource.data.get('to_class_id', ''), 128)
+        && request.resource.data.get('promoted_by', '') == tokenEmail()
+        && optStr(request.resource.data, 'student_name', 200)
+        && optStr(request.resource.data, 'academic_year', 32);
       allow update, delete: if false;
     }
 
-    // ── Staff, leaves, assignments: admins write ──
-    match /staff/{staff} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
+
+    // ---------- IEMIS (CEHRD reporting; admin-only, sensitive aggregates) ----------
+    function validIemisDoc(data) {
+      return saneDoc(data)
+        && !('password' in data)
+        && !('iemis_password' in data)
+        && !('portal_password' in data)
+        && optStr(data, 'updatedBy', 254)
+        && optStr(data, 'updatedAt', 64);
     }
-    match /leaves/{leave} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated();
+    match /iemis_profile/{docId} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin() && validIemisDoc(request.resource.data)
+        && request.resource.data.get('updatedBy', '') == tokenEmail();
+      allow delete: if isAdmin();
     }
-    match /assignments/{assignment} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
+    match /iemis_infrastructure/{docId} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin() && validIemisDoc(request.resource.data)
+        && request.resource.data.get('updatedBy', '') == tokenEmail();
+      allow delete: if isAdmin();
+    }
+    match /iemis_committees/{docId} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin() && validIemisDoc(request.resource.data)
+        && request.resource.data.get('updatedBy', '') == tokenEmail();
+      allow delete: if isAdmin();
+    }
+    match /iemis_submissions/{docId} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin() && validIemisDoc(request.resource.data)
+        && request.resource.data.get('updatedBy', '') == tokenEmail();
+      allow delete: if isAdmin();
     }
 
-    // ── Settings: admins only ──
-    match /settings/{setting} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
+    // ---------- social media (tokens server-only; drafts staff-scoped) ----------
+    // Encrypted provider tokens, OAuth state and audit logs: no client access
+    // at all. Server routes use the service account, which bypasses rules.
+    match /social_accounts/{docId} {
+      allow read, write: if false;
+    }
+    match /social_oauth_states/{docId} {
+      allow read, write: if false;
+    }
+    match /social_audit_logs/{docId} {
+      allow read, write: if false;
+    }
+    function validSocialDraft(data) {
+      return saneDoc(data)
+        && data.keys().hasOnly(['text', 'title', 'link', 'media', 'platforms',
+             'status', 'scheduled_at', 'consent', 'created_by_uid',
+             'created_by_email', 'created_at', 'updated_at'])
+        && data.get('status', '') in ['draft', 'pending_approval']
+        && optStr(data, 'text', 10000)
+        && optStr(data, 'title', 300)
+        && optStr(data, 'link', 2048)
+        && data.get('media', []) is list && data.get('media', []).size() <= 10
+        && data.get('platforms', []) is list && data.get('platforms', []).size() <= 7
+        && data.get('consent', {}) is map;
+    }
+    match /social_posts/{postId} {
+      allow read: if isAdmin()
+        || (isTeacher() && resource.data.get('created_by_uid', '') == uid());
+      allow create: if isStaffRole() && validSocialDraft(request.resource.data)
+        && request.resource.data.get('created_by_uid', '') == uid()
+        && request.resource.data.get('created_by_email', '') == tokenEmail();
+      allow update: if (isAdmin()
+          || (isTeacher() && resource.data.get('created_by_uid', '') == uid()))
+        && validSocialDraft(request.resource.data)
+        && request.resource.data.get('created_by_uid', '')
+             == resource.data.get('created_by_uid', '')
+        && request.resource.data.get('created_by_email', '')
+             == resource.data.get('created_by_email', '')
+        && request.resource.data.get('created_at', '')
+             == resource.data.get('created_at', '');
+      allow delete: if isAdmin()
+        || (isTeacher() && resource.data.get('created_by_uid', '') == uid()
+            && resource.data.get('status', '') in ['draft', 'pending_approval']);
     }
 
-    // ── Fee structures: admins only ──
-    match /fee_structures/{fs} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-
-    // ── Exams and exam sessions: admins write ──
-    match /exams/{exam} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-    match /exam_sessions/{session} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-
-    // ── Payslips: admins write, staff read own ──
-    match /payslips/{payslip} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-
-    // ── Timetable: admins write ──
-    match /timetable/{entry} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-
-    // ── Library, hostel, transport: admins write ──
-    match /books/{book} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-    match /loans/{loan} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-    match /rooms/{room} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-    match /hostel_fees/{hf} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-    match /routes/{route} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-    match /route_assignments/{ra} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-    match /vehicles/{vehicle} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-
-    // ── Announcements, broadcasts, threads, notifications ──
-    match /announcements/{ann} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-    match /broadcasts/{bc} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-    match /threads/{thread} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated();
-    }
-    match /notifications/{notif} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
+    // Everything else: denied (no wildcard match on purpose).
   }
 }

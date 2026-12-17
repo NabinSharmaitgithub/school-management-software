@@ -8,20 +8,37 @@ import type { TeacherRoles, UserRole } from "@/lib/data";
 
 export type TeacherScope = TeacherRoles & {
   email: string | null;
+  role: UserRole | null;
   isAdmin: boolean;
   ready: boolean;
 };
 
 const EMPTY: TeacherRoles = { classIds: [], subjectByClass: {} };
 
-/** Signed-in user's email; null once auth state is known. */
-export function useAuthEmail(): string | null {
-  const [email, setEmail] = useState<string | null>(null);
+/** Auth state: `ready` is false until Firebase reports the first auth
+ *  state, so callers never flash a false "signed out" / empty scope. */
+export function useAuthState(): { email: string | null; ready: boolean } {
+  const [state, setState] = useState<{ email: string | null; ready: boolean }>({
+    email: null,
+    ready: false,
+  });
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth!, (u) => setEmail(u?.email ?? null));
+    if (!auth) {
+      setState({ email: null, ready: true });
+      return;
+    }
+    const unsub = onAuthStateChanged(auth, (u) =>
+      setState({ email: u?.email ?? null, ready: true })
+    );
     return () => unsub();
   }, []);
-  return email;
+  return state;
+}
+
+/** Signed-in user's email; null before auth is known AND when signed out.
+ *  Prefer useAuthState when the distinction matters. */
+export function useAuthEmail(): string | null {
+  return useAuthState().email;
 }
 
 /**
@@ -31,39 +48,47 @@ export function useAuthEmail(): string | null {
  *   subjectByClass (subject teaching scope). Wait for `ready` before rendering.
  */
 export function useTeacherScope(): TeacherScope {
-  const email = useAuthEmail();
+  const { email, ready: authReady } = useAuthState();
   const [scope, setScope] = useState<TeacherScope>({
     ...EMPTY,
     email: null,
+    role: null,
     isAdmin: false,
     ready: false,
   });
 
   useEffect(() => {
+    if (!authReady) return; // never report ready before auth is known
     if (email === null) {
-      setScope((s) => ({ ...s, email: null, ready: true }));
+      setScope({ ...EMPTY, email: null, role: null, isAdmin: false, ready: true });
       return;
     }
-    // Resolve role from Firestore users/{email} record (set at login via ensureUser).
+    let cancelled = false;
+    // Resolve role from the provisioned users record (uid-keyed preferred).
     getUserByEmail(email)
       .then((u) => {
+        if (cancelled) return;
         const role = (u?.role as UserRole) ?? null;
         if (role === "Admin") {
-          setScope((s) => ({ ...s, email, isAdmin: true, ready: true, ...EMPTY }));
+          setScope((s) => ({ ...s, email, role, isAdmin: true, ready: true, ...EMPTY }));
           return;
         }
-        return listSubjects().then((subs) => teacherRoles(email, subs));
+        return listSubjects().then(async (subs) => ({ ...(await teacherRoles(email, subs)), __role: role }));
       })
       .then((roles) => {
         // Only reached for non-admin users: apply class/subject scope.
-        if (roles) {
-          setScope((s) => ({ ...roles, email, isAdmin: false, ready: true }));
+        if (roles && !cancelled) {
+          const { __role, ...rest } = roles as typeof roles & { __role?: UserRole | null };
+          setScope((s) => ({ ...rest, email, role: __role ?? null, isAdmin: false, ready: true }));
         }
       })
-      .catch(() =>
-        setScope((s) => ({ ...s, email, isAdmin: false, ready: true, ...EMPTY }))
-      );
-  }, [email]);
+      .catch(() => {
+        if (!cancelled) setScope({ ...EMPTY, email, role: null, isAdmin: false, ready: true });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [email, authReady]);
 
   return scope;
 }

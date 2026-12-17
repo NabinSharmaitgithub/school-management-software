@@ -1,15 +1,86 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
+import {
+  ArrowRight,
+  Award,
+  FileText,
+  FolderOpen,
+  IdCard,
+  LogOut,
+  ReceiptText,
+  ScrollText,
+  type LucideIcon,
+} from "lucide-react";
 import { listStudents, listClasses, getSchoolSettings } from "@/lib/data";
 import type { Student, Class, SchoolSettings } from "@/lib/data";
-import { Card, Button, Select, Alert, EmptyState } from "@/components/ui";
+import {
+  Alert,
+  Card,
+  EmptyState,
+  FormField,
+  PageHeader,
+  Select,
+  Skeleton,
+} from "@/components/ui";
+
+const DOCUMENT_TYPES: {
+  key: string;
+  label: string;
+  icon: LucideIcon;
+  description: string;
+  href: (sid: string) => string;
+}[] = [
+  {
+    key: "id-card",
+    label: "Student ID Card",
+    icon: IdCard,
+    description: "Official student identity card with photo and details.",
+    href: (sid) => `/dashboard/id-cards?id=${sid}`,
+  },
+  {
+    key: "report-card",
+    label: "Report Card",
+    icon: ScrollText,
+    description: "Academic results summary with grades and GPA.",
+    href: (sid) => `/dashboard/report-cards?id=${sid}`,
+  },
+  {
+    key: "admit-card",
+    label: "Admit Card",
+    icon: FileText,
+    description: "Examination hall ticket with schedule and venue.",
+    href: (sid) => `/dashboard/documents/admit-card?id=${sid}`,
+  },
+  {
+    key: "fee-slip",
+    label: "Fee Slip",
+    icon: ReceiptText,
+    description: "Fee payment receipt and outstanding dues statement.",
+    href: (sid) => `/dashboard/documents/fee-slip?id=${sid}`,
+  },
+  {
+    key: "tc",
+    label: "Transfer Certificate",
+    icon: LogOut,
+    description: "Official transfer certificate for leaving students.",
+    href: (sid) => `/dashboard/documents/tc?id=${sid}`,
+  },
+  {
+    key: "character",
+    label: "Character Certificate",
+    icon: Award,
+    description: "Character and conduct certificate.",
+    href: (sid) => `/dashboard/documents/character?id=${sid}`,
+  },
+];
 
 export default function DocumentsPage() {
   const [students, setStudents] = useState<Student[]>([]);
   const [classes, setClasses] = useState<Class[]>([]);
   const [settings, setSettings] = useState<SchoolSettings | null>(null);
-  const [selectedStudent, setSelectedStudent] = useState<string>("");
+  const [selectedStudent, setSelectedStudent] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -28,9 +99,9 @@ export default function DocumentsPage() {
         setSettings(set);
         setError("");
       } catch (e) {
-        setError((e as Error).message);
+        if (!cancelled) setError((e as Error).message);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     })();
     return () => {
@@ -41,67 +112,26 @@ export default function DocumentsPage() {
   const student = students.find((s) => s.id === selectedStudent);
   const canGenerate = Boolean(student && !student.archived && settings);
 
-  const documentTypes = [
-    {
-      key: "id-card",
-      label: "Student ID Card",
-      icon: "badge",
-      description: "Official student identity card with photo and details.",
-      href: (sid: string) => `/dashboard/id-cards?id=${sid}`,
-    },
-    {
-      key: "report-card",
-      label: "Report Card",
-      icon: "description",
-      description: "Academic results summary with grades and GPA.",
-      href: (sid: string) => `/dashboard/report-cards?id=${sid}`,
-    },
-    {
-      key: "admit-card",
-      label: "Admit Card",
-      icon: "insert_drive_file",
-      description: "Examination hall ticket with schedule and venue.",
-      href: (sid: string) => `/dashboard/documents/admit-card?id=${sid}`,
-    },
-    {
-      key: "fee-slip",
-      label: "Fee Slip",
-      icon: "receipt",
-      description: "Fee payment receipt and outstanding dues statement.",
-      href: (sid: string) => `/dashboard/documents/fee-slip?id=${sid}`,
-    },
-    {
-      key: "tc",
-      label: "Transfer Certificate",
-      icon: "logout",
-      description: "Official transfer certificate for leaving students.",
-      href: (sid: string) => `/dashboard/documents/tc?id=${sid}`,
-    },
-    {
-      key: "character",
-      label: "Character Certificate",
-      icon: "emoji_events",
-      description: "Character and conduct certificate.",
-      href: (sid: string) => `/dashboard/documents/character?id=${sid}`,
-    },
-  ];
-
   if (loading) {
     return (
-      <Card className="p-8 text-center text-sm text-slate-500">
-        Loading documents…
-      </Card>
+      <div className="space-y-5" role="status" aria-label="Loading documents">
+        <Skeleton className="h-9 w-80 max-w-full" />
+        <Skeleton className="h-24 w-full" />
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <Skeleton key={i} className="h-40 w-full" />
+          ))}
+        </div>
+      </div>
     );
   }
 
-  if (error) {
-    return <Alert message={error} type="error" />;
-  }
+  if (error) return <Alert message={error} type="error" />;
 
   if (students.length === 0) {
     return (
       <EmptyState
-        icon="person_off"
+        icon={FolderOpen}
         title="No students"
         description="Add students first to generate documents."
       />
@@ -109,19 +139,14 @@ export default function DocumentsPage() {
   }
 
   return (
-    <div className="space-y-6">
-      <header className="card p-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold text-slate-900">Documents & Certificates</h1>
-          <p className="text-sm text-slate-500">
-            Generate official documents using real student and school records.
-          </p>
-        </div>
-      </header>
+    <div className="space-y-5">
+      <PageHeader
+        title="Documents & Certificates"
+        description="Generate official documents using real student and school records. The document prints on its own — the app chrome stays off the page."
+      />
 
-      <Card className="p-4">
-        <div className="flex flex-col gap-2">
-          <label className="text-xs font-semibold text-slate-600">Select Student *</label>
+      <Card className="p-4 sm:p-5">
+        <FormField label="Select student" required className="max-w-xl">
           <Select value={selectedStudent} onChange={(e) => setSelectedStudent(e.target.value)}>
             <option value="">Select a student…</option>
             {students
@@ -137,34 +162,53 @@ export default function DocumentsPage() {
                 );
               })}
           </Select>
-        </div>
+        </FormField>
       </Card>
 
+      {!student && (
+        <EmptyState
+          icon={FolderOpen}
+          title="Pick a student to continue"
+          description="Choose a student above and the available documents will appear here."
+        />
+      )}
+
       {student && (
-        <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-4">
-          {documentTypes.map((doc) => {
-            const disabled = !canGenerate;
-            return (
-              <Card key={doc.key} className="p-4 hover:bg-slate-50 transition-colors border border-slate-200 cursor-pointer">
-                <div className="flex items-center gap-3 mb-3">
-                  <div className="w-10 h-10 rounded-lg bg-teal-50 flex items-center justify-center text-teal-600">
-                    <span className="material-symbols-outlined text-lg">{doc.icon}</span>
-                  </div>
-                  <span className="ml-auto text-xs text-slate-400">
-                    {disabled ? "Select student" : "Available"}
-                  </span>
-                </div>
-                <h3 className="font-semibold text-slate-900">{doc.label}</h3>
-                <p className="text-xs text-slate-500 mb-3">{doc.description}</p>
-                <Button
-                  variant={disabled ? "ghost" : "primary"}
-                  disabled={disabled}
-                  onClick={disabled ? undefined : () => window.location.href = doc.href(student.id)}
-                  className="w-full text-sm"
-                >
-                  {disabled ? "Select student first" : "Generate"}
-                </Button>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {DOCUMENT_TYPES.map((doc) => {
+            const Icon = doc.icon;
+            const card = (
+              <Card
+                className={
+                  canGenerate
+                    ? "h-full p-5 transition-colors hover:border-primary/50 hover:bg-surface-muted/50"
+                    : "h-full p-5 opacity-60"
+                }
+              >
+                <span className="grid h-11 w-11 place-items-center rounded-md bg-primary-light text-teal-800 dark:text-teal-100">
+                  <Icon className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <h2 className="mt-3 font-semibold text-on-surface">{doc.label}</h2>
+                <p className="mt-1 text-sm text-muted">{doc.description}</p>
+                <span className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-primary">
+                  {canGenerate ? (
+                    <>
+                      Generate <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    </>
+                  ) : (
+                    "Unavailable"
+                  )}
+                </span>
               </Card>
+            );
+            return canGenerate ? (
+              <Link key={doc.key} href={doc.href(student.id)} className="block rounded-lg">
+                {card}
+              </Link>
+            ) : (
+              <div key={doc.key} aria-disabled="true">
+                {card}
+              </div>
             );
           })}
         </div>

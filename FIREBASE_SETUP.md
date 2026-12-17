@@ -1,100 +1,214 @@
 # Firebase Setup — School Management Software
 
-**Default backend: Firebase** (ponytail + stitch + firebase)
+Backend: Firebase Auth (Email/Password + Google) + Cloud Firestore.
+Profile photos/logo: Cloudinary, signed by `app/api/cloudinary/sign`.
 
-**Project:** `school-mgmt-glass-2025` — School Management Software
-**Web App:** `1:62274083254:web:c2710c6f5f3936be94c917` — School Management Web
-**Region:** us-central (Firestore)
+> **⚠️ Rotate previously committed credentials first.**
+> Earlier revisions of this repo committed demo seed-account passwords
+> (in `scripts/seed.mjs` and these docs) and the app previously allowed any
+> authenticated account to read every collection. Treat every account whose
+> password was ever committed as **compromised**: disable or delete those
+> demo accounts in Firebase Authentication, or reset their passwords, before
+> deploying the new rules. Also rotate the Cloudinary API secret if it was
+> ever shared, and delete any `smtp_pass` value stored in
+> `settings/admin_settings` (rotating that mailbox password too). Git history
+> still contains the old values — rotation, not history rewriting, is what
+> makes them useless.
 
-## 1. Firestore Schema + Security Rules
+## 1. Identity model (provisioning)
 
-Rules already deployed in `firestore.rules`:
-```js
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /{document=**} {
-      allow read, write: if request.auth != null;
-    }
-  }
+Signing in grants **nothing** by itself. Access comes from a provisioned
+record an admin creates:
+
+```
+users/{uid} = {
+  email: "person@school.edu",
+  role: "Admin" | "Teacher" | "Student" | "Parent",
+  student_id: "<students doc id>",   // Student/Parent linkage (optional)
+  student_ids: ["<id>", ...],        // Parent with several children (optional)
+  staff_id: "<staff doc id>",        // Teacher linkage for payslips/leave (optional)
 }
 ```
-Scoped to `authenticated` — mirrors prior Supabase RLS `authenticated` policy.
 
-### Collections (mirrors Supabase tables: classes, students, subjects, marks)
+- `users/{uid}` is the canonical key. The rules also accept a legacy
+  `users/{email}` record **only when the token email is verified**
+  (Google sign-in, or email/password after verification). An unverified
+  email/password account can claim any address, so it never unlocks an
+  email-keyed record.
+- Only Admins can create/update/delete `users` records. There is no
+  self-provisioning: the client must not create a `users` doc on sign-in
+  (the old `ensureUser` behaviour). Unprovisioned users should see a
+  "contact your administrator" screen.
+- Teacher write scope comes from `assignments/ct_{classId}` (class teacher)
+  and `assignments/st_{classId}_{subjectId}` (subject teacher) docs whose
+  `email` matches the provisioned record's email.
 
-- `classes` : { id (auto), name: string, section: string, createdAt: timestamp }
-- `students` : { id, name, roll_number, class_id (ref classes), createdAt }
-- `subjects` : { id, name, code?, description? }
-- `marks` : { id, student_id (ref students), subject_id (ref subjects), exam_term: string, marks_obtained: number, max_marks: number }
+### Bootstrap the first admin
 
-Create via Firebase Console > Firestore > Start in **production mode** (rules above) or via SDK:
+The rules intentionally make it impossible to bootstrap the first admin from
+the client. Do it once in the Firebase Console (console access bypasses
+rules):
+
+1. Authentication → Add user (email + strong password). Copy the user's UID.
+2. Firestore → `users` collection → document with ID = that UID, fields
+   `{ email: "<same email>", role: "Admin" }`.
+3. Sign in to the app as that admin and provision everyone else.
+
+### Migration from email-keyed users
+
+For each existing `users/{email}` doc, create `users/{uid}` with the same
+fields (look the UID up in Authentication). The seed script does this
+automatically for the seed admin/teacher. Once every active user has a
+uid-keyed record, delete the email-keyed docs. Until then, email-keyed users
+must have a verified email to get in.
+
+### Custom claims (recommended next step)
+
+Rules already honour `role`, `student_id` and `staff_id` custom claims as a
+fallback when no `users` doc exists. Setting claims needs the Firebase Admin
+SDK (a small trusted script or Cloud Function — never the browser):
+
 ```js
-import { doc, setDoc } from "firebase/firestore";
-// example: add class
-await setDoc(doc(db, "classes", id), { name, section, createdAt: serverTimestamp() });
+await admin.auth().setCustomUserClaims(uid, { role: "Teacher", staff_id: "st_1" });
 ```
 
-**Indexes:** `firestore.indexes.json` auto-generated — add composite indexes for queries like `marks where student_id == X && exam_term == Y` via console prompt.
+Claims avoid a Firestore read per request and cannot be forged by clients.
+Keep the `users` doc as the admin-visible source of truth and sync claims
+from it whenever a role/linkage changes; users must re-login (or force-refresh
+their ID token) to pick up new claims.
 
-## 2. Auth
+## 2. Firestore security rules
 
-Enabled: Email/Password (`auth.providers.emailPassword: true` in firebase.json)
+`firestore.rules` is deny-by-default with per-collection, per-role rules:
 
-Enable in Console: Authentication > Sign-in method > Email/Password → Enable
+- **Admin** — full access, except audit/history collections
+  (`fee_audit_logs`, `attendance_corrections`, `mark_revisions`,
+  `promotion_history`) are append-only for everyone.
+- **Teacher** — reads school operational data (students, classes, marks,
+  attendance, timetable, library, transport, …); writes marks only for
+  assigned class/subjects and attendance only for classes they are class
+  teacher of; own payslips/staff-attendance/leave via `staff_id`.
+  No finance (payments, invoices, discounts, hostel/route fees), no other
+  people's payroll, no settings, no audit logs.
+- **Student/Parent** — only records linked via `student_id`/`student_ids`
+  (own student record, published marks, attendance, invoices, payments,
+  loans, …) plus reference data (classes, subjects, timetable, exams,
+  books, routes, fee structures, published announcements).
+- Field validation on writes (types, string sizes, marks within
+  `0..max_marks`, money amounts > 0 / ≥ 0, date formats, enums), and
+  `settings` writes are rejected if they contain an SMTP password.
 
-**Seed admin login:** `admin@school.local` / `admin123!` — created by `node scripts/seed.mjs`.
-**Seed teacher login:** `teacher@school.local` / `teacher123!` — also created by the seed script; pick the "Teacher" role tab on the login page.
-
-Seed data (optional): run `node scripts/seed.mjs` from repo root (reads `.env.local`) to
-populate demo classes/subjects/students/attendance/marks/payments via Firestore REST.
-
-## 3. Hosting
-
-`firebase.json` hosting.public = `out` (for Next.js static export) or `build` if using `next build`.
-
-For Next.js App Router + Firebase Hosting, use `firebase apphosting` or deploy via Vercel/Firebase Hosting with `next export`:
-```bash
-npm run build
-firebase deploy --only hosting --project school-mgmt-glass-2025
-```
-
-## 4. Env Vars
-
-Copy `.env.local.example` → `.env.local` and fill (already has API key for web app). For Next.js client SDK, all `NEXT_PUBLIC_` vars are required.
-
-## 5. Local Dev (Next.js + Firebase)
+Deploy rules + indexes (test in the emulator first — see §5):
 
 ```bash
-cd school-management-software
-npm install firebase  # + next, react, tailwind
-npm run dev  # reads .env.local
+firebase deploy --only firestore:rules,firestore:indexes --project <YOUR_PROJECT>
 ```
 
-See `lib/firebase.ts` (to be created) for initialization:
+**Deploy order matters:** provision `users/{uid}` records (and remove the
+client's self-provisioning on sign-in) *before* deploying these rules, or
+existing users will be locked out until provisioned.
 
-```ts
-import { initializeApp } from "firebase/app";
-import { getAuth } from "firebase/auth";
-import { getFirestore } from "firebase/firestore";
-const app = initializeApp({
-  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
-  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
-  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
-  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
-  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
-});
-export const auth = getAuth(app);
-export const db = getFirestore(app);
+### Client query requirements
+
+Rules are not filters. A list query is rejected unless every document it
+could return is readable, so Student/Parent screens must constrain queries,
+e.g. `fee_invoices where student_id == <linked id>`,
+`marks where student_id == <linked id> && published == true`,
+`attendance where student_id == <linked id>`,
+`announcements where audience in ["all", "parents"] && draft == false`.
+Unfiltered "list everything then filter in the browser" calls only work for
+Admin (and Teacher, for operational collections). Composite indexes for the
+scoped queries are in `firestore.indexes.json`.
+
+## 3. Authentication hardening (Firebase Console)
+
+- Enable Email/Password and Google only if both are actually used.
+- Turn on **email enumeration protection** (Authentication → Settings).
+- Disable public sign-up if accounts are admin-created: with the client SDK
+  anyone can call `signUp` against your project. Provisioning rules mean a
+  self-registered account can read nothing, but Identity Platform
+  **blocking functions** (or disabling the Email/Password provider's sign-up
+  via `accounts:signUp` restrictions) stop account creation entirely.
+  At minimum, never auto-provision a role on first sign-in.
+- Require email verification for email/password accounts that rely on
+  legacy email-keyed records.
+- Consider MFA / password policy (Identity Platform) for Admin accounts.
+- Restrict the web API key in Google Cloud Console (API restrictions:
+  Identity Toolkit, Firestore, Secure Token; application restrictions:
+  your domains). The key itself is not a secret, but restrictions limit
+  abuse from other origins.
+
+### App Check (recommended)
+
+Enable **Firebase App Check** (reCAPTCHA Enterprise for web) and enforce it
+for Firestore and Authentication. Rules decide *who* may access data;
+App Check decides whether the request comes from your real app at all,
+which blunts scripted abuse with stolen credentials. Roll out in
+monitor mode first, then enforce. Note the CSP in `middleware.ts` already
+allows the Google endpoints reCAPTCHA needs.
+
+## 4. Seed data (demo only)
+
+`scripts/seed.mjs` writes demo data as a pre-provisioned Admin. Credentials
+come from the environment — there are no defaults:
+
+```bash
+SEED_ADMIN_EMAIL=admin@your-school.edu \
+SEED_ADMIN_PASSWORD='<the admin password>' \
+SEED_TEACHER_EMAIL=teacher@your-school.edu \
+SEED_TEACHER_PASSWORD='<a strong password, 12+ chars>' \
+SEED_CONFIRM_PROJECT=<project-id> \
+node scripts/seed.mjs
 ```
 
-## 6. Supabase Legacy
+Guards: `SEED_CONFIRM_PROJECT` must match the target project exactly, and
+projects that don't look like dev/test/demo/staging are refused unless
+`SEED_ALLOW_PRODUCTION=1` is also set. The seed admin must already exist in
+Auth with an Admin `users` record (§1); the script verifies this, provisions
+the teacher's `users` records, and only then writes demo data. Never seed a
+production project with demo students/payments.
 
-Previous Supabase project `eduadmin` (delplyuxwjcjljeconjj, ap-southeast-1) still exists with tables `classes`, `students`, `subjects`, `marks` and RLS. Keep as backup or migrate data to Firestore via script. Supabase is no longer default.
+## 5. Local testing
 
-## 7. Deploy
+```bash
+firebase emulators:start --only auth,firestore   # ports in firebase.json
+```
 
-- **Firebase Hosting (default):** `firebase deploy --project school-mgmt-glass-2025`
-- **Vercel (alternative):** `vercel --prod` with same `NEXT_PUBLIC_FIREBASE_*` env vars in Vercel dashboard.
+Use the emulator (with `@firebase/rules-unit-testing`) to test rule changes
+before deploying: cover at least unprovisioned, Student/Parent linked vs
+unlinked, Teacher in-scope vs out-of-scope marks/attendance, and Admin
+finance writes. Rules changes without emulator tests have a long history of
+locking everyone out — or letting everyone in.
 
+## 6. Cloudinary uploads
+
+`POST /api/cloudinary/sign` requires `Authorization: Bearer <Firebase ID
+token>` and only signs for provisioned Admin/Teacher users, into allowlisted
+folders (`students`, `staff`, `school`, plus legacy `photos/students`,
+`photos/staff`, `settings/logo`). Server env: `CLOUDINARY_API_SECRET`
+(never exposed to the browser), `NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME`,
+`NEXT_PUBLIC_CLOUDINARY_API_KEY`, and the Firebase web config
+(`NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID`) used to
+verify tokens. Set Cloudinary upload presets / restrictions (image-only,
+max size) in the Cloudinary console as a second layer, since a signed
+upload can still send any image the account accepts.
+
+## 7. Env vars
+
+`.env.local` (gitignored — see `.gitignore`; only `.env.example` may be
+committed):
+
+```
+NEXT_PUBLIC_FIREBASE_API_KEY=...
+NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=...
+NEXT_PUBLIC_FIREBASE_PROJECT_ID=...
+NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=...
+NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=...
+NEXT_PUBLIC_FIREBASE_APP_ID=...
+NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME=...
+NEXT_PUBLIC_CLOUDINARY_API_KEY=...
+CLOUDINARY_API_SECRET=...        # server-only
+```
+
+Never store secrets (SMTP passwords, API secrets, service-account keys) in
+Firestore documents or `NEXT_PUBLIC_*` variables.

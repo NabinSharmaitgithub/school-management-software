@@ -15,7 +15,36 @@ import {
   setUserStudent,
 } from "@/lib/data";
 import type { SchoolSettings, FeeStructure, FeeItem, UserRecord, Student } from "@/lib/data";
-import { Field, GlassButton, GlassCard, Input, Modal, Select, StatusPill } from "@/components/ui";
+import {
+  BookOpen,
+  Bus,
+  CirclePlus,
+  FlaskConical,
+  Library,
+  NotebookPen,
+  Pencil,
+  Plus,
+  ReceiptText,
+  Settings as SettingsIcon,
+  Trash2,
+  Upload,
+  Wallet,
+  type LucideIcon,
+} from "lucide-react";
+import {
+  Alert,
+  Button,
+  Card,
+  Field,
+  Input,
+  Modal,
+  PageHeader,
+  Select,
+  Skeleton,
+  StatusPill,
+  Tabs,
+  Toast,
+} from "@/components/ui";
 
 type Tab = "general" | "fees";
 
@@ -29,20 +58,21 @@ const TIMEZONES = [
 
 const CURRENCIES = ["NPR (रु)", "USD ($)", "EUR (€)", "GBP (£)", "AUD ($)"];
 
-const YEARS = ["2024 - 2025", "2023 - 2024"];
+const CURRENT_YEAR = new Date().getFullYear();
+const YEARS = [0, -1, -2].map((offset) => `${CURRENT_YEAR + offset} - ${CURRENT_YEAR + offset + 1}`);
 
 const emptyFeeItem = (): FeeItem => ({ name: "", kind: "Tuition Fee", amount: 0, frequency: "Monthly" });
 const emptyStructure = () => ({ class_id: "", name: "", fees: [emptyFeeItem()] });
 
 const FREQ_MULT: Record<FeeItem["frequency"], number> = { Monthly: 12, Quarterly: 4, Annual: 1 };
 
-const KIND_ICONS: Record<string, string> = {
-  "Tuition Fee": "menu_book",
-  "Transport Fee": "directions_bus",
-  "Library Fee": "local_library",
-  "Lab Fee": "science",
-  "Exam Fee": "assignment_turned_in",
-  "Other": "receipt_long",
+const KIND_ICONS: Record<string, LucideIcon> = {
+  "Tuition Fee": BookOpen,
+  "Transport Fee": Bus,
+  "Library Fee": Library,
+  "Lab Fee": FlaskConical,
+  "Exam Fee": NotebookPen,
+  "Other": ReceiptText,
 };
 
 function annualTotal(fees: FeeItem[]) {
@@ -94,6 +124,11 @@ export default function SettingsPage() {
   }, []);
 
   const className = (id: string) => classes.find((c) => c.id === id)?.label ?? id;
+
+  const yearOptions = useMemo(
+    () => [...new Set([...YEARS, ...structures.map((s) => s.academic_year).filter(Boolean)])],
+    [structures]
+  );
 
   const visibleStructures = useMemo(
     () => structures.filter((s) => yearFilter === "All Years" || s.academic_year === yearFilter),
@@ -196,40 +231,36 @@ export default function SettingsPage() {
 
   return (
     <div className="space-y-6">
-      <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold">Settings</h1>
-          <p className="text-sm text-on-surface/60">School profile and fee structure</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <GlassButton variant="ghost" onClick={() => setTab("general")} className={tab === "general" ? "bg-primary/15 text-primary font-semibold" : ""}>
-            <span className="material-symbols-outlined text-lg mr-1">settings</span>
-            General
-          </GlassButton>
-          <GlassButton variant="ghost" onClick={() => setTab("fees")} className={tab === "fees" ? "bg-primary/15 text-primary font-semibold" : ""}>
-            <span className="material-symbols-outlined text-lg mr-1">payments</span>
-            Fee Structure
-          </GlassButton>
-        </div>
-      </header>
+      <PageHeader
+        title="Settings"
+        description="School profile, fee structure and portal access"
+        actions={
+          <Tabs<Tab>
+            label="Settings sections"
+            value={tab}
+            onChange={setTab}
+            items={[
+              { value: "general", label: "General", icon: SettingsIcon },
+              { value: "fees", label: "Fee Structure", icon: Wallet },
+            ]}
+          />
+        }
+      />
 
-      {error && (
-        <p className="text-xs text-error bg-rose/10 border border-rose/20 rounded-lg px-3 py-2">{error}</p>
-      )}
-      {savedAt && !error && (
-        <p className="text-xs text-success bg-emerald/10 border border-emerald/20 rounded-lg px-3 py-2">
-          {savedAt}
-        </p>
-      )}
+      {error && <Alert message={error} type="error" />}
+      {savedAt && !error && <Toast message={savedAt} onClose={() => setSavedAt("")} />}
 
       {loading ? (
-        <p className="text-sm text-on-surface/60 py-8 text-center">Loading…</p>
+        <div className="space-y-4" role="status" aria-label="Loading settings">
+          <Skeleton className="h-64 w-full" />
+          <Skeleton className="h-40 w-full" />
+        </div>
       ) : (
         <>
           {/* ── GENERAL ────────────────────────────────────────── */}
           {tab === "general" && (
             <form onSubmit={onSaveGeneral}>
-              <GlassCard className="p-4 sm:p-6 space-y-5">
+              <Card className="p-4 sm:p-6 space-y-5">
                 <div>
                   <h2 className="text-base font-semibold mb-1">Institution Details</h2>
                   <p className="text-xs text-on-surface/60 mb-4">
@@ -245,15 +276,15 @@ export default function SettingsPage() {
                       </p>
                       <div className="flex items-center gap-3">
                         {settings?.logo_url ? (
-                          <img src={settings.logo_url} alt="School logo" className="h-12 rounded-lg border border-slate-200 bg-slate-50 object-contain p-1" />
+                          <img src={settings.logo_url} alt="School logo" className="h-12 rounded-lg border border-border bg-surface-muted object-contain p-1" />
                         ) : (
-                          <div className="flex-1 rounded-lg border border-dashed border-slate-200 bg-slate-50 py-3 text-center text-xs text-on-surface/40">No logo yet</div>
+                          <div className="flex-1 rounded-lg border border-dashed border-border bg-surface-muted/60 py-3 text-center text-xs text-on-surface/40">No logo yet</div>
                         )}
                         {uploading ? (
-                          <GlassButton disabled>Uploading…</GlassButton>
+                          <Button disabled>Uploading…</Button>
                         ) : (
-                          <label className="flex-1 flex items-center justify-center gap-2 rounded-lg border border-dashed border-slate-200 bg-slate-50 py-3 cursor-pointer hover:bg-slate-100 text-xs text-on-surface/60">
-                            <span className="material-symbols-outlined text-lg">upload</span>
+                          <label className="flex-1 flex items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-surface-muted/60 py-3 cursor-pointer hover:bg-surface-muted text-xs text-on-surface/60">
+                            <Upload className="h-4 w-4" aria-hidden="true" />
                             {logoName || "Upload New"}
                             <input
                               type="file"
@@ -264,7 +295,7 @@ export default function SettingsPage() {
                           </label>
                         )}
                         {logoName && !uploading && (
-                          <GlassButton variant="ghost" onClick={() => setLogoName("")}>Remove</GlassButton>
+                          <Button variant="ghost" onClick={() => setLogoName("")}>Remove</Button>
                         )}
                       </div>
                     </div>
@@ -297,20 +328,20 @@ export default function SettingsPage() {
                   </div>
                 </div>
 
-                <div className="flex justify-end gap-3 pt-2 border-t border-on-surface/10">
-                  <GlassButton type="button" variant="ghost" onClick={() => setForm((s) => s && ({ school_name: settings?.school_name ?? "", school_address: settings?.school_address ?? "", timezone: settings?.timezone ?? "", currency: settings?.currency ?? "", fee_clearance_date: settings?.fee_clearance_date ?? "" }))}>
+                <div className="flex justify-end gap-3 pt-2 border-t border-border">
+                  <Button type="button" variant="ghost" onClick={() => setForm((s) => s && ({ school_name: settings?.school_name ?? "", school_address: settings?.school_address ?? "", timezone: settings?.timezone ?? "", currency: settings?.currency ?? "", fee_clearance_date: settings?.fee_clearance_date ?? "" }))}>
                     Cancel
-                  </GlassButton>
-                  <GlassButton type="submit">Save Changes</GlassButton>
+                  </Button>
+                  <Button type="submit">Save Changes</Button>
                 </div>
-              </GlassCard>
+              </Card>
             </form>
           )}
 
           {/* ── FEE STRUCTURE ─────────────────────────────────── */}
           {tab === "fees" && (
             <>
-            <GlassCard className="p-4 sm:p-6">
+            <Card className="p-4 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
                   <h2 className="text-base font-semibold">Fee Structure Configuration</h2>
@@ -321,21 +352,21 @@ export default function SettingsPage() {
                 <div className="flex flex-wrap gap-2">
                   <Select className="!w-auto" value={yearFilter} onChange={(e) => setYearFilter(e.target.value)}>
                     <option>All Years</option>
-                    {YEARS.map((y) => (
+                    {yearOptions.map((y) => (
                       <option key={y}>{y}</option>
                     ))}
                   </Select>
-                  <GlassButton onClick={openCreate}>
-                    <span className="material-symbols-outlined text-lg">add</span>
+                  <Button onClick={openCreate}>
+                    <Plus className="h-4 w-4" aria-hidden="true" />
                     Create Structure
-                  </GlassButton>
+                  </Button>
                 </div>
               </div>
 
               <div className="flex flex-wrap gap-2 mb-5">
                 <Select className="!w-auto" value={year} onChange={(e) => setYear(e.target.value)}>
                   {YEARS.map((y) => (
-                    <option key={y}>Academic Year: {y}</option>
+                    <option key={y} value={y}>Academic Year: {y}</option>
                   ))}
                 </Select>
               </div>
@@ -350,30 +381,31 @@ export default function SettingsPage() {
                 {visibleStructures.map((s) => {
                   const total = annualTotal(s.fees);
                   return (
-                    <div key={s.id} className="glass-panel p-4">
+                    <div key={s.id} className="card p-4">
                       <div className="flex items-start justify-between mb-3">
                         <div>
-                          <p className="text-xs text-primary/70">{className(s.class_id)}</p>
+                          <p className="text-xs text-primary">{className(s.class_id)}</p>
                           <p className="font-semibold text-on-surface">{s.name}</p>
                           <p className="text-[11px] text-on-surface/50">{s.academic_year}</p>
                         </div>
                         <div className="flex gap-1">
-                          <button onClick={() => openEdit(s)} className="text-on-surface/50 hover:text-primary transition" aria-label="Edit structure">
-                            <span className="material-symbols-outlined text-lg">edit</span>
+                          <button type="button" onClick={() => openEdit(s)} className="grid h-11 w-11 place-items-center rounded-md text-muted transition-colors hover:bg-surface-muted hover:text-primary" aria-label={`Edit ${s.name}`}>
+                            <Pencil className="h-5 w-5" aria-hidden="true" />
                           </button>
-                          <button onClick={() => setConfirmDel(s.id)} className="text-on-surface/50 hover:text-error transition" aria-label="Delete structure">
-                            <span className="material-symbols-outlined text-lg">delete</span>
+                          <button type="button" onClick={() => setConfirmDel(s.id)} className="grid h-11 w-11 place-items-center rounded-md text-muted transition-colors hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-950 dark:hover:text-rose-200" aria-label={`Delete ${s.name}`}>
+                            <Trash2 className="h-5 w-5" aria-hidden="true" />
                           </button>
                         </div>
                       </div>
 
                       <div className="space-y-2">
                         {s.fees.map((f, i) => (
-                          <div key={i} className="flex items-center justify-between rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm">
+                          <div key={i} className="flex items-center justify-between rounded-lg bg-surface-muted/60 border border-border px-3 py-2 text-sm">
                             <span className="flex items-center gap-2 text-on-surface/80">
-                              <span className="material-symbols-outlined text-base text-primary/50">
-                                {KIND_ICONS[f.kind] ?? "receipt_long"}
-                              </span>
+                              {(() => {
+                                const KindIcon = KIND_ICONS[f.kind] ?? ReceiptText;
+                                return <KindIcon className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />;
+                              })()}
                               <span>
                                 {f.name}
                                 <span className="text-[11px] text-on-surface/50 ml-2">{f.kind}</span>
@@ -387,7 +419,7 @@ export default function SettingsPage() {
                         ))}
                       </div>
 
-                      <div className="mt-3 pt-3 border-t border-on-surface/10 flex items-center justify-between">
+                      <div className="mt-3 pt-3 border-t border-border flex items-center justify-between">
                         <span className="text-xs text-on-surface/50">Estimated Annual Total</span>
                         <span className="font-bold text-on-surface">रु{total.toLocaleString("en-IN")}</span>
                       </div>
@@ -395,9 +427,9 @@ export default function SettingsPage() {
                   );
                 })}
               </div>
-            </GlassCard>
+            </Card>
 
-            <GlassCard className="p-4 sm:p-6">
+            <Card className="p-4 sm:p-6">
               <div className="mb-4">
                 <h2 className="text-base font-semibold">Portal Access</h2>
                 <p className="text-xs text-on-surface/60">
@@ -406,14 +438,14 @@ export default function SettingsPage() {
               </div>
               {users.length === 0 ? (
                 <p className="text-sm text-on-surface/60 py-6 text-center">
-                  No portal accounts yet. Accounts are created when a Student/Parent role signs in.
+                  No portal accounts yet. Provision Student/Parent accounts first, then link each one to a student here.
                 </p>
               ) : (
                 <div className="space-y-2">
                   {users.map((usr) => (
                     <div
                       key={usr.id}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm"
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-surface-muted/60 border border-border px-3 py-2 text-sm"
                     >
                       <div className="min-w-0">
                         <p className="font-medium text-on-surface truncate">{usr.email}</p>
@@ -440,7 +472,7 @@ export default function SettingsPage() {
                   ))}
                 </div>
               )}
-            </GlassCard>
+            </Card>
             </>
           )}
         </>
@@ -475,7 +507,7 @@ export default function SettingsPage() {
                 onClick={() => setStructForm((f) => ({ ...f, fees: [...f.fees, emptyFeeItem()] }))}
                 className="text-xs text-primary flex items-center gap-1 hover:underline"
               >
-                <span className="material-symbols-outlined text-base">add_circle</span>
+                <CirclePlus className="h-4 w-4" aria-hidden="true" />
                 Add Fee Item
               </button>
             </div>
@@ -516,24 +548,22 @@ export default function SettingsPage() {
                   </Select>
                   <button
                     type="button"
-                    className="col-span-1 text-on-surface/40 hover:text-error transition"
+                    className="col-span-1 grid min-h-11 place-items-center rounded-md text-muted transition-colors hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-950 dark:hover:text-rose-200"
                     onClick={() => setStructForm((x) => ({ ...x, fees: x.fees.filter((_, j) => j !== i) }))}
                     aria-label="Remove fee item"
                   >
-                    <span className="material-symbols-outlined">delete</span>
+                    <Trash2 className="h-5 w-5" aria-hidden="true" />
                   </button>
                 </div>
               ))}
             </div>
           </div>
 
-          {error && (
-            <p className="text-xs text-error bg-rose/10 border border-rose/20 rounded-lg px-3 py-2">{error}</p>
-          )}
+          {error && <Alert message={error} type="error" />}
 
           <div className="flex justify-end gap-3 pt-2">
-            <GlassButton type="button" variant="ghost" onClick={() => setStructOpen(false)}>Cancel</GlassButton>
-            <GlassButton type="submit">{editing ? "Save Changes" : "Create Structure"}</GlassButton>
+            <Button type="button" variant="ghost" onClick={() => setStructOpen(false)}>Cancel</Button>
+            <Button type="submit">{editing ? "Save Changes" : "Create Structure"}</Button>
           </div>
         </form>
       </Modal>
@@ -544,8 +574,8 @@ export default function SettingsPage() {
           This permanently removes the fee structure for this grade.
         </p>
         <div className="flex justify-end gap-3">
-          <GlassButton variant="ghost" onClick={() => setConfirmDel("")}>Cancel</GlassButton>
-          <GlassButton variant="danger" onClick={onDeleteStructure}>Delete</GlassButton>
+          <Button variant="ghost" onClick={() => setConfirmDel("")}>Cancel</Button>
+          <Button variant="danger" onClick={onDeleteStructure}>Delete</Button>
         </div>
       </Modal>
     </div>

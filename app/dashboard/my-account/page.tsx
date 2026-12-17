@@ -1,4 +1,5 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -9,6 +10,8 @@ import { getUserByEmail, getStudent } from "@/lib/data";
 import type { UserRecord, Student } from "@/lib/data";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 import { Field, GlassButton, GlassCard, Input } from "@/components/ui";
+import { NotificationPreferencesPanel } from "@/components/dashboard/notification-preferences";
+import { disablePushOnThisDevice } from "@/lib/notification-client";
 
 export default function MyAccountPage() {
   const scope = useTeacherScope();
@@ -81,6 +84,7 @@ export default function MyAccountPage() {
   }
 
   async function onSignOut() {
+    await disablePushOnThisDevice().catch(() => {});
     await signOut(auth!);
     router.replace("/");
   }
@@ -98,7 +102,7 @@ export default function MyAccountPage() {
         </div>
         {scope.isAdmin && (
           <Link href="/dashboard/settings" className="glass-btn-ghost inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium">
-            <span className="material-symbols-outlined text-lg">settings</span>
+            <Icon name="settings" className="h-5 w-5" />
             Admin Settings
           </Link>
         )}
@@ -124,7 +128,7 @@ export default function MyAccountPage() {
           </Field>
           <div>
             <GlassButton variant="ghost" onClick={onSignOut}>
-              <span className="material-symbols-outlined text-lg">logout</span>
+              <Icon name="logout" className="h-5 w-5" />
               Sign out
             </GlassButton>
           </div>
@@ -176,6 +180,14 @@ export default function MyAccountPage() {
           </form>
         </GlassCard>
       </div>
+
+      <GlassCard className="p-4">
+        <h2 className="font-semibold text-sm mb-1">Notifications</h2>
+        <p className="text-sm text-on-surface/60 mb-4">
+          Choose how the school reaches you: push on this device, SMS, or in-app only.
+        </p>
+        <NotificationPreferencesPanel />
+      </GlassCard>
     </div>
   );
 }

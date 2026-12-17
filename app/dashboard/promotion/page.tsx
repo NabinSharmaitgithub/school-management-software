@@ -204,8 +204,8 @@ export default function PromotionPage() {
       <Card className="p-4">
         <form onSubmit={onPromote} className="grid grid-cols-1 sm:grid-cols-4 gap-4 items-end">
           <div className="flex flex-col gap-2">
-            <label className="text-xs font-semibold text-slate-600">Student *</label>
-            <Select
+            <label htmlFor="promo-student" className="text-xs font-semibold text-on-surface/70">Student *</label>
+            <Select id="promo-student"
               value={selectedStudent}
               onChange={(e) => setSelectedStudent(e.target.value)}
             >
@@ -218,8 +218,8 @@ export default function PromotionPage() {
             </Select>
           </div>
           <div className="flex flex-col gap-2">
-            <label className="text-xs font-semibold text-slate-600">Destination Class *</label>
-            <Select value={destClass} onChange={(e) => setDestClass(e.target.value)}>
+            <label htmlFor="promo-dest" className="text-xs font-semibold text-on-surface/70">Destination Class *</label>
+            <Select id="promo-dest" value={destClass} onChange={(e) => setDestClass(e.target.value)}>
               <option value="">Select class…</option>
               {destOptions.map((o) => (
                 <option key={o.id} value={o.id}>
@@ -229,8 +229,8 @@ export default function PromotionPage() {
             </Select>
           </div>
           <div className="flex flex-col gap-2">
-            <label className="text-xs font-semibold text-slate-600">Academic Year *</label>
-            <Select value={academicYear} onChange={(e) => setAcademicYear(e.target.value)}>
+            <label htmlFor="promo-year" className="text-xs font-semibold text-on-surface/70">Academic Year *</label>
+            <Select id="promo-year" value={academicYear} onChange={(e) => setAcademicYear(e.target.value)}>
               <option value="2026 - 2027">2026 - 2027</option>
               <option value="2027 - 2028">2027 - 2028</option>
             </Select>
@@ -248,8 +248,8 @@ export default function PromotionPage() {
         </p>
         <form onSubmit={onBulkPromote} className="grid grid-cols-1 sm:grid-cols-4 gap-4 items-end">
           <div className="flex flex-col gap-2">
-            <label className="text-xs font-semibold text-slate-600">Class *</label>
-            <Select
+            <label htmlFor="promo-class" className="text-xs font-semibold text-on-surface/70">Class *</label>
+            <Select id="promo-class"
               value={bulkFrom}
               onChange={(e) => { setBulkFrom(e.target.value); setBulkTo(""); }}
             >
@@ -263,8 +263,8 @@ export default function PromotionPage() {
             </p>
           </div>
           <div className="flex flex-col gap-2">
-            <label className="text-xs font-semibold text-slate-600">Destination Class *</label>
-            <Select value={bulkTo} onChange={(e) => setBulkTo(e.target.value)}>
+            <label htmlFor="promo-bulk-dest" className="text-xs font-semibold text-on-surface/70">Destination Class *</label>
+            <Select id="promo-bulk-dest" value={bulkTo} onChange={(e) => setBulkTo(e.target.value)}>
               <option value="">Select class…</option>
               {(classes.find((c) => c.id === bulkFrom) ? destOptions.filter((o) => o.id !== bulkFrom) : destOptions).map((o) => (
                 <option key={o.id} value={o.id}>{o.label}</option>
@@ -272,8 +272,8 @@ export default function PromotionPage() {
             </Select>
           </div>
           <div className="flex flex-col gap-2">
-            <label className="text-xs font-semibold text-slate-600">Academic Year *</label>
-            <Select value={bulkYear} onChange={(e) => setBulkYear(e.target.value)}>
+            <label htmlFor="promo-bulk-year" className="text-xs font-semibold text-on-surface/70">Academic Year *</label>
+            <Select id="promo-bulk-year" value={bulkYear} onChange={(e) => setBulkYear(e.target.value)}>
               <option value="2026 - 2027">2026 - 2027</option>
               <option value="2027 - 2028">2027 - 2028</option>
             </Select>

@@ -14,9 +14,25 @@ import {
   serverTimestamp,
   deleteField,
   writeBatch,
+  runTransaction,
+  arrayUnion,
   type QueryDocumentSnapshot,
 } from "firebase/firestore";
-import { db } from "@/lib/firebase";
+import { auth, db } from "@/lib/firebase";
+import { notifySafely } from "@/lib/notification-client";
+import {
+  addDaysToDateString,
+  academicYearForMonth,
+  academicYearsEqual,
+  dueDateForMonth,
+  feeItemsForMonth,
+  invoiceIdFor,
+  isDateString,
+  normalizeAcademicYear,
+  num,
+  parseAcademicYearStart,
+  todayLocal,
+} from "@/lib/utils";
 
 export type Student = {
   id: string;
@@ -40,6 +56,13 @@ export type Student = {
   graduated?: boolean;
   graduatedAt?: string;
   createdAt?: unknown;
+  // IEMIS (CEHRD) reporting fields — admin-only aggregates, see IEMIS.md.
+  iemis_ethnicity?: string;
+  iemis_disability?: string;
+  iemis_scholarship?: string;
+  iemis_mother_tongue?: string;
+  iemis_status?: string;
+  iemis_new_admission?: boolean;
 };
 
 export type Class = {
@@ -70,6 +93,13 @@ export type Mark = {
   practical_marks?: number;
   published?: boolean;
   published_at?: string;
+  // Bulk-entry fields (stored on the same doc by bulkSetMarks):
+  academic_year?: string;
+  status?: BulkMarkStatus;
+  percentage?: number;
+  grade?: string;
+  remarks?: string;
+  section?: string;
 };
 
 export type MarkRevision = {
@@ -97,6 +127,8 @@ export type BulkMarkEntry = {
   exam_term: string;
   academic_year: string;
   max_marks: number;
+  /** Explicit opt-in to overwrite a published mark; never stored. */
+  allow_overwrite_published?: boolean;
   marks_obtained?: number;
   has_practical?: boolean;
   max_practical_marks?: number;
@@ -153,6 +185,7 @@ export type FeeInvoice = {
   paid: number; // sum of payments against this invoice
   due_date: string; // YYYY-MM-DD
   status: FeeInvoiceStatus;
+  fee_structure_id?: string;
 };
 
 export type Discount = {
@@ -213,6 +246,8 @@ export type UserRecord = {
   email: string;
   role: UserRole;
   student_id?: string;
+  student_ids?: string[];
+  staff_id?: string;
 };
 
 export type Staff = {
@@ -225,6 +260,21 @@ export type Staff = {
   joined?: string; // YYYY-MM-DD
   status: "active" | "on_leave" | "inactive";
   photo_url?: string;
+  /** Monthly basic salary (रु). Payroll falls back to a default + warning when unset. */
+  basic_salary?: number;
+  allowances?: number;
+  deductions?: number;
+  gender?: string;
+  // IEMIS (CEHRD) reporting fields — see IEMIS.md.
+  iemis_gender?: string;
+  iemis_employment_type?: string;
+  iemis_qualification?: string;
+  iemis_training?: string;
+  iemis_teaching_level?: string;
+  iemis_subject?: string;
+  iemis_experience_years?: number;
+  iemis_ethnicity?: string;
+  iemis_disability?: string;
 };
 
 export type LeaveRequest = {
@@ -234,14 +284,6 @@ export type LeaveRequest = {
   end_date: string; // YYYY-MM-DD
   reason: string;
   status: "pending" | "approved" | "rejected";
-};
-
-export type NotificationItem = {
-  id: string;
-  title: string;
-  body?: string;
-  read: boolean;
-  createdAt?: unknown;
 };
 
 export type Assignment = {
@@ -278,6 +320,8 @@ export type Loan = {
   returned_date?: string; // set when returned
   fine?: number; // computed at return or when fine collected, रु
   fine_paid?: boolean;
+  /** Amount of fine actually collected so far; outstanding = fine - this. */
+  fine_paid_amount?: number;
 };
 
 export type Announcement = {
@@ -297,10 +341,20 @@ export type Broadcast = {
   id: string;
   subject: string;
   body: string;
-  channel: "inapp" | "sms" | "email";
+  channel: "inapp" | "push" | "sms" | "email";
   groups: string[]; // recipient group names
   count: number;
-  status: "delivered" | "pending" | "failed";
+  // sent = dispatched via notification server; queued_not_configured =
+  // recorded + queued in outbox but providers not configured yet.
+  // posted_notice_board/delivered are legacy values on old docs only.
+  status:
+    | "sent"
+    | "queued_not_configured"
+    | "posted_notice_board"
+    | "delivered"
+    | "pending"
+    | "failed";
+  summary?: string;
   createdAt?: unknown;
 };
 
@@ -308,6 +362,8 @@ export type ThreadMessage = {
   id?: string;
   text: string;
   from: string;
+  /** Stable sender key (lowercase email / staff:<id>), not the display name. */
+  from_key?: string;
   at: string; // ISO timestamp
   mine: boolean;
 };
@@ -316,6 +372,9 @@ export type Thread = {
   id: string;
   name: string;
   participants: string[];
+  /** Stable participant keys (lowercase email / staff:<id>). Legacy threads
+   *  keyed only by display name get this backfilled on first open. */
+  participant_keys?: string[];
   unread: number;
   online?: boolean;
   messages: ThreadMessage[];
@@ -442,6 +501,8 @@ export type Payslip = {
   deductions: number;
   status: "paid" | "pending";
   payment_date?: string;
+  /** True when basic came from the fallback default, not staff.basic_salary. */
+  salary_fallback?: boolean;
 };
 
 export type TimetableEntry = {
@@ -491,6 +552,23 @@ const col = {
   mark_revisions: () => collection(db!, "mark_revisions"),
   promotion_history: () => collection(db!, "promotion_history"),
 };
+
+/** Recursively strip undefined from plain objects/arrays before a write.
+ *  Firestore sentinels (serverTimestamp/deleteField) are class instances and
+ *  pass through untouched. Belt-and-braces alongside ignoreUndefinedProperties. */
+export function stripUndefined<T>(value: T): T {
+  if (Array.isArray(value)) return value.map((v) => stripUndefined(v)) as T;
+  if (value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) out[k] = stripUndefined(v);
+    }
+    return out as T;
+  }
+  return value;
+}
+
+const clean = stripUndefined;
 
 /** List all docs in a collection, ordered by name when available. */
 export async function listDocs<T>(c: ReturnType<typeof col[keyof typeof col]>): Promise<
@@ -633,20 +711,6 @@ export async function listLoansPaginated(
   return { items, lastDoc: last, hasMore };
 }
 
-/** Paginated notifications (ordered by createdAt desc). */
-export async function listNotificationsPaginated(
-  pageSize: number,
-  lastDoc?: QueryDocumentSnapshot | null
-): Promise<{ items: NotificationItem[]; lastDoc: QueryDocumentSnapshot | null; hasMore: boolean }> {
-  const baseQuery = query(col.notifications(), limit(pageSize));
-  const q = lastDoc ? query(baseQuery, startAfter(lastDoc)) : baseQuery;
-  const snap = await getDocs(q);
-  const items = snap.docs.map((d) => ({ ...(d.data() as NotificationItem), id: d.id }));
-  const last = snap.docs[snap.docs.length - 1] ?? null;
-  const hasMore = snap.docs.length === pageSize && !!last;
-  return { items, lastDoc: last, hasMore };
-}
-
 export async function listStudents({ includeArchived = false }: { includeArchived?: boolean } = {}): Promise<Student[]> {
   const q = query(col.students(), orderBy("name"));
   const snap = await getDocs(q);
@@ -658,26 +722,26 @@ export async function listStudents({ includeArchived = false }: { includeArchive
 }
 
 export async function listGraduatedStudents(): Promise<Student[]> {
-  const q = query(col.students(), orderBy("name"));
-  const snap = await getDocs(q);
+  const snap = await getDocs(query(col.students(), where("graduated", "==", true)));
   return snap.docs
     .map((d) => ({ ...(d.data() as Student), id: d.id }))
-    .filter((s) => s.graduated);
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export async function listArchivedStudents(): Promise<Student[]> {
-  const q = query(col.students(), orderBy("name"));
-  const snap = await getDocs(q);
+  const snap = await getDocs(query(col.students(), where("archived", "==", true)));
   return snap.docs
     .map((d) => ({ ...(d.data() as Student), id: d.id }))
-    .filter((s) => s.archived);
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** Check whether an admission number already exists (excluding a given student id for edits). */
 export async function admissionNumberExists(admissionNumber: string, excludeId?: string): Promise<boolean> {
   if (!admissionNumber) return false;
-  const students = await listStudents({ includeArchived: true });
-  return students.some((s) => s.admission_number === admissionNumber && s.id !== excludeId);
+  const snap = await getDocs(
+    query(col.students(), where("admission_number", "==", admissionNumber))
+  );
+  return snap.docs.some((d) => d.id !== excludeId);
 }
 
 export async function studentsInClass(classId: string): Promise<Student[]> {
@@ -685,7 +749,7 @@ export async function studentsInClass(classId: string): Promise<Student[]> {
   const snap = await getDocs(q);
   return snap.docs
     .map((d) => ({ ...(d.data() as Student), id: d.id }))
-    .filter((s) => !s.archived)
+    .filter((s) => !s.archived && !s.graduated)
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -708,12 +772,12 @@ export async function getStudent(id: string): Promise<Student | null> {
 
 export async function addStudent(data: Omit<Student, "id">) {
   const ref = doc(col.students());
-  await setDoc(ref, { ...data, createdAt: serverTimestamp() });
+  await setDoc(ref, clean({ ...data, createdAt: serverTimestamp() }));
   return ref.id;
 }
 
 export async function updateStudent(id: string, data: Partial<Student>) {
-  await updateDoc(doc(db!, "students", id), data);
+  await updateDoc(doc(db!, "students", id), clean(data));
 }
 
 export async function archiveStudent(id: string) {
@@ -763,10 +827,12 @@ export async function promoteStudent(
   if (student.class_id === toClassId) {
     throw new Error("Student is already in the destination class.");
   }
-  // Prevent duplicate promotion for the same academic year
-  const history = await listPromotionHistory();
-  const alreadyPromoted = history.some(
-    (h) => h.student_id === studentId && h.academic_year === academicYear
+  // Prevent duplicate promotion for the same academic year (any legacy format)
+  const histSnap = await getDocs(
+    query(col.promotion_history(), where("student_id", "==", studentId))
+  );
+  const alreadyPromoted = histSnap.docs.some((d) =>
+    academicYearsEqual((d.data() as PromotionRecord).academic_year, academicYear)
   );
   if (alreadyPromoted) {
     throw new Error("Student already promoted for this academic year.");
@@ -781,7 +847,7 @@ export async function promoteStudent(
     student_name: student.name,
     from_class_id: student.class_id,
     to_class_id: toClassId,
-    academic_year: academicYear,
+    academic_year: normalizeAcademicYear(academicYear) ?? academicYear,
     promoted_by: promotedBy,
     promoted_at: new Date().toISOString(),
   });
@@ -813,7 +879,7 @@ export async function promoteClass(
   let promoted = 0;
   let skipped = 0;
   for (const s of roster) {
-    if (history.some((h) => h.student_id === s.id && h.academic_year === academicYear)) {
+    if (history.some((h) => h.student_id === s.id && academicYearsEqual(h.academic_year, academicYear))) {
       skipped++;
       continue;
     }
@@ -823,7 +889,7 @@ export async function promoteClass(
       student_name: s.name,
       from_class_id: fromClassId,
       to_class_id: toClassId,
-      academic_year: academicYear,
+      academic_year: normalizeAcademicYear(academicYear) ?? academicYear,
       promoted_by: promotedBy,
       promoted_at: promotedAt,
     });
@@ -841,12 +907,12 @@ export async function listPromotionHistory(): Promise<PromotionRecord[]> {
 
 export async function addClass(data: Omit<Class, "id">) {
   const ref = doc(col.classes());
-  await setDoc(ref, { ...data, createdAt: serverTimestamp() });
+  await setDoc(ref, clean({ ...data, createdAt: serverTimestamp() }));
   return ref.id;
 }
 
 export async function updateClass(id: string, data: Partial<Class>) {
-  await updateDoc(doc(db!, "classes", id), data);
+  await updateDoc(doc(db!, "classes", id), clean(data));
 }
 
 export async function deleteClass(id: string) {
@@ -855,12 +921,12 @@ export async function deleteClass(id: string) {
 
 export async function addSubject(data: Omit<Subject, "id">) {
   const ref = doc(col.subjects());
-  await setDoc(ref, data);
+  await setDoc(ref, clean(data));
   return ref.id;
 }
 
 export async function updateSubject(id: string, data: Partial<Subject>) {
-  await updateDoc(doc(db!, "subjects", id), data);
+  await updateDoc(doc(db!, "subjects", id), clean(data));
 }
 
 export async function deleteSubject(id: string) {
@@ -916,7 +982,10 @@ export async function setAttendance(
 
   await setDoc(ref, { class_id: classId, student_id: studentId, date, status });
 
-  // Record an audit correction when status changed and a corrector is identified.
+  if (status === "absent" && previous !== "absent") {
+    notifySafely({ kind: "attendance_absent", date, class_id: classId, student_ids: [studentId] });
+  }
+
   if (correctedBy && previous !== undefined && previous !== status) {
     await writeAttendanceCorrection({
       student_id: studentId,
@@ -927,6 +996,48 @@ export async function setAttendance(
       reason: reason || "Attendance corrected",
       corrected_by: correctedBy,
     });
+  }
+}
+
+/** Save a whole class roster for one date in a single batch (incl. all-present
+ *  days with no prior records), with correction audit entries for changes. */
+export async function setClassAttendance(
+  classId: string,
+  date: string,
+  entries: { student_id: string; status: AttendanceEntry["status"] }[],
+  correctedBy?: string,
+  reason?: string
+) {
+  const existing = await attendanceFor(classId, date);
+  const batch = writeBatch(db!);
+  for (const e of entries) {
+    batch.set(doc(col.attendance(), `${e.student_id}_${date}`), {
+      class_id: classId,
+      student_id: e.student_id,
+      date,
+      status: e.status,
+    });
+    const previous = existing[e.student_id];
+    if (correctedBy && previous !== undefined && previous !== e.status) {
+      batch.set(doc(col.attendance_corrections()), {
+        student_id: e.student_id,
+        class_id: classId,
+        date,
+        previous_status: previous,
+        new_status: e.status,
+        reason: reason || "Attendance corrected",
+        corrected_by: correctedBy,
+        corrected_at: new Date().toISOString(),
+      });
+    }
+  }
+  await batch.commit();
+
+  const newlyAbsent = entries
+    .filter((e) => e.status === "absent" && existing[e.student_id] !== "absent")
+    .map((e) => e.student_id);
+  if (newlyAbsent.length) {
+    notifySafely({ kind: "attendance_absent", date, class_id: classId, student_ids: newlyAbsent });
   }
 }
 
@@ -950,23 +1061,66 @@ export async function listPayments(): Promise<Payment[]> {
   return snap.docs.map((d) => ({ ...(d.data() as Payment), id: d.id }));
 }
 
+/** Manual (non-invoice) payment. Invoice payments must go through
+ *  recordInvoicePayment so the invoice balance/status stay in sync. */
 export async function addPayment(data: Omit<Payment, "id">) {
+  if (!Number.isFinite(data.amount) || data.amount <= 0) {
+    throw new Error("Payment amount must be greater than zero.");
+  }
+  if (data.invoice_id) {
+    throw new Error("Use recordInvoicePayment for invoice payments.");
+  }
   const ref = doc(col.payments());
-  await setDoc(ref, { ...data, createdAt: serverTimestamp() });
+  await setDoc(ref, clean({ ...data, createdAt: serverTimestamp() }));
   return ref.id;
 }
 
-export async function deletePayment(id: string) {
-  await deleteDoc(doc(db!, "payments", id));
+/** Delete a payment; if it was against an invoice, reverse the invoice's
+ *  paid amount and status in the same transaction. */
+export async function deletePayment(id: string, recordedBy?: string) {
+  const payRef = doc(db!, "payments", id);
+  await runTransaction(db!, async (tx) => {
+    const paySnap = await tx.get(payRef);
+    if (!paySnap.exists()) return;
+    const payment = paySnap.data() as Payment;
+    let invoiceRef = null as ReturnType<typeof doc> | null;
+    let invoice: FeeInvoice | null = null;
+    let lf: LateFee = { grace_days: 0, penalty_type: "FIXED", penalty_value: 0 };
+    if (payment.invoice_id) {
+      invoiceRef = doc(db!, "fee_invoices", payment.invoice_id);
+      const [invSnap, lfSnap] = await Promise.all([
+        tx.get(invoiceRef),
+        tx.get(doc(db!, "late_fees", "config")),
+      ]);
+      if (invSnap.exists()) invoice = { ...(invSnap.data() as FeeInvoice), id: invSnap.id };
+      if (lfSnap.exists()) lf = lfSnap.data() as LateFee;
+    }
+    tx.delete(payRef);
+    if (invoice && invoiceRef) {
+      const paid = Math.max(0, num(invoice.paid) - num(payment.amount));
+      // Status is recomputed from scratch (the stored PAID no longer holds).
+      const h = hydrate({ ...invoice, paid, status: "PENDING" }, todayLocal(), lf);
+      tx.update(invoiceRef, { paid, late_fee: h.late_fee, payable: h.payable, status: h.status });
+    }
+    tx.set(doc(col.fee_audit_logs()), {
+      action: "deletion",
+      invoice_id: payment.invoice_id,
+      student_id: payment.student_id,
+      amount: payment.amount,
+      recorded_by: recordedBy ?? auth?.currentUser?.email ?? payment.recorded_by ?? "",
+      reason: `Deleted payment ${payment.receipt_number ?? id}; invoice balance reversed`,
+      created_at: new Date().toISOString(),
+    });
+  });
 }
 
 /** Write an audit entry for a financial operation. */
 export async function writeFeeAuditLog(data: Omit<FeeAuditLog, "id">) {
   const ref = doc(col.fee_audit_logs());
-  await setDoc(ref, {
+  await setDoc(ref, clean({
     ...data,
     created_at: new Date().toISOString(),
-  });
+  }));
 }
 
 export async function listFeeAuditLogs(): Promise<FeeAuditLog[]> {
@@ -983,11 +1137,11 @@ export async function listInvoices(): Promise<FeeInvoice[]> {
 }
 
 async function getDiscount(studentId: string): Promise<Discount | null> {
-  const snap = await getDocs(col.discounts());
+  const snap = await getDocs(query(col.discounts(), where("student_id", "==", studentId)));
   const list = snap.docs.map((d) => ({ ...(d.data() as Discount), id: d.id }));
-  const act = list.find((x) => x.student_id === studentId && x.active);
-  return act ?? null;
+  return list.find((x) => x.active) ?? null;
 }
+void getDiscount;
 
 export async function listDiscounts(): Promise<Discount[]> {
   const snap = await getDocs(col.discounts());
@@ -996,93 +1150,177 @@ export async function listDiscounts(): Promise<Discount[]> {
 
 export async function addDiscount(data: Omit<Discount, "id">) {
   const ref = doc(col.discounts());
-  await setDoc(ref, { ...data, active: data.active ?? true });
+  await setDoc(ref, clean({ ...data, active: data.active ?? true }));
   return ref.id;
 }
 
 async function getLateFee(): Promise<LateFee> {
-  const ref = doc(db!, "late_fees", "config");
-  const snap = await getDoc(ref);
+  const snap = await getDoc(doc(db!, "late_fees", "config"));
   if (!snap.exists()) return { grace_days: 0, penalty_type: "FIXED", penalty_value: 0 };
   return snap.data() as LateFee;
 }
 
 export async function setLateFee(data: LateFee) {
-  await setDoc(doc(db!, "late_fees", "config"), data);
+  await setDoc(doc(db!, "late_fees", "config"), clean(data));
 }
 
-/** Default due date = 10th of the invoice's month. */
-function dueDateFor(month: string): string {
-  const [y, m] = month.split("-");
-  return new Date(Number(y), Number(m) - 1, 10).toISOString().slice(0, 10);
+/** Late fee owed on `asOf` (YYYY-MM-DD): applies once past due_date + grace. */
+function lateFeeFor(inv: Pick<FeeInvoice, "total" | "discount" | "due_date">, asOf: string, lf: LateFee): number {
+  const deadline = addDaysToDateString(inv.due_date, Math.max(0, num(lf.grace_days)));
+  if (!isDateString(asOf) || asOf <= deadline) return 0;
+  const base = Math.max(0, num(inv.total) - num(inv.discount));
+  return lf.penalty_type === "PERCENT"
+    ? Math.round((base * num(lf.penalty_value)) / 100)
+    : num(lf.penalty_value);
 }
 
-/** Hydrate an invoice with late fee + OVERDUE derived at read time. */
+/** Derive late fee / payable / status from paid + today. Single source of
+ *  truth for reads, payment recording and payment deletion. */
 function hydrate(inv: FeeInvoice, today: string, lf: LateFee): FeeInvoice {
-  let lateFee = inv.late_fee;
-  let status = inv.status;
-  const due = new Date(inv.due_date);
-  due.setDate(due.getDate() + (lf.grace_days || 0));
-  if (inv.status !== "PAID" && today > due.toISOString().slice(0, 10)) {
-    status = "OVERDUE";
-    const base = inv.total - inv.discount;
-    lateFee = lf.penalty_type === "PERCENT" ? Math.round((base * (lf.penalty_value || 0)) / 100) : lf.penalty_value || 0;
+  const paid = num(inv.paid);
+  const base = Math.max(0, num(inv.total) - num(inv.discount));
+  // PAID is terminal: a late fee must never resurrect a settled invoice.
+  if (inv.status === "PAID") {
+    const lateFee = num(inv.late_fee);
+    return { ...inv, paid, late_fee: lateFee, payable: base + lateFee, status: "PAID" };
   }
-  return { ...inv, late_fee: lateFee, payable: inv.total - inv.discount + lateFee, status };
+  const lateFee = lateFeeFor(inv, today, lf);
+  const payable = base + lateFee;
+  const deadline = addDaysToDateString(inv.due_date, Math.max(0, num(lf.grace_days)));
+  let status: FeeInvoiceStatus;
+  if (paid >= payable) status = "PAID";
+  else if (today > deadline) status = "OVERDUE";
+  else if (paid > 0) status = "PARTIAL";
+  else status = "PENDING";
+  return { ...inv, paid, late_fee: lateFee, payable, status };
 }
 
-/** Generate monthly fee invoices from the class fee structure (+ discounts). Pass studentId for one student. */
+/**
+ * Generate invoices for a class (or one student) for `month` ("YYYY-MM").
+ * - Fee structure: the class structure for the academic year containing
+ *   `month` (April start, canonical "2026-27"; legacy formats tolerated).
+ *   If none matches that year, the most recent earlier structure is used
+ *   (legacy schools with a single old structure keep working); a structure
+ *   from a future year is never used.
+ * - Frequency: Monthly every month, Quarterly in Apr/Jul/Oct/Jan,
+ *   Annual in April only. Students with nothing due get no invoice.
+ * - Idempotent: deterministic doc id per student+month+structure, and any
+ *   existing invoice for that student+month (incl. legacy random-id ones)
+ *   is skipped inside a transaction, so re-running never duplicates or
+ *   resets a paid invoice.
+ */
 export async function generateInvoices(classId: string, month: string, studentId?: string): Promise<number> {
-  const [cls, fees, students, invs, discounts] = await Promise.all([
-    listClasses(),
-    listFeeStructures(),
-    studentId ? (await listStudents()).filter((s) => s.id === studentId) : studentsInClass(classId),
-    listInvoices(),
-    listDiscounts(),
+  if (!/^\d{4}-\d{2}$/.test(month)) throw new Error("Month must be YYYY-MM.");
+  const targetYear = academicYearForMonth(month);
+  const [classSnap, structSnap, students, discountSnap] = await Promise.all([
+    getDoc(doc(db!, "classes", classId)),
+    getDocs(query(col.fee_structures(), where("class_id", "==", classId))),
+    studentId
+      ? getStudent(studentId).then((s) => (s ? [s] : []))
+      : studentsInClass(classId),
+    getDocs(query(col.discounts(), where("active", "==", true))),
   ]);
-  const klass = cls.find((c) => c.id === classId);
-  const struct = fees.find((f) => f.class_id === classId);
+  const klass = classSnap.exists() ? (classSnap.data() as Class) : null;
+  const structs = structSnap.docs.map((d) => ({ ...(d.data() as FeeStructure), id: d.id, fees: (d.data() as FeeStructure).fees ?? [] }));
+  const targetStart = parseAcademicYearStart(targetYear) ?? 0;
+  const struct =
+    structs.find((f) => academicYearsEqual(f.academic_year, targetYear)) ??
+    structs
+      .filter((f) => (parseAcademicYearStart(f.academic_year) ?? Infinity) < targetStart)
+      .sort((a, b) => (parseAcademicYearStart(b.academic_year) ?? 0) - (parseAcademicYearStart(a.academic_year) ?? 0))[0] ??
+    // Legacy structure with an unparseable year: usable, future-dated is not.
+    structs.find((f) => parseAcademicYearStart(f.academic_year) === null);
   if (!struct || !struct.fees.length) return 0;
-  const have = new Set(invs.filter((i) => i.month === month && i.student_id === (studentId ?? "")).map((i) => i.student_id));
-  const classDis = discounts.filter((d) => d.active);
+
+  const dueFees = feeItemsForMonth(struct.fees, month).filter((f) => num(f.amount) > 0);
+  if (!dueFees.length) return 0;
+  const total = dueFees.reduce((sum, f) => sum + num(f.amount), 0);
+  const discounts = discountSnap.docs.map((d) => d.data() as Discount);
+
   let created = 0;
+  const createdInvoiceIds: string[] = [];
   for (const s of students) {
-    if (have.has(s.id)) continue;
-    const total = struct.fees.reduce((sum, f) => sum + f.amount, 0);
-    const dis = classDis.find((d) => d.student_id === s.id);
-    const discount = dis ? (dis.type === "PERCENT" ? Math.round((total * dis.value) / 100) : Math.min(dis.value, total)) : 0;
-    await setDoc(doc(col.fee_invoices()), {
-      student_id: s.id,
-      student_name: s.name,
-      class_id: classId,
-      class_name: klass ? `${klass.name}${klass.section ? ` - ${klass.section}` : ""}` : "",
-      academic_year: struct.academic_year,
-      month,
-      fee_items: struct.fees.map((f) => ({ name: f.name, amount: f.amount })),
-      total,
-      discount,
-      late_fee: 0,
-      payable: total - discount,
-      paid: 0,
-      due_date: dueDateFor(month),
-      status: "PENDING",
+    if (s.archived || s.graduated) continue;
+    const dis = discounts.find((d) => d.student_id === s.id);
+    const discount = dis
+      ? dis.type === "PERCENT"
+        ? Math.min(total, Math.round((total * num(dis.value)) / 100))
+        : Math.min(num(dis.value), total)
+      : 0;
+    const ref = doc(col.fee_invoices(), invoiceIdFor(s.id, month, struct.id));
+    // Legacy random-id invoices for this student+month also block creation.
+    const sameMonth = await getDocs(
+      query(col.fee_invoices(), where("student_id", "==", s.id), where("month", "==", month))
+    );
+    if (!sameMonth.empty) continue;
+    const made = await runTransaction(db!, async (tx) => {
+      const existing = await tx.get(ref);
+      if (existing.exists()) return false;
+      tx.set(ref, {
+        student_id: s.id,
+        student_name: s.name,
+        class_id: classId,
+        class_name: klass ? `${klass.name}${klass.section ? ` - ${klass.section}` : ""}` : "",
+        academic_year: targetYear,
+        month,
+        fee_structure_id: struct.id,
+        fee_items: dueFees.map((f) => ({ name: f.name, amount: num(f.amount) })),
+        total,
+        discount,
+        late_fee: 0,
+        payable: total - discount,
+        paid: 0,
+        due_date: dueDateForMonth(month, 10),
+        status: "PENDING",
+      });
+      return true;
     });
-    created++;
+    if (made) {
+      created++;
+      createdInvoiceIds.push(ref.id);
+    }
+  }
+  if (createdInvoiceIds.length) {
+    notifySafely({ kind: "fee_invoice", invoice_ids: createdInvoiceIds });
   }
   return created;
 }
 
-/** List invoices, optionally filtered, with OVERDUE/late-fee derived from today. */
+/** List invoices, optionally filtered, with OVERDUE/late-fee derived from today.
+ *  Scoped with a where clause when month or class is given. */
 export async function listInvoicesHydrated(month?: string, classId?: string, status?: string): Promise<FeeInvoice[]> {
-  const [invs, lf] = await Promise.all([listInvoices(), getLateFee()]);
-  const today = new Date().toISOString().slice(0, 10);
-  return invs
-    .map((i) => hydrate(i, today, lf))
+  const scoped = month
+    ? query(col.fee_invoices(), where("month", "==", month))
+    : classId
+      ? query(col.fee_invoices(), where("class_id", "==", classId))
+      : col.fee_invoices();
+  const [snap, lf] = await Promise.all([getDocs(scoped), getLateFee()]);
+  const today = todayLocal();
+  return snap.docs
+    .map((d) => hydrate({ ...(d.data() as FeeInvoice), id: d.id }, today, lf))
     .filter((i) => (!month || i.month === month) && (!classId || i.class_id === classId) && (!status || i.status === status))
     .sort((a, b) => a.student_name.localeCompare(b.student_name));
 }
 
-/** Record a manual payment against an invoice atomically; updates paid/status + generates receipt number. */
+/** One student's invoices, hydrated — for the My Fees portal (no download-all). */
+export async function listInvoicesForStudent(studentId: string): Promise<FeeInvoice[]> {
+  const [snap, lf] = await Promise.all([
+    getDocs(query(col.fee_invoices(), where("student_id", "==", studentId))),
+    getLateFee(),
+  ]);
+  const today = todayLocal();
+  return snap.docs
+    .map((d) => hydrate({ ...(d.data() as FeeInvoice), id: d.id }, today, lf))
+    .sort((a, b) => b.month.localeCompare(a.month));
+}
+
+/**
+ * Record a payment against an invoice in one transaction: validates
+ * 0 < amount <= balance (incl. late fee as of the payment date), updates
+ * paid/late_fee/payable/status, writes the payment + audit log, and issues
+ * a sequential receipt number from a counter doc (no random collisions).
+ * A repeated transaction_ref for the same invoice is rejected as a duplicate.
+ */
 export async function recordInvoicePayment(
   invoiceId: string,
   amount: number,
@@ -1091,62 +1329,76 @@ export async function recordInvoicePayment(
   transactionRef?: string,
   recordedBy?: string
 ): Promise<string> {
-  const targetSnap = await getDoc(doc(db!, "fee_invoices", invoiceId));
-  if (!targetSnap.exists()) throw new Error("Invoice not found.");
-  const target = { ...(targetSnap.data() as FeeInvoice), id: targetSnap.id };
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error("Payment amount must be greater than zero.");
+  }
+  if (!isDateString(date)) throw new Error("Payment date must be YYYY-MM-DD.");
+  const invoiceRef = doc(db!, "fee_invoices", invoiceId);
+  const counterRef = doc(db!, "counters", "receipts");
+  // Deterministic payment id when a transaction ref is supplied: a retry
+  // with the same ref hits the same doc inside the transaction.
+  const paymentRef = transactionRef
+    ? doc(col.payments(), `pay_${invoiceId}_${transactionRef}`.replace(/[^A-Za-z0-9._-]/g, "_"))
+    : doc(col.payments());
+  return runTransaction(db!, async (tx) => {
+    const [invSnap, lfSnap, counterSnap, paySnap] = await Promise.all([
+      tx.get(invoiceRef),
+      tx.get(doc(db!, "late_fees", "config")),
+      tx.get(counterRef),
+      tx.get(paymentRef),
+    ]);
+    if (transactionRef && paySnap.exists()) {
+      throw new Error("A payment with this transaction reference already exists for this invoice.");
+    }
+    if (!invSnap.exists()) throw new Error("Invoice not found.");
+    const invoice = { ...(invSnap.data() as FeeInvoice), id: invSnap.id };
+    const lf: LateFee = lfSnap.exists()
+      ? (lfSnap.data() as LateFee)
+      : { grace_days: 0, penalty_type: "FIXED", penalty_value: 0 };
 
-  // Idempotency: reject if an identical payment (same invoice, amount, date, ref) already exists
-  const existing = await listPayments();
-  const dup = existing.find(
-    (p) =>
-      p.invoice_id === invoiceId &&
-      p.amount === amount &&
-      p.date === date &&
-      (p.transaction_ref || "") === (transactionRef || "")
-  );
-  if (dup) throw new Error("An identical payment for this invoice already exists.");
 
-  const receipt = `RCT-${date.replace(/-/g, "")}-${Math.floor(1000 + Math.random() * 9000)}`;
-  const batch = writeBatch(db!);
+    const before = hydrate(invoice, date, lf);
+    const balance = before.payable - before.paid;
+    if (balance <= 0) throw new Error("This invoice is already fully paid.");
+    if (amount > balance) {
+      throw new Error(`Amount exceeds the outstanding balance of रु${balance.toLocaleString("en-IN")} (including late fees).`);
+    }
 
-  // 1) Create the payment record
-  const paymentRef = doc(col.payments());
-  batch.set(paymentRef, {
-    student_id: target.student_id,
-    description: `Fee payment · ${target.month} · ${target.student_name}`,
-    amount,
-    date,
-    method,
-    invoice_id: invoiceId,
-    receipt_number: receipt,
-    transaction_ref: transactionRef,
-    recorded_by: recordedBy,
-    createdAt: serverTimestamp(),
-  });
+    const seq = num(counterSnap.exists() ? (counterSnap.data() as { seq?: number }).seq : 0) + 1;
+    const receipt = `RCT-${date.replace(/-/g, "")}-${String(seq).padStart(6, "0")}`;
+    const paid = before.paid + amount;
+    const after = hydrate({ ...invoice, paid }, date, lf);
 
-  // 2) Update the invoice paid/status atomically
-  const newPaid = (target.paid || 0) + amount;
-  const payable = target.total - target.discount;
-  const newStatus = newPaid >= payable ? "PAID" : "PARTIAL";
-  batch.update(doc(db!, "fee_invoices", invoiceId), { paid: newPaid, status: newStatus });
-
-  await batch.commit();
-
-  // Audit trail
-  try {
-    await writeFeeAuditLog({
+    tx.set(counterRef, { seq }, { merge: true });
+    tx.set(paymentRef, clean({
+      student_id: invoice.student_id,
+      description: `Fee payment · ${invoice.month} · ${invoice.student_name}`,
+      amount,
+      date,
+      method,
+      invoice_id: invoiceId,
+      receipt_number: receipt,
+      transaction_ref: transactionRef,
+      recorded_by: recordedBy,
+      createdAt: serverTimestamp(),
+    }));
+    tx.update(invoiceRef, {
+      paid,
+      late_fee: after.late_fee,
+      payable: after.payable,
+      status: after.status,
+    });
+    tx.set(doc(col.fee_audit_logs()), {
       action: "payment",
       invoice_id: invoiceId,
-      student_id: target.student_id,
+      student_id: invoice.student_id,
       amount,
-      recorded_by: recordedBy ?? "system",
+      recorded_by: recordedBy ?? auth?.currentUser?.email ?? "",
       reason: `Fee payment recorded via receipt ${receipt}`,
+      created_at: new Date().toISOString(),
     });
-  } catch {
-    // Audit log failure must not roll back a successful payment
-  }
-
-  return receipt;
+    return receipt;
+  });
 }
 
 export async function deleteInvoice(id: string) {
@@ -1155,18 +1407,18 @@ export async function deleteInvoice(id: string) {
 
 /** --- User ↔ student linking (for the read-only My Fees portal) --- */
 
-// Upsert a users/{email} record on sign-in so admins can link a student later.
-export async function ensureUser(email: string, role: UserRole = "Parent") {
-  const ref = doc(col.users(), email);
-  const snap = await getDoc(ref);
-  if (!snap.exists()) {
-    await setDoc(ref, { email, role, createdAt: serverTimestamp() });
-  }
-}
-
 export async function getUserByEmail(email: string): Promise<UserRecord | null> {
-  const snap = await getDoc(doc(col.users(), email));
-  return snap.exists() ? ({ ...(snap.data() as UserRecord), id: email }) : null;
+  // Prefer the uid-keyed record for the signed-in user; legacy email-keyed
+  // records are only readable under the rules when the email is verified.
+  const uid = auth?.currentUser?.uid;
+  if (uid && auth?.currentUser?.email?.toLowerCase() === email.toLowerCase()) {
+    const byUid = await getDoc(doc(col.users(), uid)).catch(() => null);
+    if (byUid?.exists()) return { ...(byUid.data() as UserRecord), id: uid };
+  }
+  const snap = await getDoc(doc(col.users(), email.toLowerCase())).catch(() => null);
+  if (snap?.exists()) return { ...(snap.data() as UserRecord), id: email.toLowerCase() };
+  const legacy = await getDoc(doc(col.users(), email)).catch(() => null);
+  return legacy?.exists() ? { ...(legacy.data() as UserRecord), id: email } : null;
 }
 
 export async function listUsers(): Promise<UserRecord[]> {
@@ -1191,27 +1443,114 @@ export async function listMarks(): Promise<Mark[]> {
   return snap.docs.map((d) => ({ ...(d.data() as Mark), id: d.id }));
 }
 
-export async function addMark(data: Omit<Mark, "id">) {
-  const ref = doc(col.marks());
-  const clean = Object.fromEntries(
-    Object.entries(data).filter(([, v]) => v !== undefined && v !== null)
+/** Marks for a set of students only (chunked `in` queries) — no download-all. */
+export async function listMarksForStudents(studentIds: string[]): Promise<Mark[]> {
+  const out: Mark[] = [];
+  for (let i = 0; i < studentIds.length; i += 30) {
+    const chunk = studentIds.slice(i, i + 30);
+    if (!chunk.length) continue;
+    const snap = await getDocs(query(col.marks(), where("student_id", "in", chunk)));
+    out.push(...snap.docs.map((d) => ({ ...(d.data() as Mark), id: d.id })));
+  }
+  return out;
+}
+
+/** Existing marks for one subject + exam term (bulk-entry preload). */
+export async function listMarksForSubjectTerm(subjectId: string, examTerm: string): Promise<Mark[]> {
+  const snap = await getDocs(
+    query(col.marks(), where("subject_id", "==", subjectId), where("exam_term", "==", examTerm))
   );
-  await setDoc(ref, clean);
+  return snap.docs.map((d) => ({ ...(d.data() as Mark), id: d.id }));
+}
+
+export async function addMark(data: Omit<Mark, "id">) {
+  const max = num(data.max_marks);
+  if (max <= 0) throw new Error("Max marks must be greater than zero.");
+  if (!Number.isFinite(data.marks_obtained) || data.marks_obtained < 0 || data.marks_obtained > max) {
+    throw new Error(`Marks obtained must be between 0 and ${max}.`);
+  }
+  if (data.has_practical) {
+    const maxP = num(data.max_practical_marks);
+    if (maxP <= 0 || !Number.isFinite(data.practical_marks) || (data.practical_marks ?? -1) < 0 || (data.practical_marks ?? 0) > maxP) {
+      throw new Error(`Practical marks must be between 0 and ${maxP}.`);
+    }
+  }
+  const year = normalizeAcademicYear(data.academic_year) ?? data.academic_year;
+  if (year) {
+    // Same deterministic id as bulk entry, so single + bulk edits converge
+    // on one doc instead of creating duplicates.
+    const ref = doc(
+      col.marks(),
+      `${data.student_id}_${data.subject_id}_${data.exam_term}_${year}`.replace(/[^A-Za-z0-9._-]/g, "_")
+    );
+    const existing = await getDoc(ref);
+    if (existing.exists() && (existing.data() as Mark).published) {
+      throw new Error("This mark is published; unpublish it before editing.");
+    }
+    await setDoc(ref, clean({ ...data, academic_year: year }), { merge: true });
+    return ref.id;
+  }
+  const ref = doc(col.marks());
+  await setDoc(ref, clean(data));
   return ref.id;
 }
 
-/** Upsert marks for a whole roster. Deterministic doc id per student+subject+term+year. */
-export async function bulkSetMarks(entries: BulkMarkEntry[]) {
-  await Promise.all(
-    entries.map((e) => {
-      const id = `${e.student_id}_${e.subject_id}_${e.exam_term}_${e.academic_year}`
-        .replace(/[^A-Za-z0-9._-]/g, "_");
-      const clean = Object.fromEntries(
-        Object.entries(e).filter(([, v]) => v !== undefined && v !== null)
-      );
-      return setDoc(doc(col.marks(), id), clean);
-    })
+/**
+ * Upsert marks for a whole roster. Deterministic doc id per
+ * student+subject+term+year. Published marks are NOT overwritten unless the
+ * entry sets allow_overwrite_published. Returns counts so the UI can report
+ * skipped published rows. Blank rows must be filtered by the caller —
+ * a "marked" entry without marks_obtained is rejected, never stored as 0.
+ */
+export async function bulkSetMarks(
+  entries: BulkMarkEntry[]
+): Promise<{ saved: number; skippedPublished: number }> {
+  for (const e of entries) {
+    if (e.status === "marked") {
+      if (e.marks_obtained === undefined || !Number.isFinite(e.marks_obtained)) {
+        throw new Error("A marked entry is missing its marks (blank is not zero).");
+      }
+      if (e.marks_obtained < 0 || e.marks_obtained > e.max_marks) {
+        throw new Error(`Marks must be between 0 and ${e.max_marks}.`);
+      }
+      if (e.has_practical && e.practical_marks !== undefined &&
+          (e.practical_marks < 0 || e.practical_marks > num(e.max_practical_marks))) {
+        throw new Error(`Practical marks must be between 0 and ${e.max_practical_marks}.`);
+      }
+    }
+  }
+  const ids = entries.map((e) =>
+    `${e.student_id}_${e.subject_id}_${e.exam_term}_${normalizeAcademicYear(e.academic_year) ?? e.academic_year}`
+      .replace(/[^A-Za-z0-9._-]/g, "_")
   );
+  const existing = await Promise.all(ids.map((id) => getDoc(doc(col.marks(), id))));
+  const batch = writeBatch(db!);
+  let saved = 0;
+  let skippedPublished = 0;
+  entries.forEach((e, i) => {
+    const prev = existing[i].exists() ? (existing[i].data() as Mark) : null;
+    if (prev?.published && !e.allow_overwrite_published) {
+      skippedPublished++;
+      return;
+    }
+    const { allow_overwrite_published: _allow, ...rest } = e;
+    const payload: Record<string, unknown> = {
+      ...rest,
+      academic_year: normalizeAcademicYear(e.academic_year) ?? e.academic_year,
+    };
+    if (e.status !== "marked") {
+      // Absent/exempt carry no score; clear any previous score on overwrite.
+      payload.marks_obtained = deleteField();
+      payload.practical_marks = deleteField();
+      payload.percentage = deleteField();
+      payload.grade = deleteField();
+    }
+    // merge: preserve published/published_at and any fields we don't own.
+    batch.set(doc(col.marks(), ids[i]), clean(payload), { merge: true });
+    saved++;
+  });
+  if (saved) await batch.commit();
+  return { saved, skippedPublished };
 }
 
 export async function deleteMark(id: string) {
@@ -1226,15 +1565,21 @@ export async function publishMarks(
   reason?: string
 ) {
   const batch = writeBatch(db!);
+  const publishedStudents = new Set<string>();
+  let publishedTerm = "";
   for (const id of markIds) {
     const ref = doc(db!, "marks", id);
     const snap = await getDoc(ref);
     if (!snap.exists()) continue;
     const cur = snap.data() as Mark;
-    batch.update(ref, { published, published_at: published ? new Date().toISOString() : undefined });
+    if (published && !cur.published) {
+      publishedStudents.add(cur.student_id);
+      publishedTerm = cur.exam_term;
+    }
+    batch.update(ref, { published, published_at: published ? new Date().toISOString() : deleteField() });
     // Revision history
     const revRef = doc(col.mark_revisions());
-    batch.set(revRef, {
+    batch.set(revRef, clean({
       mark_id: id,
       student_id: cur.student_id,
       subject_id: cur.subject_id,
@@ -1246,9 +1591,16 @@ export async function publishMarks(
       changed_by: changedBy,
       changed_at: new Date().toISOString(),
       reason: reason || (published ? "Marks published" : "Marks unpublished"),
-    });
+    }));
   }
   await batch.commit();
+  if (published && publishedStudents.size && publishedTerm) {
+    notifySafely({
+      kind: "results_published",
+      student_ids: [...publishedStudents],
+      exam_term: publishedTerm,
+    });
+  }
 }
 
 /** Update a single mark with revision history. */
@@ -1261,10 +1613,15 @@ export async function updateMarkWithRevision(
   const snap = await getDoc(doc(db!, "marks", id));
   if (!snap.exists()) throw new Error("Mark not found.");
   const cur = snap.data() as Mark;
+  const max = num(data.max_marks ?? cur.max_marks);
+  const obtained = data.marks_obtained ?? cur.marks_obtained;
+  if (obtained !== undefined && (obtained < 0 || obtained > max)) {
+    throw new Error(`Marks obtained must be between 0 and ${max}.`);
+  }
   const batch = writeBatch(db!);
-  batch.update(doc(db!, "marks", id), data);
+  batch.update(doc(db!, "marks", id), clean(data));
   const revRef = doc(col.mark_revisions());
-  batch.set(revRef, {
+  batch.set(revRef, clean({
     mark_id: id,
     student_id: cur.student_id,
     subject_id: cur.subject_id,
@@ -1275,8 +1632,8 @@ export async function updateMarkWithRevision(
     new_max_marks: data.max_marks,
     changed_by: changedBy,
     changed_at: new Date().toISOString(),
-    reason,
-  });
+    reason: reason ?? "",
+  }));
   await batch.commit();
 }
 
@@ -1316,14 +1673,21 @@ export async function getStaff(id: string): Promise<Staff | null> {
   return snap.exists() ? ({ ...(snap.data() as Staff), id: snap.id } as Staff) : null;
 }
 
+/** Staff profile for a login email (scoped query), or null. */
+export async function staffByEmail(email: string): Promise<Staff | null> {
+  const snap = await getDocs(query(col.staff(), where("email", "==", email)));
+  const d = snap.docs[0];
+  return d ? ({ ...(d.data() as Staff), id: d.id } as Staff) : null;
+}
+
 export async function addStaff(data: Omit<Staff, "id">) {
   const ref = doc(col.staff());
-  await setDoc(ref, { ...data, createdAt: serverTimestamp() });
+  await setDoc(ref, clean({ ...data, createdAt: serverTimestamp() }));
   return ref.id;
 }
 
 export async function updateStaff(id: string, data: Partial<Staff>) {
-  await updateDoc(doc(db!, "staff", id), data);
+  await updateDoc(doc(db!, "staff", id), clean(data));
 }
 
 export async function deleteStaff(id: string) {
@@ -1344,12 +1708,22 @@ export async function listLeaves(): Promise<LeaveRequest[]> {
 
 export async function addLeave(data: Omit<LeaveRequest, "id">) {
   const ref = doc(col.leaves());
-  await setDoc(ref, { ...data, createdAt: serverTimestamp() });
+  await setDoc(ref, clean({ ...data, createdAt: serverTimestamp() }));
   return ref.id;
 }
 
 export async function updateLeave(id: string, data: Partial<LeaveRequest>) {
-  await updateDoc(doc(db!, "leave_requests", id), data);
+  const before = data.status
+    ? await getDoc(doc(db!, "leave_requests", id)).catch(() => null)
+    : null;
+  await updateDoc(doc(db!, "leave_requests", id), clean(data));
+  const previousStatus = before?.exists() ? (before.data() as LeaveRequest).status : undefined;
+  if (
+    (data.status === "approved" || data.status === "rejected") &&
+    previousStatus !== data.status
+  ) {
+    notifySafely({ kind: "leave_decision", leave_id: id });
+  }
 }
 
 export async function listAnnouncements(): Promise<Announcement[]> {
@@ -1360,7 +1734,7 @@ export async function listAnnouncements(): Promise<Announcement[]> {
 
 export async function addAnnouncement(data: Omit<Announcement, "id">) {
   const ref = doc(col.announcements());
-  await setDoc(ref, { ...data, createdAt: serverTimestamp() });
+  await setDoc(ref, clean({ ...data, createdAt: serverTimestamp() }));
   return ref.id;
 }
 
@@ -1382,8 +1756,12 @@ export async function listBroadcasts(): Promise<Broadcast[]> {
 
 export async function addBroadcast(data: Omit<Broadcast, "id">) {
   const ref = doc(col.broadcasts());
-  await setDoc(ref, { ...data, createdAt: serverTimestamp() });
+  await setDoc(ref, clean({ ...data, createdAt: serverTimestamp() }));
   return ref.id;
+}
+
+export async function updateBroadcast(id: string, data: Partial<Broadcast>) {
+  await updateDoc(doc(db!, "broadcasts", id), clean(data));
 }
 
 /** List messaging threads with their stored messages, most recently active first. */
@@ -1400,19 +1778,72 @@ export async function listThreads(): Promise<Thread[]> {
   });
 }
 
-/** Append a message to a thread. */
+/** Append a message atomically (arrayUnion) so concurrent sends don't
+ *  clobber each other. A unique id stops arrayUnion de-duplicating
+ *  two identical texts. */
 export async function sendThreadMessage(threadId: string, message: Omit<ThreadMessage, "id">) {
-  const ref = doc(db!, "threads", threadId);
-  const snap = await getDoc(ref);
-  const cur = (snap.data() as Thread | undefined)?.messages ?? [];
-  await updateDoc(ref, { messages: [...cur, message] });
+  const id = message.at + "-" + Math.random().toString(36).slice(2, 10);
+  await updateDoc(doc(db!, "threads", threadId), {
+    messages: arrayUnion(clean({ ...message, id })),
+  });
 }
 
-/** Find a thread by conversation name, creating it if missing. Returns the thread id. */
+const threadKeyId = (keys: string[]) =>
+  "th_" + [...keys].sort().join("__").replace(/[^A-Za-z0-9._-]/g, "_");
+
+/**
+ * Find/create a 1:1 thread keyed by stable participant keys (lowercase
+ * email, or staff:<id> when a staff member has no email) — never by
+ * display name, so two staff with the same name don't share a thread.
+ * Migration: a legacy thread that only has the display name is adopted
+ * (participant_keys backfilled) instead of creating a duplicate.
+ */
+export async function ensureThreadWithParticipant(opts: {
+  participantKey: string;
+  participantName: string;
+  meKey: string;
+  meName?: string;
+}): Promise<string> {
+  const keys = [opts.meKey.toLowerCase(), opts.participantKey.toLowerCase()];
+  const deterministic = doc(col.threads(), threadKeyId(keys));
+  const detSnap = await getDoc(deterministic);
+  if (detSnap.exists()) return deterministic.id;
+
+  const byKey = await getDocs(
+    query(col.threads(), where("participant_keys", "array-contains", keys[1]))
+  );
+  const keyed = byKey.docs.find((d) => {
+    const pk = (d.data() as Thread).participant_keys ?? [];
+    return pk.includes(keys[0]) && pk.includes(keys[1]);
+  });
+  if (keyed) return keyed.id;
+
+  // Legacy adoption: thread created under the bare display name.
+  const legacySnap = await getDocs(query(col.threads(), where("name", "==", opts.participantName)));
+  const legacy = legacySnap.docs.find((d) => !(d.data() as Thread).participant_keys?.length);
+  if (legacy) {
+    await updateDoc(legacy.ref, {
+      participant_keys: keys,
+      participants: [opts.participantName, opts.meName ?? opts.meKey],
+    });
+    return legacy.id;
+  }
+
+  await setDoc(deterministic, {
+    name: opts.participantName,
+    participants: [opts.participantName, opts.meName ?? opts.meKey],
+    participant_keys: keys,
+    unread: 0,
+    online: false,
+    messages: [],
+  });
+  return deterministic.id;
+}
+
+/** @deprecated Legacy name-keyed lookup; use ensureThreadWithParticipant. */
 export async function ensureThread(name: string): Promise<string> {
-  const snap = await getDocs(col.threads());
-  const hit = snap.docs.find((d) => (d.data() as Thread).name === name);
-  if (hit) return hit.id;
+  const snap = await getDocs(query(col.threads(), where("name", "==", name)));
+  if (!snap.empty) return snap.docs[0].id;
   const ref = doc(col.threads());
   await setDoc(ref, { name, participants: [name], unread: 0, online: false, messages: [] });
   return ref.id;
@@ -1435,7 +1866,7 @@ export async function listRooms(): Promise<HostelRoom[]> {
 
 export async function addRoom(data: Omit<HostelRoom, "id" | "occupants">) {
   const ref = doc(col.rooms());
-  await setDoc(ref, { ...data, occupants: [] });
+  await setDoc(ref, clean({ ...data, occupants: [] }));
   return ref.id;
 }
 
@@ -1443,22 +1874,53 @@ export async function deleteRoom(id: string) {
   await deleteDoc(doc(db!, "rooms", id));
 }
 
-/** Assign a student to a free bed in a room. */
+/** Block → gender rule (matches the Hostel page labels): A/B boys, C girls.
+ *  Enforced only when the student record has a recognisable gender. */
+function blockAllowsGender(block: string, gender?: string): boolean {
+  const g = (gender ?? "").trim().toLowerCase();
+  if (!g) return true;
+  const male = ["male", "m", "boy", "boys"].includes(g);
+  const female = ["female", "f", "girl", "girls"].includes(g);
+  if (!male && !female) return true;
+  return block === "C" ? female : male;
+}
+
+/** Assign a student to a free bed, transactionally: capacity, duplicate
+ *  allocation (any room) and the block gender rule are checked against
+ *  current data, so double-clicks/races can't overfill a room. */
 export async function allocateBed(roomId: string, studentId: string) {
-  const ref = doc(db!, "rooms", roomId);
-  const snap = await getDoc(ref);
-  const cur = (snap.data() as HostelRoom | undefined)?.occupants ?? [];
-  if ((cur.length ?? 0) >= (snap.data() as HostelRoom)?.capacity) {
-    throw new Error("That room has no free beds.");
-  }
-  await updateDoc(ref, { occupants: [...cur, studentId] });
+  const roomRef = doc(db!, "rooms", roomId);
+  const elsewhere = await getDocs(
+    query(col.rooms(), where("occupants", "array-contains", studentId))
+  );
+  await runTransaction(db!, async (tx) => {
+    const [roomSnap, studentSnap] = await Promise.all([
+      tx.get(roomRef),
+      tx.get(doc(db!, "students", studentId)),
+    ]);
+    if (!roomSnap.exists()) throw new Error("Room not found.");
+    const room = roomSnap.data() as HostelRoom;
+    const occupants = room.occupants ?? [];
+    if (occupants.includes(studentId)) throw new Error("That student already has a bed in this room.");
+    if (elsewhere.docs.some((d) => d.id !== roomId)) throw new Error("That student already has a hostel bed in another room.");
+    if (occupants.length >= num(room.capacity)) throw new Error("That room has no free beds.");
+    const student = studentSnap.exists() ? (studentSnap.data() as Student) : null;
+    if (student && !blockAllowsGender(room.block, student.gender)) {
+      throw new Error(
+        `Block ${room.block} is a ${room.block === "C" ? "girls" : "boys"} block; ${student.name} cannot be allocated there.`
+      );
+    }
+    tx.update(roomRef, { occupants: [...occupants, studentId] });
+  });
 }
 
 export async function removeOccupant(roomId: string, studentId: string) {
   const ref = doc(db!, "rooms", roomId);
-  const snap = await getDoc(ref);
-  const cur = (snap.data() as HostelRoom | undefined)?.occupants ?? [];
-  await updateDoc(ref, { occupants: cur.filter((s) => s !== studentId) });
+  await runTransaction(db!, async (tx) => {
+    const snap = await tx.get(ref);
+    const cur = (snap.data() as HostelRoom | undefined)?.occupants ?? [];
+    tx.update(ref, { occupants: cur.filter((x) => x !== studentId) });
+  });
 }
 
 /** All hostel fee entries. */
@@ -1469,7 +1931,7 @@ export async function listHostelFees(): Promise<HostelFee[]> {
 
 export async function addHostelFee(data: Omit<HostelFee, "id">) {
   const ref = doc(col.hostel_fees());
-  await setDoc(ref, data);
+  await setDoc(ref, clean(data));
   return ref.id;
 }
 
@@ -1477,20 +1939,27 @@ export async function deleteHostelFee(id: string) {
   await deleteDoc(doc(db!, "hostel_fees", id));
 }
 
-/** Mark a hostel fee as collected and record it in the payments ledger. */
+/** Mark a hostel fee collected + write the ledger payment, in one
+ *  transaction. Collecting an already-paid fee throws instead of
+ *  double-charging (double-click safe). */
 export async function collectHostelFee(id: string, method: string) {
   const ref = doc(db!, "hostel_fees", id);
-  const snap = await getDoc(ref);
-  if (!snap.exists()) throw new Error("Fee record not found.");
-  const fee = snap.data() as HostelFee;
-  const amount = fee.rent + fee.mess + fee.laundry;
-  await updateDoc(ref, { paid_date: new Date().toISOString().slice(0, 10) });
-  await addPayment({
-    student_id: fee.student_id,
-    description: `Hostel fee — ${fee.fee_plan}`,
-    amount,
-    date: new Date().toISOString().slice(0, 10),
-    method,
+  await runTransaction(db!, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error("Fee record not found.");
+    const fee = snap.data() as HostelFee;
+    if (fee.paid_date) throw new Error("This hostel fee has already been collected.");
+    const amount = num(fee.rent) + num(fee.mess) + num(fee.laundry);
+    const today = todayLocal();
+    tx.update(ref, { paid_date: today });
+    tx.set(doc(col.payments()), {
+      student_id: fee.student_id,
+      description: `Hostel fee — ${fee.fee_plan}`,
+      amount,
+      date: today,
+      method,
+      createdAt: serverTimestamp(),
+    });
   });
 }
 
@@ -1505,7 +1974,7 @@ export async function listRoutes(): Promise<Route[]> {
 
 export async function addRoute(data: Omit<Route, "id">) {
   const ref = doc(col.routes());
-  await setDoc(ref, { ...data, stops: data.stops ?? [] });
+  await setDoc(ref, clean({ ...data, stops: data.stops ?? [] }));
   return ref.id;
 }
 
@@ -1524,12 +1993,12 @@ export async function updateAssignment(
   id: string,
   data: Partial<Pick<RouteAssignment, "route_id" | "pickup_stop" | "drop_stop" | "monthly_fee" | "status">>
 ) {
-  await updateDoc(doc(db!, "route_assignments", id), data);
+  await updateDoc(doc(db!, "route_assignments", id), clean(data));
 }
 
 export async function addAssignment(data: Omit<RouteAssignment, "id">) {
   const ref = doc(col.route_assignments());
-  await setDoc(ref, data);
+  await setDoc(ref, clean(data));
   return ref.id;
 }
 
@@ -1548,7 +2017,7 @@ export async function listVehicles(): Promise<Vehicle[]> {
 
 export async function addVehicle(data: Omit<Vehicle, "id" | "services">) {
   const ref = doc(col.vehicles());
-  await setDoc(ref, { ...data, services: [] });
+  await setDoc(ref, clean({ ...data, services: [] }));
   return ref.id;
 }
 
@@ -1556,20 +2025,17 @@ export async function deleteVehicle(id: string) {
   await deleteDoc(doc(db!, "vehicles", id));
 }
 
-/** Append a maintenance-log entry to a vehicle's service history. */
+/** Append a maintenance-log entry atomically (arrayUnion). */
 export async function logService(vehicleId: string, service: VehicleService) {
-  const ref = doc(db!, "vehicles", vehicleId);
-  const snap = await getDoc(ref);
-  const cur = (snap.data() as Vehicle | undefined)?.services ?? [];
-  await updateDoc(ref, { services: [...cur, service] });
+  await updateDoc(doc(db!, "vehicles", vehicleId), { services: arrayUnion(clean(service)) });
 }
 
 const SETTINGS_DEFAULTS: Omit<SchoolSettings, "id"> = {
-  school_name: "Google Academy Birgunj",
-  school_address: "123 Education Boulevard, Knowledge City",
-  timezone: "(GMT+05:30) India Standard Time",
+  school_name: "Academix School",
+  school_address: "",
+  timezone: "(GMT+05:45) Nepal Standard Time",
   currency: "NPR (रु)",
-  primary_color: "#6366F1",
+  primary_color: "#0F766E",
   fee_clearance_date: "",
   logo_url: "",
 };
@@ -1585,25 +2051,16 @@ export async function updateSchoolSettings(data: Partial<SchoolSettings>) {
   await setDoc(doc(db!, "settings", "school"), data, { merge: true });
 }
 
-/** Upload to Cloudinary (signed via server route) and return the secure URL. */
-function getCsrfCookie(): string | null {
-  if (typeof document === "undefined") return null;
-  const match = document.cookie.match(
-    /(?:^|; )\s*csrf_token=([^;]+)/
-  );
-  return match ? match[1] : null;
-}
-
+/** Upload to Cloudinary (signed via authenticated server route). */
 async function uploadToCloudinary(file: File, folder: string): Promise<string> {
-  // Obtain CSRF token cookie (sets csrf_token cookie via Set-Cookie).
-  await fetch("/api/cloudinary/sign", { method: "GET" });
-  const csrfToken = getCsrfCookie();
-
+  const user = auth?.currentUser;
+  if (!user) throw new Error("Sign in required to upload.");
+  const idToken = await user.getIdToken();
   const res = await fetch("/api/cloudinary/sign", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      ...(csrfToken ? { "X-CSRF-Token": csrfToken } : {}),
+      Authorization: `Bearer ${idToken}`,
     },
     body: JSON.stringify({ folder }),
   });
@@ -1661,12 +2118,21 @@ export async function listFeeStructures(): Promise<FeeStructure[]> {
 
 export async function addFeeStructure(data: Omit<FeeStructure, "id">) {
   const ref = doc(col.fee_structures());
-  await setDoc(ref, { ...data, fees: data.fees ?? [] });
+  await setDoc(ref, clean({
+    ...data,
+    academic_year: normalizeAcademicYear(data.academic_year) ?? data.academic_year,
+    fees: data.fees ?? [],
+  }));
   return ref.id;
 }
 
 export async function updateFeeStructure(id: string, data: Partial<Omit<FeeStructure, "id">>) {
-  await updateDoc(doc(db!, "fee_structures", id), data);
+  await updateDoc(doc(db!, "fee_structures", id), clean({
+    ...data,
+    academic_year: data.academic_year
+      ? normalizeAcademicYear(data.academic_year) ?? data.academic_year
+      : undefined,
+  }));
 }
 
 export async function deleteFeeStructure(id: string) {
@@ -1687,7 +2153,10 @@ export async function listExams(): Promise<Exam[]> {
 
 export async function addExam(data: Omit<Exam, "id">) {
   const ref = doc(col.exams());
-  await setDoc(ref, data);
+  await setDoc(ref, clean({
+    ...data,
+    academic_year: normalizeAcademicYear(data.academic_year) ?? data.academic_year,
+  }));
   return ref.id;
 }
 
@@ -1705,7 +2174,8 @@ export async function addExamSession(data: Omit<ExamSession, "id">) {
 }
 
 export async function updateExamSession(id: string, data: Partial<ExamSession>) {
-  await updateDoc(doc(db!, "exam_sessions", id), data);
+  const { id: _id, ...rest } = data;
+  await updateDoc(doc(db!, "exam_sessions", id), clean(rest));
 }
 
 export async function deleteExamSession(id: string) {
@@ -1718,25 +2188,41 @@ export async function getPayslips(): Promise<Payslip[]> {
   return snap.docs.map((d) => ({ ...(d.data() as Payslip), id: d.id }));
 }
 
-/** Create a pending payslip for every active staff member without one in `month`. */
+/** Fallback basic salary when staff.basic_salary is unset (flagged on the
+ *  payslip as salary_fallback and warned about in the Payroll UI). */
+export const FALLBACK_BASIC_SALARY = 45000;
+
+/** Create a pending payslip for every active staff member without one in
+ *  `month`, using staff.basic_salary (fallback flagged, never silent).
+ *  Deterministic doc id per staff+month makes re-runs/double-clicks safe. */
 export async function generatePayroll(month: string): Promise<number> {
-  const staff = await listStaff();
-  const slips = await getPayslips();
-  const have = new Set(slips.filter((p) => p.month === month).map((p) => p.staff_id));
+  const [staff, slipSnap] = await Promise.all([
+    listStaff(),
+    getDocs(query(col.payslips(), where("month", "==", month))),
+  ]);
+  const have = new Set(slipSnap.docs.map((d) => (d.data() as Payslip).staff_id));
   let created = 0;
-  for (const s of staff) {
-    if (have.has(s.id) || s.status !== "active") continue;
-    await setDoc(doc(col.payslips()), {
-      staff_id: s.id,
-      staff_name: s.name,
-      department: s.department,
-      month,
-      basic: 45000,
-      allowances: 8500,
-      deductions: 5200,
-      status: "pending",
+  for (const st of staff) {
+    if (have.has(st.id) || st.status !== "active") continue;
+    const hasSalary = Number.isFinite(st.basic_salary) && (st.basic_salary ?? 0) > 0;
+    const ref = doc(col.payslips(), `${st.id}_${month}`.replace(/[^A-Za-z0-9._-]/g, "_"));
+    const made = await runTransaction(db!, async (tx) => {
+      const existing = await tx.get(ref);
+      if (existing.exists()) return false;
+      tx.set(ref, {
+        staff_id: st.id,
+        staff_name: st.name,
+        department: st.department,
+        month,
+        basic: hasSalary ? (st.basic_salary as number) : FALLBACK_BASIC_SALARY,
+        allowances: Number.isFinite(st.allowances) ? (st.allowances as number) : 8500,
+        deductions: Number.isFinite(st.deductions) ? (st.deductions as number) : 5200,
+        status: "pending",
+        salary_fallback: !hasSalary,
+      });
+      return true;
     });
-    created++;
+    if (made) created++;
   }
   return created;
 }
@@ -1744,7 +2230,7 @@ export async function generatePayroll(month: string): Promise<number> {
 export async function updatePayslipStatus(id: string, status: Payslip["status"]) {
   await updateDoc(doc(db!, "payslips", id), {
     status,
-    payment_date: status === "paid" ? new Date().toISOString().slice(0, 10) : deleteField(),
+    payment_date: status === "paid" ? todayLocal() : deleteField(),
   });
 }
 
@@ -1760,12 +2246,12 @@ export async function listTimetable(): Promise<TimetableEntry[]> {
 
 export async function addTimetableEntry(data: Omit<TimetableEntry, "id">) {
   const ref = doc(col.timetable());
-  await setDoc(ref, { ...data, room: data.room ?? "" });
+  await setDoc(ref, clean({ ...data, room: data.room ?? "" }));
   return ref.id;
 }
 
 export async function updateTimetableEntry(id: string, data: Partial<Omit<TimetableEntry, "id">>) {
-  await updateDoc(doc(db!, "timetable", id), data);
+  await updateDoc(doc(db!, "timetable", id), clean(data));
 }
 
 export async function deleteTimetableEntry(id: string) {
@@ -1831,7 +2317,7 @@ export async function listBooks(): Promise<Book[]> {
 
 export async function addBook(data: Omit<Book, "id">) {
   const ref = doc(col.books());
-  await setDoc(ref, { ...data, createdAt: serverTimestamp() });
+  await setDoc(ref, clean({ ...data, createdAt: serverTimestamp() }));
   return ref.id;
 }
 
@@ -1855,7 +2341,8 @@ export async function activeLoans(): Promise<Loan[]> {
     .sort((a, b) => b.issued_date.localeCompare(a.issued_date));
 }
 
-/** Issue a book to a student. Duplicate active loan of the same book is rejected in UI. */
+/** Issue a book to a student. Transactionally checks a copy is available
+ *  and the student doesn't already hold this book. */
 export async function issueBook(
   bookId: string,
   studentId: string,
@@ -1863,56 +2350,67 @@ export async function issueBook(
   dueDate: string
 ) {
   const ref = doc(col.loans());
-  await setDoc(ref, {
-    book_id: bookId,
-    student_id: studentId,
-    issued_date: issuedDate,
-    due_date: dueDate,
-    returned_date: null,
+  const loansSnap = await getDocs(query(col.loans(), where("book_id", "==", bookId)));
+  await runTransaction(db!, async (tx) => {
+    const bookSnap = await tx.get(doc(db!, "books", bookId));
+    if (!bookSnap.exists()) throw new Error("Book not found.");
+    const copies = num((bookSnap.data() as Book).copies);
+    const active = loansSnap.docs.map((d) => d.data() as Loan).filter((l) => !l.returned_date);
+    if (active.some((l) => l.student_id === studentId)) {
+      throw new Error("That student already has this book on loan.");
+    }
+    if (active.length >= copies) throw new Error("No copies of this book are available right now.");
+    tx.set(ref, {
+      book_id: bookId,
+      student_id: studentId,
+      issued_date: issuedDate,
+      due_date: dueDate,
+      returned_date: null,
+    });
   });
   return ref.id;
 }
 
-/** Return a loan: set the return date and any overdue fine (रु). */
+/** Return a specific loan (by loan id, so the right borrower is credited).
+ *  Fine already collected is preserved: fine_paid stays true when the
+ *  collected amount covers the final fine. Returning twice throws. */
 export async function returnLoan(
   id: string,
   returnDate: string,
   fine: number,
   finePaid: boolean
 ) {
-  await updateDoc(doc(db!, "loans", id), {
-    returned_date: returnDate,
-    fine,
-    fine_paid: finePaid,
+  const ref = doc(db!, "loans", id);
+  await runTransaction(db!, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error("Loan not found.");
+    const loan = snap.data() as Loan;
+    if (loan.returned_date) throw new Error("This loan has already been returned.");
+    const collected = num(loan.fine_paid_amount) || (loan.fine_paid ? num(loan.fine) : 0);
+    const finalFine = Math.max(0, num(fine));
+    tx.update(ref, {
+      returned_date: returnDate,
+      fine: finalFine,
+      fine_paid_amount: finePaid ? Math.max(collected, finalFine) : collected,
+      fine_paid: finePaid || collected >= finalFine,
+    });
   });
 }
 
-/** Record collection of an overdue fine without returning the book. */
+/** Collect the outstanding fine on a loan exactly once: if the fine has
+ *  already been collected in full this throws instead of re-charging. */
 export async function collectLoanFine(id: string, fine: number) {
-  await updateDoc(doc(db!, "loans", id), { fine, fine_paid: true });
-}
-
-export async function listNotifications(): Promise<NotificationItem[]> {
-  const snap = await getDocs(col.notifications());
-  const items = snap.docs.map((d) => ({ ...(d.data() as NotificationItem), id: d.id }));
-  const ts = (n: NotificationItem) =>
-    n.createdAt && typeof n.createdAt === "object" && "seconds" in n.createdAt
-      ? Number((n.createdAt as { seconds: number }).seconds)
-      : 0;
-  return items.sort((a, b) => ts(b) - ts(a));
-}
-
-export async function addNotification(data: Omit<NotificationItem, "id">) {
-  const ref = doc(col.notifications());
-  await setDoc(ref, { ...data, createdAt: serverTimestamp() });
-  return ref.id;
-}
-
-export async function markAllNotificationsRead() {
-  const items = await listNotifications();
-  await Promise.all(
-    items.filter((n) => !n.read).map((n) => updateDoc(doc(db!, "notifications", n.id), { read: true }))
-  );
+  const ref = doc(db!, "loans", id);
+  await runTransaction(db!, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error("Loan not found.");
+    const loan = snap.data() as Loan;
+    const collected = num(loan.fine_paid_amount) || (loan.fine_paid ? num(loan.fine) : 0);
+    const totalFine = Math.max(num(fine), num(loan.fine), collected);
+    if (totalFine <= 0) throw new Error("There is no fine to collect on this loan.");
+    if (collected >= totalFine) throw new Error("This fine has already been collected.");
+    tx.update(ref, { fine: totalFine, fine_paid_amount: totalFine, fine_paid: true });
+  });
 }
 
 export async function listAssignments(): Promise<Assignment[]> {

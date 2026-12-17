@@ -1,105 +1,121 @@
-import Link from "next/link";
+import type { Metadata } from "next";
+import { ContactBlock, LegalPage, Section, Ul } from "@/components/legal-page";
+
+export const metadata: Metadata = { title: "Cookie Policy · Academix" };
+
+const ROWS: [string, string, string, string][] = [
+  [
+    "Firebase Authentication sign-in state",
+    "Browser storage (IndexedDB/local storage managed by Firebase)",
+    "Keeps you signed in securely and refreshes your session. Essential — the Portal cannot work without it.",
+    "Until you sign out or the session expires",
+  ],
+  [
+    "academix-theme",
+    "localStorage",
+    "Remembers your light / dark / system theme choice.",
+    "Until you clear site data",
+  ],
+  [
+    "academix-sidebar-collapsed",
+    "localStorage",
+    "Remembers whether the dashboard sidebar is collapsed.",
+    "Until you clear site data",
+  ],
+  [
+    "academix-push-token",
+    "localStorage",
+    "Remembers this device's push-notification token so it can be removed when you sign out or turn notifications off. Only set if you enable push notifications.",
+    "Until you sign out, turn push off, or clear site data",
+  ],
+  [
+    "academix-push-prompt-dismissed",
+    "localStorage",
+    "Remembers that you dismissed the 'enable notifications' prompt so we do not nag you.",
+    "Until you clear site data",
+  ],
+  [
+    "Firebase Cloud Messaging service worker",
+    "Service worker + browser push subscription",
+    "Only registered if you enable push notifications; lets the browser receive school alerts when the Portal is closed. The device token is stored in the Portal database against your account and deleted on sign-out.",
+    "Until you turn push off or clear site data",
+  ],
+  [
+    "school_mgmt_cookie_consent (legacy)",
+    "localStorage",
+    "Stored by an earlier version's notice banner. No longer set or read; you may delete it.",
+    "Until you clear site data",
+  ],
+];
 
 export default function CookiePolicyPage() {
   return (
-    <div className="min-h-screen bg-background text-on-surface">
-      <nav className="hidden md:flex justify-center items-center py-6 border-b border-border">
-        <Link href="/" className="px-4 py-2 text-sm text-on-surface-v2 hover:text-teal-600">
-          Home
-        </Link>
-        <Link href="/dashboard" className="px-4 py-2 text-sm text-on-surface-v2 hover:text-teal-600">
-          Portal
-        </Link>
-      </nav>
-
-      <main className="max-w-3xl mx-auto px-4 py-12">
-        <header className="mb-10">
-          <h1 className="text-3xl font-bold text-slate-900 mb-4">Cookie Policy</h1>
-          <p className="text-slate-600">
-            Last updated: October 16, 2026
-          </p>
-        </header>
-
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">1. What Are Cookies?</h2>
-          <p className="text-slate-700 mb-4">
-            Cookies are small text files placed on your device when you visit a website. They
-            help the website remember information about your visit, such as your preferred
-            language and other settings, to make your next visit easier and the site more
-            useful to you.
-          </p>
-        </section>
-
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">2. Cookies We Use</h2>
-          <p className="text-slate-700 mb-4">
-            We use only essential cookies necessary for the operation of the school management
-            portal:
-          </p>
-          <table className="w-full text-left border-collapse text-slate-700 mb-4">
-            <thead>
-              <tr className="border-b border-border">
-                <th className="pb-3 pr-4 text-slate-900 font-semibold">Cookie</th>
-                <th className="pb-3 pr-4 text-slate-900 font-semibold">Purpose</th>
-                <th className="pb-3 pr-4 text-slate-900 font-semibold">Duration</th>
+    <LegalPage
+      title="Cookie Policy"
+      current="/cookie-policy"
+      intro="This page explains the cookies and similar browser storage the Academix portal actually uses. We checked the code for this version: the Portal sets no advertising, analytics or cross-site tracking cookies, so there is no consent banner to accept — the storage below is either essential for sign-in or a preference you control."
+    >
+      <Section title="1. What we store on your device">
+        <div className="overflow-x-auto rounded-md border border-border">
+          <table className="w-full min-w-[560px] text-left text-sm">
+            <thead className="bg-surface">
+              <tr>
+                <th scope="col" className="px-4 py-3 font-semibold text-on-surface">Name</th>
+                <th scope="col" className="px-4 py-3 font-semibold text-on-surface">Type</th>
+                <th scope="col" className="px-4 py-3 font-semibold text-on-surface">Purpose</th>
+                <th scope="col" className="px-4 py-3 font-semibold text-on-surface">Duration</th>
               </tr>
             </thead>
             <tbody>
-              <tr className="border-b border-border">
-                <td className="py-3 pr-4">Firebase Auth session</td>
-                <td className="py-3 pr-4">Maintains your signed-in session</td>
-                <td className="py-3 pr-4">Session</td>
-              </tr>
-              <tr className="border-b border-border">
-                <td className="py-3 pr-4">csrf_token</td>
-                <td className="py-3 pr-4">Protects against cross-site request forgery</td>
-                <td className="py-3 pr-4">1 hour</td>
-              </tr>
+              {ROWS.map(([name, type, purpose, duration]) => (
+                <tr key={name} className="border-t border-border align-top">
+                  <td className="px-4 py-3 font-medium text-on-surface">{name}</td>
+                  <td className="px-4 py-3">{type}</td>
+                  <td className="px-4 py-3">{purpose}</td>
+                  <td className="px-4 py-3">{duration}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
-        </section>
+        </div>
+        <p>
+          The Portal itself does not set a CSRF cookie; photo uploads are authorised with
+          your Firebase sign-in token instead. If that changes, this page will be updated
+          before the change ships.
+        </p>
+      </Section>
 
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">3. Third-Party Cookies</h2>
-          <p className="text-slate-700 mb-4">
-            We do not use third-party tracking cookies, advertising cookies, or analytics
-            cookies. External services used (Firebase, Cloudinary, Google Fonts) may set
-            their own cookies as part of their service operation, which are subject to their
-            respective privacy policies.
-          </p>
-        </section>
+      <Section title="2. Third parties">
+        <Ul
+          items={[
+            "Google Firebase provides sign-in and the database; its SDK stores the sign-in state described above and contacts Google servers. If you enable push notifications, Firebase Cloud Messaging (Google) also delivers those alerts to your device.",
+            "Google Fonts serves the Portal's fonts, so your browser contacts Google when pages load.",
+            "Cloudinary serves uploaded photos and the school logo where the School has enabled them.",
+            "Vercel hosts the Portal and may keep standard server logs (such as IP address and request time) for security and operation.",
+          ]}
+        />
+        <p>
+          None of these is used by the School to advertise to students or to track them
+          across other websites. Their own privacy policies apply to their processing.
+        </p>
+      </Section>
 
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">4. Managing Cookies</h2>
-          <p className="text-slate-700 mb-4">
-            You can control and/or delete cookies as you wish. You can delete all cookies
-            that are already on your computer and you can set most browsers to prevent them
-            from being placed. If you do this, however, you may have to manually adjust some
-            preferences every time you visit a site and some services and functionalities may
-            not work.
-          </p>
-        </section>
+      <Section title="3. Controlling storage">
+        <p>
+          You can clear cookies and site data in your browser settings at any time;
+          doing so signs you out and resets theme/sidebar preferences. Blocking essential
+          sign-in storage will prevent you from using the Portal. On shared computers,
+          always sign out when you finish.
+        </p>
+      </Section>
 
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">5. Changes to This Policy</h2>
-          <p className="text-slate-700 mb-4">
-            We may update this Cookie Policy from time to time. Your continued use of the
-            Portal after any changes constitutes your acceptance of the new policy.
-          </p>
-        </section>
-
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">6. Contact Us</h2>
-          <p className="text-slate-700 mb-4">
-            If you have questions about this Cookie Policy, please contact the school
-            administration.
-          </p>
-        </section>
-
-        <footer className="mt-12 pt-8 border-t border-border text-sm text-slate-500">
-          Google Academy Birgunj &middot; 123 Education Boulevard, Knowledge City
-        </footer>
-      </main>
-    </div>
+      <Section title="4. Changes and contact">
+        <p>
+          If we ever add non-essential cookies or analytics, we will update this page
+          and, where required, ask for consent before they are set.
+        </p>
+        <ContactBlock />
+      </Section>
+    </LegalPage>
   );
 }

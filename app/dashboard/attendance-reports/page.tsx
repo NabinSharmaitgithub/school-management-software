@@ -162,8 +162,8 @@ export default function AttendanceReportsPage() {
       <Card className="p-4">
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           <div className="flex flex-col gap-2">
-            <label className="text-xs font-semibold text-slate-600">Class</label>
-            <Select
+            <label htmlFor="ar-class" className="text-xs font-semibold text-on-surface/70">Class</label>
+            <Select id="ar-class"
               value={classFilter}
               onChange={(e) => setClassFilter(e.target.value)}
             >
@@ -176,21 +176,21 @@ export default function AttendanceReportsPage() {
             </Select>
           </div>
           <div className="flex flex-col gap-2">
-            <label className="text-xs font-semibold text-slate-600">From</label>
+            <label htmlFor="ar-from" className="text-xs font-semibold text-on-surface/70">From</label>
             <input
-              type="date"
+              type="date" id="ar-from"
               value={dateFrom}
               onChange={(e) => setDateFrom(e.target.value)}
-              className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-teal-600"
+              className="bg-surface border border-slate-200 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-teal-600"
             />
           </div>
           <div className="flex flex-col gap-2">
-            <label className="text-xs font-semibold text-slate-600">To</label>
+            <label htmlFor="ar-to" className="text-xs font-semibold text-on-surface/70">To</label>
             <input
-              type="date"
+              type="date" id="ar-to"
               value={dateTo}
               onChange={(e) => setDateTo(e.target.value)}
-              className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-teal-600"
+              className="bg-surface border border-slate-200 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-teal-600"
             />
           </div>
           <div className="flex items-end">

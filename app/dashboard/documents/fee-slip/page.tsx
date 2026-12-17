@@ -11,7 +11,8 @@ import {
   getSchoolSettings,
 } from "@/lib/data";
 import type { FeeInvoice, Student, Class, SchoolSettings, Payment } from "@/lib/data";
-import { Card, Button, Alert } from "@/components/ui";
+import { ArrowLeft, Printer } from "lucide-react";
+import { Card, Button, Alert, Select, Skeleton } from "@/components/ui";
 
 function initials(name: string): string {
   return name
@@ -89,9 +90,10 @@ export default function FeeSlipPage() {
 
   if (loading) {
     return (
-      <Card className="p-8 text-center text-sm text-slate-500">
-        Loading fee slip…
-      </Card>
+      <div className="space-y-4" role="status" aria-label="Loading fee slip…">
+        <Skeleton className="h-16 w-full" />
+        <Skeleton className="mx-auto h-[560px] w-full max-w-3xl" />
+      </div>
     );
   }
 
@@ -101,7 +103,7 @@ export default function FeeSlipPage() {
 
   if (!inv) {
     return (
-      <Card className="p-8 text-center text-sm text-slate-500">
+      <Card className="p-8 text-center text-sm text-muted">
         No fee invoices found for this student.
       </Card>
     );
@@ -113,42 +115,45 @@ export default function FeeSlipPage() {
 
   return (
     <div className="space-y-6">
-      <header className="card p-4 flex flex-wrap items-center justify-between gap-3">
+      <header className="no-print card flex flex-wrap items-center justify-between gap-3 p-4">
         <Link
           href="/dashboard/documents"
-          className="text-xs text-teal-600 flex items-center gap-1 hover:text-teal-700"
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-primary hover:underline"
         >
-          <span className="material-symbols-outlined text-xs">arrow_back</span>
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           Documents
         </Link>
         <div>
-          <h1 className="text-xl font-semibold text-slate-900">Fee Slip</h1>
-          <p className="text-sm text-slate-500">
+          <h1 className="text-xl font-semibold text-on-surface">Fee Slip</h1>
+          <p className="text-sm text-muted">
             Fee statement for {student.name} · {monthLabel(inv.month)}
           </p>
         </div>
-        <div className="flex gap-2">
-          <Button variant="ghost" onClick={() => window.print()} className="hidden md:block">
-            <span className="material-symbols-outlined text-lg">print</span>
-            Print
-          </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {invoices.length > 1 && (
+            <Select
+              aria-label="Select fee month"
+              value={inv.month}
+              onChange={(e) => setSelectedMonth(e.target.value)}
+              className="!w-auto min-w-[160px]"
+            >
+              {invoices.map((i) => (
+                <option key={i.id} value={i.month}>
+                  {monthLabel(i.month)}
+                </option>
+              ))}
+            </Select>
+          )}
           <Button variant="primary" onClick={() => window.print()}>
-            <span className="material-symbols-outlined text-lg">print</span>
+            <Printer className="h-4 w-4" aria-hidden="true" />
             Print Fee Slip
           </Button>
         </div>
       </header>
 
-      <div className="max-w-3xl mx-auto relative bg-white text-slate-900 shadow-lg rounded-lg overflow-hidden print:shadow-none">
-        <style>{`
-          @media print {
-            body { background: #fff; }
-            .no-print { display: none !important; }
-            .fee-slip { box-shadow: none; border: 2px solid #000; }
-          }
-        `}</style>
+      <div className="relative mx-auto max-w-3xl">
 
-        <div className="fee-slip no-print p-8 sm:p-12 bg-white border-2 border-slate-900">
+        <div className="fee-slip print-doc relative overflow-hidden rounded-lg border-2 border-slate-900 p-8 shadow-lg sm:p-12">
           <div className="flex items-center justify-between mb-6">
             <div className="flex items-center gap-4">
               {settings?.logo_url ? (
@@ -158,7 +163,7 @@ export default function FeeSlipPage() {
                   className="w-[80px] h-[80px] rounded-full object-cover border border-slate-200"
                 />
               ) : (
-                <div className="w-[80px] h-[80px] rounded-full bg-slate-800 text-white flex items-center justify-center font-bold text-3xl">
+                <div className="w-[80px] h-[80px] rounded-full bg-teal-700 text-white flex items-center justify-center font-bold text-3xl">
                   {initials(settings?.school_name ?? "S")}
                 </div>
               )}
@@ -310,13 +315,13 @@ export default function FeeSlipPage() {
           </div>
         </div>
 
-        <div className="no-print mt-6 flex justify-end gap-2">
+        <div className="no-print mt-6 flex flex-wrap justify-end gap-2">
           <Button variant="ghost" onClick={() => router.back()}>
-            <span className="material-symbols-outlined text-lg">arrow_back</span>
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             Back
           </Button>
           <Button variant="primary" onClick={() => window.print()}>
-            <span className="material-symbols-outlined text-lg">print</span>
+            <Printer className="h-4 w-4" aria-hidden="true" />
             Print Fee Slip
           </Button>
         </div>

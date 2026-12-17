@@ -124,7 +124,7 @@ The original 230 BLOCKED dashboard controls have **not** been re-exercised in a 
 
 1. **CSP blocks Firebase Auth and hydration**: The middleware.ts Content-Security-Policy (`script-src 'self' 'unsafe-eval' https://www.gstatic.com https://apis.google.com`) does **not** include `'unsafe-inline'`. This blocks inline scripts required for Next.js hydration and Firebase Auth SDK operation. Dashboard pages do not render without authentication, and authentication cannot complete in the browser.
 
-2. **Firebase Auth REST API works, browser SDK does not**: Both test accounts (`admin@school.local`, `teacher@school.local`) were verified via the Firebase Auth REST API (`identitytoolkit.googleapis.com/v1/accounts:signInWithPassword`). However, browser-based Firebase Auth sign-in times out after 30 seconds — the Firebase SDK cannot complete authentication in the browser due to CSP restrictions.
+2. **Firebase Auth REST API works, browser SDK does not**: Both test accounts (demo accounts, since removed) were verified via the Firebase Auth REST API (`identitytoolkit.googleapis.com/v1/accounts:signInWithPassword`). However, browser-based Firebase Auth sign-in times out after 30 seconds — the Firebase SDK cannot complete authentication in the browser due to CSP restrictions.
 
 3. **Dashboard pages render empty without auth**: Navigating directly to `/dashboard` without authentication shows only the footer from the root layout — no dashboard content, no buttons, no loading state. The `onAuthStateChanged` in `DashboardShell` returns `null` until Firebase Auth resolves, which never happens due to CSP.
 
@@ -241,7 +241,7 @@ script-src 'self' 'unsafe-eval' https://www.gstatic.com https://apis.google.com;
 
 ### Evidence
 
-1. **Firebase Auth REST API works**: `admin@school.local` / `admin123!` and `teacher@school.local` / `teacher123!` both sign in successfully via `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword`
+1. **Firebase Auth REST API works**: `[redacted demo account]` and `[redacted demo account]` both sign in successfully via `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword`
 2. **Browser-based sign-in times out**: Playwright browser cannot complete Firebase Auth sign-in (30s timeout)
 3. **Dashboard renders empty**: Navigating to `/dashboard` without auth shows only the footer — 0 buttons, 0 stat cards, 0 quick actions
 4. **CSP console errors**: Multiple `"Executing inline script violates the following Content Security Policy directive"` errors in browser console

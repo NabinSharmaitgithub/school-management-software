@@ -1,22 +1,77 @@
-// Seeder: signs in via Firebase Auth REST, then writes demo data via Firestore
-// REST (rules allow writes for any authenticated user).
-// Run: node scripts/seed.mjs  (reads .env.local)
-import { readFileSync } from "node:fs";
+// Seeder: signs in as a pre-provisioned Admin via Firebase Auth REST, then
+// writes demo data via Firestore REST (subject to firestore.rules).
+//
+// Credentials come from the environment ONLY — never hardcode them here.
+// (Earlier revisions committed demo passwords; those accounts must be
+// treated as compromised and rotated/disabled. See FIREBASE_SETUP.md.)
+//
+// Required env (shell or .env.local):
+//   NEXT_PUBLIC_FIREBASE_API_KEY, NEXT_PUBLIC_FIREBASE_PROJECT_ID
+//   SEED_ADMIN_EMAIL, SEED_ADMIN_PASSWORD      (existing provisioned Admin)
+//   SEED_CONFIRM_PROJECT=<project id>          (must match exactly)
+// Optional:
+//   SEED_TEACHER_EMAIL, SEED_TEACHER_PASSWORD  (created + provisioned if set)
+//   SEED_ALLOW_PRODUCTION=1                    (see guard below)
+//
+// Production guard: unless the project id looks like a dev/test/demo/
+// staging project, seeding is refused unless SEED_ALLOW_PRODUCTION=1.
+// The admin account must already exist in Firebase Auth AND have a
+// users/{uid} (or verified users/{email}) record with role "Admin" —
+// create the first admin in the Firebase Console (see FIREBASE_SETUP.md).
+// This script cannot bootstrap the first admin under the security rules,
+// by design.
+import { readFileSync, existsSync } from "node:fs";
 
-const SEED_EMAIL = "admin@school.local";
-const SEED_PASS = "admin123!";
-// Separate staff/teacher login (also needs provisioning)
-const TEACHER_EMAIL = "teacher@school.local";
-const TEACHER_PASS = "teacher123!";
-
-const env = {};
-for (const line of readFileSync(".env.local", "utf8").split("\n")) {
-  const m = line.match(/^([A-Z_]+)=(.*)$/);
-  if (m) env[m[1]] = m[2].trim().replace(/^["']|["']$/g, "");
+const env = { ...process.env };
+if (existsSync(".env.local")) {
+  for (const line of readFileSync(".env.local", "utf8").split("\n")) {
+    const m = line.match(/^([A-Z_][A-Z0-9_]*)=(.*)$/);
+    if (m && env[m[1]] === undefined) {
+      env[m[1]] = m[2].trim().replace(/^["']|["']$/g, "");
+    }
+  }
 }
 
 const API_KEY = env.NEXT_PUBLIC_FIREBASE_API_KEY;
 const PROJECT = env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
+const SEED_EMAIL = env.SEED_ADMIN_EMAIL;
+const SEED_PASS = env.SEED_ADMIN_PASSWORD;
+const TEACHER_EMAIL = env.SEED_TEACHER_EMAIL;
+const TEACHER_PASS = env.SEED_TEACHER_PASSWORD;
+
+function fail(message) {
+  console.error(`Seed refused: ${message}`);
+  process.exit(1);
+}
+
+if (!API_KEY || !PROJECT) {
+  fail("NEXT_PUBLIC_FIREBASE_API_KEY and NEXT_PUBLIC_FIREBASE_PROJECT_ID are required.");
+}
+if (!SEED_EMAIL || !SEED_PASS) {
+  fail("SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD are required (no defaults).");
+}
+if (SEED_PASS.length < 12) {
+  fail("SEED_ADMIN_PASSWORD must be at least 12 characters.");
+}
+if ((TEACHER_EMAIL && !TEACHER_PASS) || (!TEACHER_EMAIL && TEACHER_PASS)) {
+  fail("Set both SEED_TEACHER_EMAIL and SEED_TEACHER_PASSWORD, or neither.");
+}
+if (TEACHER_PASS && TEACHER_PASS.length < 12) {
+  fail("SEED_TEACHER_PASSWORD must be at least 12 characters.");
+}
+if (env.SEED_CONFIRM_PROJECT !== PROJECT) {
+  fail(
+    `SEED_CONFIRM_PROJECT must exactly match the target project id (${PROJECT}). ` +
+      "This prevents seeding the wrong project by accident."
+  );
+}
+const looksNonProduction = /(^|[-_])(dev|test|demo|staging|stage|sandbox|local|emulator)([-_]|$)/i.test(PROJECT);
+if (!looksNonProduction && env.SEED_ALLOW_PRODUCTION !== "1") {
+  fail(
+    `project "${PROJECT}" does not look like a dev/test/demo project. ` +
+      "Refusing to seed it. If this is really intended, re-run with SEED_ALLOW_PRODUCTION=1."
+  );
+}
 
 async function authCall(path, email, password) {
   const url = `https://identitytoolkit.googleapis.com/v1/${path}?key=${API_KEY}`;
@@ -25,26 +80,82 @@ async function authCall(path, email, password) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, password, returnSecureToken: true }),
   });
-  const data = await res.json();
-  if (!data.idToken) throw new Error(JSON.stringify(data));
+  const data = await res.json().catch(() => ({}));
+  if (!data.idToken) {
+    const code = data?.error?.message || `HTTP ${res.status}`;
+    throw new Error(`Auth ${path} failed for ${email}: ${code}`);
+  }
   return data;
 }
 
-async function ensureUser(email, password) {
-  try {
-    await authCall("accounts:signInWithPassword", email, password);
-    return false;
-  } catch {
-    // Not created yet → create it
-    await authCall("accounts:signUp", email, password).catch(() => {});
-    return true;
-  }
+/** GET a Firestore doc via REST as the signed-in admin; null if absent. */
+async function getDoc(token, collectionPath, docId) {
+  const url =
+    `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/` +
+    `${collectionPath}/${encodeURIComponent(docId)}`;
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  if (res.status === 404 || res.status === 403) return null; // absent or not readable yet
+  if (!res.ok) throw new Error(`Read ${collectionPath}/${docId} failed (${res.status}).`);
+  return res.json();
 }
 
+function roleOf(doc) {
+  return doc?.fields?.role?.stringValue ?? null;
+}
+
+/**
+ * Sign in as the seed admin and verify it is provisioned as Admin in
+ * Firestore. Also ensures the teacher auth account exists (if configured)
+ * and provisions users/{uid} + users/{email} Teacher records for it, plus
+ * a users/{uid} record for the admin if only a legacy email record exists.
+ * Returns the admin ID token.
+ */
 async function getToken() {
-  await ensureUser(SEED_EMAIL, SEED_PASS);
-  await ensureUser(TEACHER_EMAIL, TEACHER_PASS);
-  return (await authCall("accounts:signInWithPassword", SEED_EMAIL, SEED_PASS)).idToken;
+  let admin;
+  try {
+    admin = await authCall("accounts:signInWithPassword", SEED_EMAIL, SEED_PASS);
+  } catch (e) {
+    throw new Error(
+      `${e.message}\nThe seed admin must already exist in Firebase Auth. ` +
+        "Create it in the Firebase Console (Authentication > Add user), " +
+        "then add its users/{uid} Admin record (see FIREBASE_SETUP.md)."
+    );
+  }
+  const token = admin.idToken;
+  const adminUid = admin.localId;
+
+  const uidDoc = await getDoc(token, "users", adminUid);
+  const emailDoc = uidDoc ? null : await getDoc(token, "users", SEED_EMAIL);
+  if (roleOf(uidDoc) !== "Admin" && roleOf(emailDoc) !== "Admin") {
+    throw new Error(
+      `No provisioned Admin record found for ${SEED_EMAIL} ` +
+        `(looked for users/${adminUid} and users/${SEED_EMAIL}). ` +
+        "Create users/{uid} with { email, role: \"Admin\" } in the Firebase " +
+        "Console first (see FIREBASE_SETUP.md). Refusing to seed."
+    );
+  }
+  // Migrate/ensure the uid-keyed record so legacy email-keyed access can go.
+  if (!uidDoc) {
+    await updateDoc(token, "users", adminUid, { email: SEED_EMAIL, role: "Admin" });
+    console.log(`Provisioned users/${adminUid} (Admin) for the seed admin.`);
+  }
+
+  if (TEACHER_EMAIL) {
+    let teacher;
+    try {
+      teacher = await authCall("accounts:signInWithPassword", TEACHER_EMAIL, TEACHER_PASS);
+    } catch {
+      teacher = await authCall("accounts:signUp", TEACHER_EMAIL, TEACHER_PASS);
+      console.log(`Created teacher auth account ${TEACHER_EMAIL}.`);
+    }
+    // Provision Teacher records (uid-keyed + legacy email-keyed) as admin.
+    // staff_id links the login to staff/st_1 for payslips/leave/attendance.
+    const teacherRecord = { email: TEACHER_EMAIL, role: "Teacher", staff_id: "st_1" };
+    await updateDoc(token, "users", teacher.localId, teacherRecord);
+    await updateDoc(token, "users", TEACHER_EMAIL, teacherRecord);
+    console.log(`Provisioned Teacher record for ${TEACHER_EMAIL}.`);
+  }
+  return token;
 }
 
 function fields(obj) {
@@ -74,7 +185,7 @@ function fields(obj) {
 
 async function writeDoc(token, collectionPath, docId, data) {
   const url =
-    `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/${collectionPath}?documentId=${docId}`;
+    `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/${collectionPath}?documentId=${encodeURIComponent(docId)}`;
   const res = await fetch(url, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -90,7 +201,7 @@ async function writeDoc(token, collectionPath, docId, data) {
 /** Patch fields on an existing doc (Firestore PATCH merge). */
 async function updateDoc(token, collectionPath, docId, data) {
   const url =
-    `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/${collectionPath}/${docId}?updateMask.fieldPaths=${Object.keys(data).join("&updateMask.fieldPaths=")}`;
+    `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/${collectionPath}/${encodeURIComponent(docId)}?updateMask.fieldPaths=${Object.keys(data).join("&updateMask.fieldPaths=")}`;
   const res = await fetch(url, {
     method: "PATCH",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -279,8 +390,10 @@ async function main() {
     });
   }
 
-  // Teacher role assignments: teacher@school.local is class teacher of Grade 7-A
-  // and subject teacher for Mathematics (7-A) and Science (8-A).
+  // Teacher role assignments (skipped unless SEED_TEACHER_EMAIL is set):
+  // SEED_TEACHER_EMAIL is class teacher of Grade 7-A and subject
+  // teacher for Mathematics (7-A) and Science (8-A).
+  if (TEACHER_EMAIL) {
   await writeDoc(token, "assignments", "ct_c7a", {
     type: "class_teacher", class_id: "c7a", email: TEACHER_EMAIL, name: "Teacher login",
   });
@@ -292,6 +405,8 @@ async function main() {
       type: "subject_teacher", class_id: classId, subject_id: subjectId,
       email: TEACHER_EMAIL, name: "Teacher login",
     });
+  }
+
   }
 
   for (const [id, title, body, audience, classId, priority, draft, author] of announcements) {
@@ -462,7 +577,7 @@ async function main() {
   }
 
   // ── High-value screens: staff, exams, payslips, timetable ──────────
-  // teacher@school.local maps to the Mathematics teacher (st_1).
+  // SEED_TEACHER_EMAIL maps to the Mathematics teacher (st_1).
   const staffList = [
     ["st_1", "Ramesh Adhikari", "Mathematics Teacher", "Mathematics", TEACHER_EMAIL, "active"],
     ["st_2", "Priya Shrestha", "English Teacher", "English", "st_2@school.edu", "active"],
@@ -476,7 +591,9 @@ async function main() {
     });
   }
   // Patch email on already-seeded staff so the teacher login is linked.
-  await updateDoc(token, "staff", "st_1", { email: TEACHER_EMAIL });
+  if (TEACHER_EMAIL) {
+    await updateDoc(token, "staff", "st_1", { email: TEACHER_EMAIL });
+  }
 
   // Seed staff attendance for the teacher over this month's weekdays up to today.
   // A couple of deterministic absences so the "My Attendance" card shows X/Y, not X/X.

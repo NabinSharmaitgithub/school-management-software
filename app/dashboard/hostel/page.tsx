@@ -1,4 +1,5 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
 
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -15,6 +16,7 @@ import {
 } from "@/lib/data";
 import type { HostelRoom, HostelFee, Student } from "@/lib/data";
 import { Field, GlassButton, GlassCard, Input, Modal, Select, StatusPill } from "@/components/ui";
+import { todayLocal } from "@/lib/utils";
 
 const BLOCKS: { id: "A" | "B" | "C"; label: string }[] = [
   { id: "A", label: "Block A (Boys)" },
@@ -24,9 +26,7 @@ const BLOCKS: { id: "A" | "B" | "C"; label: string }[] = [
 
 type Tab = "rooms" | "fees";
 
-function today() {
-  return new Date().toISOString().slice(0, 10);
-}
+const today = todayLocal;
 
 function occupancyOf(room: HostelRoom) {
   return Math.min(room.occupants.length, room.capacity);
@@ -39,6 +39,7 @@ export default function HostelPage() {
   const [students, setStudents] = useState<Student[]>([]);
   const [names, setNames] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   // Rooms tab
@@ -189,11 +190,13 @@ export default function HostelPage() {
   }
 
   async function onAllocate() {
+    if (busy) return; // double-click guard (data layer is transactional too)
     setError("");
     if (!allocStudent) {
       setError("Pick a student to allocate.");
       return;
     }
+    setBusy(true);
     try {
       await allocateBed(allocOpenRoom, allocStudent);
       setAllocOpen(false);
@@ -201,17 +204,24 @@ export default function HostelPage() {
       load();
     } catch (err) {
       setError((err as Error).message);
+    } finally {
+      setBusy(false);
     }
   }
 
   const [allocOpenRoom, setAllocOpenRoom] = useState("");
 
   async function onRemoveOccupant() {
-    if (!removeRoom) return;
-    await removeOccupant(removeRoom, removeTarget);
-    setRemoveTarget("");
-    setRemoveRoom("");
-    load();
+    if (!removeRoom || busy) return;
+    setBusy(true);
+    try {
+      await removeOccupant(removeRoom, removeTarget);
+      setRemoveTarget("");
+      setRemoveRoom("");
+      load();
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function onDeleteRoom() {
@@ -222,8 +232,10 @@ export default function HostelPage() {
   }
 
   async function onCollect() {
+    if (busy) return; // double-click guard; collectHostelFee also throws if already paid
     setError("");
     if (!collectId) return;
+    setBusy(true);
     try {
       await collectHostelFee(collectId, method);
       setCollectId("");
@@ -231,6 +243,8 @@ export default function HostelPage() {
       load();
     } catch (err) {
       setError((err as Error).message);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -267,8 +281,17 @@ export default function HostelPage() {
     }
   }
 
+  const allocBlock = roomOf(allocOpenRoom)?.block;
   const unusedStudentOptions = students
     .filter((s) => !allocatedStudents.has(s.id))
+    .filter((s) => {
+      // Block C is girls, A/B boys — hide mismatches when gender is recorded.
+      const g = (s.gender ?? "").trim().toLowerCase();
+      if (!allocBlock || !g) return true;
+      if (["female", "f", "girl"].includes(g)) return allocBlock === "C";
+      if (["male", "m", "boy"].includes(g)) return allocBlock !== "C";
+      return true;
+    })
     .sort((a, b) => a.name.localeCompare(b.name));
 
   const feeStudentOptions = students
@@ -327,7 +350,7 @@ export default function HostelPage() {
                       </p>
                     </div>
                     <GlassButton onClick={() => setAddRoomOpen(true)}>
-                      <span className="material-symbols-outlined text-lg">meeting_room</span>
+                      <Icon name="meeting_room" className="h-5 w-5" />
                       Add Room
                     </GlassButton>
                   </div>
@@ -404,14 +427,7 @@ export default function HostelPage() {
                             </div>
                             <div className="flex gap-1">
                               {Array.from({ length: r.capacity }).map((_, i) => (
-                                <span
-                                  key={i}
-                                  className={`material-symbols-outlined text-lg ${
-                                    i < occ ? "text-primary" : "text-on-surface/20"
-                                  }`}
-                                >
-                                  bed
-                                </span>
+                                <Icon key={i} name="bed" className={`h-5 w-5 ${i < occ ? "text-primary" : "text-on-surface/20"}`} />
                               ))}
                             </div>
                             <p className="text-xs text-on-surface/50 mt-1">
@@ -443,24 +459,20 @@ export default function HostelPage() {
                         className="text-on-surface/40 hover:text-error transition"
                         aria-label="Delete room"
                       >
-                        <span className="material-symbols-outlined text-lg">delete</span>
+                        <Icon name="delete" className="h-5 w-5" />
                       </button>
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 my-4">
                       <div className="rounded-lg bg-slate-50 border border-slate-200 p-2 text-center">
-                        <span className="material-symbols-outlined text-lg text-primary/50">
-                          meeting_room
-                        </span>
+                        <Icon name="meeting_room" className="h-5 w-5 text-primary/50" />
                         <p className="text-sm font-semibold text-on-surface">
                           {selected.capacity} Beds
                         </p>
                         <p className="text-[10px] text-on-surface/50">Capacity</p>
                       </div>
                       <div className="rounded-lg bg-slate-50 border border-slate-200 p-2 text-center">
-                        <span className="material-symbols-outlined text-lg text-primary/50">
-                          group
-                        </span>
+                        <Icon name="group" className="h-5 w-5 text-primary/50" />
                         <p className="text-sm font-semibold text-on-surface">
                           {selected.occupants.length}/{selected.capacity}
                         </p>
@@ -481,9 +493,7 @@ export default function HostelPage() {
                           className="flex items-center justify-between rounded-lg bg-slate-50 border border-slate-200 px-3 py-2"
                         >
                           <span className="flex items-center gap-2 text-sm text-on-surface/80">
-                            <span className="material-symbols-outlined text-base text-primary/50">
-                              account_circle
-                            </span>
+                            <Icon name="account_circle" className="h-[18px] w-[18px] text-primary/50" />
                             {names[sid] ?? sid}
                           </span>
                           <button
@@ -494,7 +504,7 @@ export default function HostelPage() {
                             className="text-on-surface/40 hover:text-error transition"
                             aria-label="Remove occupant"
                           >
-                            <span className="material-symbols-outlined text-base">close</span>
+                            <Icon name="close" className="h-[18px] w-[18px]" />
                           </button>
                         </div>
                       ))}
@@ -509,7 +519,7 @@ export default function HostelPage() {
                         setAllocOpen(true);
                       }}
                     >
-                      <span className="material-symbols-outlined text-lg">person_add</span>
+                      <Icon name="person_add" className="h-5 w-5" />
                       Allocate Student
                     </GlassButton>
                   </>
@@ -528,9 +538,7 @@ export default function HostelPage() {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <GlassCard className="p-4">
                   <p className="text-xs text-on-surface/60 flex items-center gap-1.5">
-                    <span className="material-symbols-outlined text-base text-primary">
-                      account_balance_wallet
-                    </span>
+                    <Icon name="account_balance_wallet" className="h-[18px] w-[18px] text-primary" />
                     Total Outstanding
                   </p>
                   <p className="text-2xl font-bold text-on-surface mt-1">
@@ -539,9 +547,7 @@ export default function HostelPage() {
                 </GlassCard>
                 <GlassCard className="p-4">
                   <p className="text-xs text-on-surface/60 flex items-center gap-1.5">
-                    <span className="material-symbols-outlined text-base text-success">
-                      trending_up
-                    </span>
+                    <Icon name="trending_up" className="h-[18px] w-[18px] text-success" />
                     Collection Rate
                   </p>
                   <p className="text-2xl font-bold text-on-surface mt-1">{collectionRate}%</p>
@@ -549,9 +555,7 @@ export default function HostelPage() {
                 </GlassCard>
                 <GlassCard className="p-4">
                   <p className="text-xs text-on-surface/60 flex items-center gap-1.5">
-                    <span className="material-symbols-outlined text-base text-secondary">
-                      bedroom_parent
-                    </span>
+                    <Icon name="bedroom_parent" className="h-[18px] w-[18px] text-secondary" />
                     Hostel Occupancy
                   </p>
                   <p className="text-2xl font-bold text-on-surface mt-1">
@@ -573,7 +577,7 @@ export default function HostelPage() {
                   </div>
                   <div className="flex gap-2">
                     <GlassButton variant="ghost" onClick={() => setRecordOpen(true)}>
-                      <span className="material-symbols-outlined text-lg">add_card</span>
+                      <Icon name="add_card" className="h-5 w-5" />
                       Record Payment
                     </GlassButton>
                   </div>
@@ -771,7 +775,7 @@ export default function HostelPage() {
             <GlassButton variant="ghost" onClick={() => setAllocOpen(false)}>
               Cancel
             </GlassButton>
-            <GlassButton onClick={onAllocate}>Allocate</GlassButton>
+            <GlassButton onClick={onAllocate} disabled={busy}>Allocate</GlassButton>
           </div>
         </div>
       </Modal>
@@ -787,7 +791,7 @@ export default function HostelPage() {
           <GlassButton variant="ghost" onClick={() => setRemoveRoom("")}>
             Cancel
           </GlassButton>
-          <GlassButton variant="danger" onClick={onRemoveOccupant}>
+          <GlassButton variant="danger" onClick={onRemoveOccupant} disabled={busy}>
             Remove
           </GlassButton>
         </div>
@@ -857,7 +861,7 @@ export default function HostelPage() {
                           : "border-slate-200 text-on-surface/70 hover:bg-slate-50"
                       }`}
                     >
-                      <span className="material-symbols-outlined text-lg">{icon}</span>
+                      <Icon name={icon} className="h-5 w-5" />
                       {label}
                     </button>
                   ))}
@@ -874,7 +878,7 @@ export default function HostelPage() {
                 <GlassButton variant="ghost" onClick={() => setCollectId("")}>
                   Cancel
                 </GlassButton>
-                <GlassButton onClick={onCollect}>Collect Payment</GlassButton>
+                <GlassButton onClick={onCollect} disabled={busy}>Collect Payment</GlassButton>
               </div>
             </div>
           );

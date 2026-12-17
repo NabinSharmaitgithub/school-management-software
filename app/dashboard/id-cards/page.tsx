@@ -1,109 +1,168 @@
 "use client";
 
+/**
+ * Student ID cards at true CR80 size (85.6 × 53.98 mm).
+ * - Single card preview, or a whole-class sheet for batch printing
+ *   (2 cards across on A4, exact size via .id-card in globals.css).
+ * - School name/address/logo come from Settings — never hard-coded.
+ * - No blood group: the student record has no such field, so we don't
+ *   print an invented one. Emergency contact shows only when recorded.
+ */
 import { useEffect, useMemo, useState } from "react";
+import { GraduationCap, Printer, SlidersHorizontal, User } from "lucide-react";
 import { listClasses, listStudents, getSchoolSettings } from "@/lib/data";
 import type { Class, SchoolSettings, Student } from "@/lib/data";
-import { Field, GlassButton, GlassCard, Select, StatusPill } from "@/components/ui";
+import {
+  Alert,
+  Button,
+  Card,
+  FormField,
+  PageHeader,
+  Select,
+  Skeleton,
+  StatusPill,
+  Tabs,
+} from "@/components/ui";
+import { cn } from "@/lib/cn";
 
 type Style = "Modern" | "Classic";
+type Mode = "single" | "sheet";
 
 export default function IdCardsPage() {
   const [classes, setClasses] = useState<Class[]>([]);
   const [students, setStudents] = useState<Student[]>([]);
+  const [settings, setSettings] = useState<SchoolSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [studentId, setStudentId] = useState("");
+  const [sheetClassId, setSheetClassId] = useState("");
+  const [mode, setMode] = useState<Mode>("single");
   const [style, setStyle] = useState<Style>("Modern");
-  const [showQR, setShowQR] = useState(true);
-  const [showBlood, setShowBlood] = useState(true);
   const [showEmergency, setShowEmergency] = useState(true);
   const [showValidity, setShowValidity] = useState(true);
-  const [settings, setSettings] = useState<SchoolSettings | null>(null);
 
   useEffect(() => {
-    const load = async () => {
+    (async () => {
       try {
         const [c, s, set] = await Promise.all([listClasses(), listStudents(), getSchoolSettings()]);
         setClasses(c);
         setStudents(s);
         setSettings(set);
-        // Documents hub passes the preselected student via ?id=
         const qs = new URLSearchParams(window.location.search).get("id");
         const preselected = qs ? s.find((x) => x.id === qs) : undefined;
         setStudentId(preselected?.id ?? s[0]?.id ?? "");
+        setSheetClassId(preselected?.class_id ?? c[0]?.id ?? "");
       } catch (e) {
         setError((e as Error).message);
       } finally {
         setLoading(false);
       }
-    };
-    load();
+    })();
   }, []);
 
   const student = students.find((s) => s.id === studentId);
-  const classOf = classes.find((c) => c.id === student?.class_id);
-  const cardClass = student && classOf ? `${classOf.name.replace("Grade ", "")} ${classOf.section}` : "";
+  const sheetStudents = useMemo(
+    () =>
+      students
+        .filter((s) => s.class_id === sheetClassId)
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [students, sheetClassId]
+  );
 
   const validUntil = useMemo(() => {
     const d = new Date();
     d.setMonth(d.getMonth() + 9);
-    return d.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+    return d.toLocaleDateString(undefined, { month: "long", year: "numeric" });
   }, []);
 
-  function onPrint() {
-    window.print();
+  const classLabel = (classId: string) => {
+    const c = classes.find((x) => x.id === classId);
+    return c ? `${c.name.replace("Grade ", "")} ${c.section}`.trim() : "";
+  };
+
+  if (loading) {
+    return (
+      <div className="space-y-5" role="status" aria-label="Loading ID cards">
+        <Skeleton className="h-9 w-72" />
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+          <Skeleton className="h-96" />
+          <Skeleton className="h-96 lg:col-span-2" />
+        </div>
+      </div>
+    );
   }
 
   return (
-    <div className="space-y-6">
-      <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3 print:hidden">
-        <div>
-          <h1 className="text-xl font-semibold">ID Card Generator</h1>
-          <p className="text-sm text-on-surface/60">Student identity cards with live preview</p>
-        </div>
-        <div className="flex gap-2">
-          <GlassButton variant="ghost" onClick={onPrint}>
-            <span className="material-symbols-outlined text-lg">print</span>
-            Print
-          </GlassButton>
-          <GlassButton onClick={() => window.print()}>
-            <span className="material-symbols-outlined text-lg">picture_as_pdf</span>
-            Export PDF
-          </GlassButton>
-        </div>
-      </header>
+    <div className="space-y-5">
+      <PageHeader
+        title="ID Card Generator"
+        description="Student identity cards at credit-card size (85.6 × 53.98 mm), single or as a printable class sheet."
+        actions={
+          <Button onClick={() => window.print()} disabled={mode === "single" ? !student : sheetStudents.length === 0}>
+            <Printer className="h-4 w-4" aria-hidden="true" />
+            {mode === "sheet" ? `Print sheet (${sheetStudents.length})` : "Print card"}
+          </Button>
+        }
+      />
 
-      {error && <p className="text-xs text-error bg-rose/10 border border-rose/20 rounded-lg px-3 py-2 print:hidden">{error}</p>}
+      {error && <Alert message={error} type="error" />}
 
-      <div className="grid grid-cols-1 lg:grid-cols-9 gap-6">
-        {/* ── Configuration ─────────────────────────────────── */}
-        <GlassCard className="lg:col-span-3 p-4 space-y-5 print:hidden">
-          <div>
-            <h2 className="text-sm font-semibold mb-3 flex items-center gap-2">
-              <span className="material-symbols-outlined text-lg text-primary/60">tune</span>
-              Configuration
-            </h2>
-            <Field label="Select Student">
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
+        {/* Configuration — never prints */}
+        <Card className="no-print space-y-5 p-5">
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-on-surface">
+            <SlidersHorizontal className="h-4 w-4 text-primary" aria-hidden="true" />
+            Configuration
+          </h2>
+
+          <Tabs<Mode>
+            label="Print mode"
+            value={mode}
+            onChange={setMode}
+            items={[
+              { value: "single", label: "Single card" },
+              { value: "sheet", label: "Class sheet" },
+            ]}
+            className="w-full [&>button]:flex-1 [&>button]:justify-center"
+          />
+
+          {mode === "single" ? (
+            <FormField label="Select student">
               <Select value={studentId} onChange={(e) => setStudentId(e.target.value)}>
                 {students.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.name} ({classes.find((c) => c.id === s.class_id)?.name ?? ""} {classes.find((c) => c.id === s.class_id)?.section ?? ""})
+                    {s.name} ({classLabel(s.class_id)})
                   </option>
                 ))}
               </Select>
-            </Field>
-          </div>
+            </FormField>
+          ) : (
+            <FormField label="Select class" hint={`${sheetStudents.length} card${sheetStudents.length !== 1 ? "s" : ""} will print, two across per row.`}>
+              <Select value={sheetClassId} onChange={(e) => setSheetClassId(e.target.value)}>
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} {c.section}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+          )}
 
           <div>
-            <h2 className="text-sm font-semibold mb-3">Template Style</h2>
-            <div className="grid grid-cols-2 gap-2">
+            <p className="mb-2 text-[13px] font-semibold text-on-surface-v2">Template style</p>
+            <div className="grid grid-cols-2 gap-2" role="group" aria-label="Template style">
               {(["Modern", "Classic"] as Style[]).map((s) => (
                 <button
                   key={s}
+                  type="button"
+                  aria-pressed={style === s}
                   onClick={() => setStyle(s)}
-                  className={`rounded-lg border px-3 py-2 text-xs transition ${
-                    style === s ? "border-primary bg-primary/15 text-primary font-semibold" : "border-slate-200 hover:bg-slate-50 text-on-surface/70"
-                  }`}
+                  className={cn(
+                    "min-h-11 rounded-md border px-3 py-2 text-sm transition-colors",
+                    style === s
+                      ? "border-primary bg-primary-light/60 font-semibold text-teal-900 dark:text-teal-100"
+                      : "border-border text-on-surface-v2 hover:bg-surface-muted"
+                  )}
                 >
                   {s}
                 </button>
@@ -111,165 +170,219 @@ export default function IdCardsPage() {
             </div>
           </div>
 
-          <div>
-            <h2 className="text-sm font-semibold mb-3">Card Elements</h2>
-            <div className="space-y-2">
-              {[
-                ["QR Code", showQR, setShowQR],
-                ["Blood Group", showBlood, setShowBlood],
-                ["Emergency Contact", showEmergency, setShowEmergency],
-                ["Validity Date", showValidity, setShowValidity],
-              ].map(([label, val, set]) => (
-                <label key={label as string} className="flex items-center gap-2 text-sm text-on-surface/80 cursor-pointer">
+          <fieldset>
+            <legend className="mb-2 text-[13px] font-semibold text-on-surface-v2">
+              Card elements
+            </legend>
+            <div className="space-y-1">
+              {(
+                [
+                  ["Emergency contact (when recorded)", showEmergency, setShowEmergency],
+                  ["Validity date", showValidity, setShowValidity],
+                ] as const
+              ).map(([label, val, set]) => (
+                <label
+                  key={label}
+                  className="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm text-on-surface-v2"
+                >
                   <input
                     type="checkbox"
-                    className="accent-[#6366F1]"
-                    checked={val as boolean}
-                    onChange={(e) => (set as (b: boolean) => void)(e.target.checked)}
+                    className="h-5 w-5 accent-teal-700"
+                    checked={val}
+                    onChange={(e) => set(e.target.checked)}
                   />
-                  {label as string}
+                  {label}
                 </label>
               ))}
             </div>
-          </div>
+          </fieldset>
 
-          <div className="pt-2 border-t border-on-surface/10">
-            <GlassButton
-              className="w-full"
-              disabled={true}
-            >
-              <span className="material-symbols-outlined text-lg">info</span>
-              Bulk generation unavailable
-            </GlassButton>
-            <p className="text-xs text-slate-500 mt-2">
-              Generate cards individually by selecting a student above.
+          <p className="border-t border-border pt-3 text-xs text-muted">
+            School name, address and logo come from Settings. Print at 100% scale
+            (no “fit to page”) for exact CR80 size.
+          </p>
+        </Card>
+
+        {/* Preview / print area */}
+        <div className="lg:col-span-2">
+          {mode === "single" ? (
+            !student ? (
+              <Card className="p-8 text-center text-sm text-muted">No student selected.</Card>
+            ) : (
+              <div className="mx-auto w-full max-w-md">
+                <div className="no-print mb-3 flex items-center justify-between">
+                  <p className="text-xs text-muted">Preview · {student.name}</p>
+                  <StatusPill tone="neutral">85.6 × 53.98 mm</StatusPill>
+                </div>
+                <div className="flex justify-center">
+                  <IdCard
+                    student={student}
+                    className={classLabel(student.class_id)}
+                    settings={settings}
+                    style={style}
+                    showEmergency={showEmergency}
+                    showValidity={showValidity}
+                    validUntil={validUntil}
+                  />
+                </div>
+              </div>
+            )
+          ) : sheetStudents.length === 0 ? (
+            <Card className="p-8 text-center text-sm text-muted">
+              No students in this class yet.
+            </Card>
+          ) : (
+            <>
+              <p className="no-print mb-3 text-xs text-muted">
+                {sheetStudents.length} cards · {classLabel(sheetClassId)} · prints two across at
+                exact CR80 size
+              </p>
+              <div className="id-card-sheet">
+                {sheetStudents.map((s) => (
+                  <IdCard
+                    key={s.id}
+                    student={s}
+                    className={classLabel(s.class_id)}
+                    settings={settings}
+                    style={style}
+                    showEmergency={showEmergency}
+                    showValidity={showValidity}
+                    validUntil={validUntil}
+                  />
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function IdCard({
+  student,
+  className,
+  settings,
+  style,
+  showEmergency,
+  showValidity,
+  validUntil,
+}: {
+  student: Student;
+  className: string;
+  settings: SchoolSettings | null;
+  style: Style;
+  showEmergency: boolean;
+  showValidity: boolean;
+  validUntil: string;
+}) {
+  const modern = style === "Modern";
+  const emergency =
+    showEmergency && (student.guardian || student.phone)
+      ? [student.guardian, student.phone].filter(Boolean).join(" · ")
+      : null;
+
+  return (
+    <div
+      className={cn(
+        "id-card print-doc relative flex flex-col justify-between overflow-hidden rounded-[3.18mm] p-[4mm] shadow-lg",
+        modern
+          ? "bg-gradient-to-br from-teal-800 via-teal-700 to-teal-900 text-white"
+          : "border border-slate-300 bg-white text-slate-900"
+      )}
+    >
+      {modern && (
+        <>
+          <div className="absolute -right-10 -top-10 h-32 w-32 rounded-full bg-white/10" aria-hidden="true" />
+          <div className="absolute -bottom-14 left-1/4 h-28 w-28 rounded-full bg-teal-300/20" aria-hidden="true" />
+        </>
+      )}
+
+      <div className="relative z-10 flex items-start gap-3">
+        {student.photo_url ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={student.photo_url}
+            alt=""
+            className="h-14 w-14 shrink-0 rounded-full border-2 border-white/90 object-cover shadow-sm"
+          />
+        ) : (
+          <span
+            className={cn(
+              "grid h-14 w-14 shrink-0 place-items-center rounded-full border-2 shadow-sm",
+              modern ? "border-white/90 bg-white/90 text-teal-800" : "border-teal-700/30 bg-teal-50 text-teal-800"
+            )}
+          >
+            <User className="h-7 w-7" aria-hidden="true" />
+          </span>
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            {settings?.logo_url ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={settings.logo_url} alt="" className="h-6 max-w-[90px] object-contain" />
+            ) : (
+              <GraduationCap
+                className={cn("h-5 w-5 shrink-0", modern ? "text-teal-100" : "text-teal-700")}
+                aria-hidden="true"
+              />
+            )}
+            <p className={cn("truncate text-[13px] font-bold tracking-wide", modern ? "text-white" : "text-teal-800")}>
+              {settings?.school_name || "School"}
             </p>
           </div>
-        </GlassCard>
+          {settings?.school_address && (
+            <p className={cn("truncate text-[9px]", modern ? "text-teal-100/90" : "text-slate-500")}>
+              {settings.school_address}
+            </p>
+          )}
+          <p
+            className={cn(
+              "mt-0.5 text-[9px] font-semibold uppercase tracking-[0.14em]",
+              modern ? "text-teal-100" : "text-teal-700"
+            )}
+          >
+            Student Identity Card
+          </p>
+        </div>
+        {className && (
+          <span
+            className={cn(
+              "shrink-0 rounded-full px-2 py-0.5 text-[9px] font-bold",
+              modern ? "bg-white text-teal-900" : "bg-teal-700 text-white"
+            )}
+          >
+            {className}
+          </span>
+        )}
+      </div>
 
-        {/* ── Live preview ──────────────────────────────────── */}
-        <div className="lg:col-span-6 flex items-start justify-center">
-          {!student ? (
-            <GlassCard className="p-8 text-center text-sm text-on-surface/60">No student selected.</GlassCard>
-          ) : loading ? (
-            <p className="text-sm text-on-surface/60 py-16">Loading…</p>
-          ) : (
-            <div className="w-full max-w-sm">
-              <div className="flex items-center justify-between mb-3 print:hidden">
-                <p className="text-xs text-on-surface/50">
-                  Preview · {student.name}
-                </p>
-                <StatusPill tone="neutral">Live</StatusPill>
-              </div>
-              <div
-                className={
-                  style === "Classic"
-                    ? "aspect-[1.6] rounded-2xl bg-white border border-slate-200 shadow-xl p-4 flex flex-col justify-between overflow-hidden"
-                    : "aspect-[1.6] rounded-2xl overflow-hidden shadow-xl bg-gradient-to-br from-[#6366F1] to-[#8B5CF6] relative"
-                }
-              >
-                {style === "Modern" && (
-                  <div className="absolute inset-0 opacity-10">
-                    <div className="absolute w-40 h-40 rounded-full bg-white -top-10 -right-10" />
-                    <div className="absolute w-28 h-28 rounded-full bg-white bottom-10 left-1/4" />
-                  </div>
-                )}
-
-                <div className="flex items-center gap-3 relative z-10">
-                  {student.photo_url ? (
-                    <img src={student.photo_url} alt={student.name} className="h-14 w-14 rounded-full object-cover border border-white/90 shadow-sm" />
-                  ) : (
-                    <div className="h-14 w-14 rounded-full bg-white/80 border border-white/90 flex items-center justify-center text-primary shadow-sm">
-                      <span className="material-symbols-outlined text-3xl">person</span>
-                    </div>
-                  )}
-                  <div className="flex-1 min-w-0">
-                    {settings?.logo_url ? (
-                      <img src={settings.logo_url} alt="School logo" className={`h-8 object-contain ${style === "Modern" ? "" : "invert"}`} />
-                    ) : (
-                      <p className={`font-bold tracking-wide truncate ${style === "Modern" ? "text-white" : "text-indigo-700"}`}>Google Academy Birgunj</p>
-                    )}
-                    <p className={`text-[10px] ${style === "Modern" ? "text-white/80" : "text-grey-500"}`}>Student Identity Card</p>
-                  </div>
-                  {showQR && (
-                    <div className="w-11 h-11 rounded bg-white p-1 opacity-95">
-                      <QrGlyph />
-                    </div>
-                  )}
-                </div>
-
-                <div className={`relative z-10 ${style === "Modern" ? "bg-white/95 rounded-xl p-3" : ""}`}>
-                  {style === "Modern" && (
-                    <p className="text-[9px] uppercase tracking-widest text-indigo-500 font-semibold mb-1">Student Identity Card</p>
-                  )}
-                  <p className={`font-semibold text-base truncate ${style === "Modern" ? "text-on-surface" : "text-slate-800"}`}>{student.name}</p>
-                  <div className="flex items-center justify-between mt-1">
-                    <p className={`text-[10px] ${style === "Modern" ? "text-on-surface/60" : "text-slate-500"}`}>
-                      ID #{student.roll_number || student.id.replace(/_\d+$/, "")}
-                    </p>
-                    <p className="px-2 py-0.5 rounded-full text-[9px] font-semibold text-white bg-primary">{cardClass}</p>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-x-3 gap-y-1 mt-2">
-                    {showBlood && (
-                      <div>
-                        <p className={`text-[8px] uppercase tracking-wide ${style === "Modern" ? "text-on-surface/40" : "text-slate-400"}`}>Blood Group</p>
-                        <p className={`text-[10px] font-medium ${style === "Modern" ? "text-on-surface/80" : "text-slate-600"}`}>O+</p>
-                      </div>
-                    )}
-                    {showValidity && (
-                      <div>
-                        <p className={`text-[8px] uppercase tracking-wide ${style === "Modern" ? "text-on-surface/40" : "text-slate-400"}`}>Valid Until</p>
-                        <p className={`text-[10px] font-medium ${style === "Modern" ? "text-on-surface/80" : "text-slate-600"}`}>{validUntil}</p>
-                      </div>
-                    )}
-                    {showEmergency &&
-                      (() => {
-                        const guardian = student.guardian ?? "—";
-                        const phone = student.phone ?? "—";
-                        return (
-                          <div className="col-span-2">
-                            <p className={`text-[8px] uppercase tracking-wide ${style === "Modern" ? "text-on-surface/40" : "text-slate-400"}`}>Emergency Contact</p>
-                            <p className={`text-[10px] font-medium ${style === "Modern" ? "text-on-surface/80" : "text-slate-600"}`}>{guardian} · {phone}</p>
-                          </div>
-                        );
-                      })()}
-                  </div>
-                </div>
-              </div>
-              <p className="text-center text-[11px] text-on-surface/40 mt-3 print:hidden">
-                Approximate dimensions: 85.6 × 53.98 mm (credit-card size)
-              </p>
+      <div
+        className={cn(
+          "relative z-10 rounded-[2mm] px-3 py-2",
+          modern ? "bg-white/95 text-slate-900" : "bg-slate-50"
+        )}
+      >
+        <p className="truncate text-[15px] font-bold leading-tight">{student.name}</p>
+        <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1">
+          <CardField label="ID / Roll No" value={student.admission_number || student.roll_number || "—"} />
+          {showValidity && <CardField label="Valid Until" value={validUntil} />}
+          {emergency && (
+            <div className="col-span-2">
+              <CardField label="Emergency Contact" value={emergency} />
             </div>
           )}
         </div>
       </div>
-      <style>{`@media print { body * { visibility: hidden; } aside, header, .print\\:hidden { display: none !important; } main { visibility: visible; } main, main * { visibility: visible; } main { position: absolute; inset: 0; } }`}</style>
     </div>
   );
+}
 
-  function QrGlyph() {
-    const cells = useMemo(() => {
-      const g: boolean[][] = [];
-      for (let y = 0; y < 7; y++) {
-        g.push([]);
-        for (let x = 0; x < 7; x++) {
-          g[y].push((x * 3 + y * 5 + x * y) % 3 !== 0);
-        }
-      }
-      ["top", "bottom"].forEach((edge) => {
-        const yy = edge === "top" ? 0 : 6;
-        for (let x = 0; x < 7; x++) g[yy][x] = true;
-        for (let y = 0; y < 7; y++) g[y][edge === "top" ? 0 : 6] = true;
-      });
-      return g;
-    }, []);
-    return (
-      <svg viewBox="0 0 7 7" className="w-full h-full">
-        {cells.map((row, y) =>
-          row.map((on, x) => (on ? <rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" fill="#111" /> : null))
-        )}
-      </svg>
-    );
-  }
+function CardField({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0">
+      <p className="text-[8px] font-semibold uppercase tracking-wide text-slate-500">{label}</p>
+      <p className="truncate text-[10px] font-medium text-slate-800">{value}</p>
+    </div>
+  );
 }

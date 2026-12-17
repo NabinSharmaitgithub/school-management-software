@@ -1,20 +1,24 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
+import { csvRow } from "@/lib/security";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   bulkSetMarks,
   listClasses,
+  listMarksForSubjectTerm,
   listSubjects,
   listExams,
   studentsInClass,
 } from "@/lib/data";
+import { academicYearsEqual, canonicalAcademicYear, currentAcademicYear, gradeFor, parseAcademicYearStart } from "@/lib/utils";
 import type { BulkMarkStatus, Class, Subject, Student } from "@/lib/data";
-import { Field, GlassButton, GlassCard, Input, Select, StatusPill, gradeFor } from "@/components/ui";
+import { Field, GlassButton, GlassCard, Input, Select, StatusPill } from "@/components/ui";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 
 const YEARS = (() => {
-  const y = new Date().getFullYear();
-  return [`${y - 1}-${String(y).slice(2)}`, `${y}-${String(y + 1).slice(2)}`, `${y + 1}-${String(y + 2).slice(2)}`];
+  const start = parseAcademicYearStart(currentAcademicYear()) ?? new Date().getFullYear();
+  return [canonicalAcademicYear(start - 1), canonicalAcademicYear(start), canonicalAcademicYear(start + 1)];
 })();
 
 type Row = {
@@ -23,14 +27,16 @@ type Row = {
   practical: string;
   status: BulkMarkStatus;
   remarks: string;
+  published?: boolean;
 };
 
 type GradeInfo = { pct: number; grade: string };
 
 function gradeInfo(obtained: number, max: number): GradeInfo | null {
   if (!isFinite(obtained) || !isFinite(max) || max <= 0) return null;
-  const pct = Math.round((obtained / max) * 100);
-  return { pct, grade: gradeFor(pct) };
+  const raw = (obtained / max) * 100;
+  // Grade from the unrounded percentage (89.5 -> A); display rounded to 1dp.
+  return { pct: Math.round(raw * 10) / 10, grade: gradeFor(raw) };
 }
 
 function validateMarks(marks: string, max: number): string {
@@ -61,6 +67,7 @@ export default function BulkMarksPage() {
   const [savedMsg, setSavedMsg] = useState("");
   const [error, setError] = useState("");
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [overwritePublished, setOverwritePublished] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -139,6 +146,48 @@ export default function BulkMarksPage() {
     };
   }, [classId]);
 
+  // Preload existing marks for the chosen subject/term/year so re-entry
+  // edits what's there instead of starting blank (and overwriting blind).
+  useEffect(() => {
+    if (!classId || !subjectId || !examTerm || rows.length === 0) return;
+    let cancelled = false;
+    listMarksForSubjectTerm(subjectId, examTerm)
+      .then((existing) => {
+        if (cancelled) return;
+        const mine = existing.filter(
+          (m) =>
+            (!m.academic_year || academicYearsEqual(m.academic_year, academicYear)) &&
+            (!m.class_id || m.class_id === classId)
+        );
+        if (!mine.length) return;
+        const byStudent = new Map(mine.map((m) => [m.student_id, m]));
+        setRows((rs) =>
+          rs.map((r) => {
+            const m = byStudent.get(r.student.id);
+            if (!m) return r;
+            return {
+              ...r,
+              marks: m.marks_obtained === undefined ? "" : String(m.marks_obtained),
+              practical: m.practical_marks === undefined ? "" : String(m.practical_marks),
+              status: m.status ?? "marked",
+              remarks: m.remarks ?? "",
+              published: !!m.published,
+            };
+          })
+        );
+        const first = mine[0];
+        if (first.max_marks) setMaxMarks(String(first.max_marks));
+        if (first.has_practical) {
+          setHasPractical(true);
+          if (first.max_practical_marks) setMaxPracticalMarks(String(first.max_practical_marks));
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+    // rows.length: preload once the roster for the class has loaded.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [classId, subjectId, examTerm, academicYear, rows.length]);
+
   function patchRow(i: number, patch: Partial<Row>) {
     setRows((rs) => rs.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
   }
@@ -205,15 +254,10 @@ export default function BulkMarksPage() {
   function downloadTemplate() {
     if (!rows.length) return;
     const headers = ["Roll", "Marks", ...(hasPractical ? ["Practical"] : []), "Remarks"];
-    const lines = [headers.join(",")];
+    const lines = [csvRow(headers)];
     for (const r of rows)
       lines.push(
-        [
-          r.student.roll_number,
-          r.marks,
-          ...(hasPractical ? [r.practical] : []),
-          `"${String(r.remarks).replace(/"/g, '""')}"`,
-        ].join(",")
+csvRow([r.student.roll_number, r.marks, ...(hasPractical ? [r.practical] : []), r.remarks])
       );
     const blob = new Blob([lines.join("\n")], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
@@ -224,9 +268,14 @@ export default function BulkMarksPage() {
     URL.revokeObjectURL(url);
   }
 
+  const blankCount = rows.filter((r) => r.status === "marked" && r.marks.trim() === "").length;
+  const publishedCount = rows.filter((r) => r.published).length;
+  const saveableCount = rows.length - blankCount - (overwritePublished ? 0 : publishedCount);
+
   async function onSave() {
     setError("");
     setSavedMsg("");
+    if (saving) return; // double-submit guard
     if (!classId || !subjectId || !examTerm || !max || max <= 0 || (hasPractical && maxPrac <= 0)) {
       setError("Select a class, section, subject, exam and a positive max marks first.");
       return;
@@ -235,34 +284,50 @@ export default function BulkMarksPage() {
       setError("You can only save marks for subjects you are assigned to.");
       return;
     }
+    // Blank marked rows are skipped (blank != 0); absent/exempt rows save
+    // their status. Published rows are skipped unless explicitly allowed.
+    const entries = rows
+      .filter((r) => !(r.status === "marked" && r.marks.trim() === ""))
+      .map((r) => {
+        const obtained = Number(r.marks) + (hasPractical ? Number(r.practical) || 0 : 0);
+        const total = hasPractical ? max + maxPrac : max;
+        const info = r.status === "marked" ? gradeInfo(obtained, total) : null;
+        return {
+          student_id: r.student.id,
+          subject_id: subjectId,
+          class_id: classId,
+          section,
+          exam_term: examTerm,
+          academic_year: academicYear,
+          max_marks: max,
+          marks_obtained: r.status === "marked" ? Number(r.marks) : undefined,
+          has_practical: hasPractical,
+          max_practical_marks: hasPractical ? maxPrac : undefined,
+          practical_marks:
+            r.status === "marked" && hasPractical && r.practical.trim() !== ""
+              ? Number(r.practical)
+              : undefined,
+          percentage: info?.pct,
+          grade: info?.grade,
+          status: r.status,
+          remarks: r.remarks.trim() || undefined,
+          allow_overwrite_published: overwritePublished,
+        };
+      });
+    if (!entries.length) {
+      setError("Nothing to save: every row is blank.");
+      return;
+    }
     setSaving(true);
     try {
-      await bulkSetMarks(
-        rows.map((r, i) => {
-          const obtained = Number(r.marks) + (hasPractical ? Number(r.practical) || 0 : 0);
-          const total = hasPractical ? max + maxPrac : max;
-          const info = r.status === "marked" ? gradeInfo(obtained, total) : null;
-          return {
-            student_id: r.student.id,
-            subject_id: subjectId,
-            class_id: classId,
-            section,
-            exam_term: examTerm,
-            academic_year: academicYear,
-            max_marks: max,
-            marks_obtained: r.status === "marked" ? Number(r.marks) : undefined,
-            has_practical: hasPractical,
-            max_practical_marks: hasPractical ? maxPrac : undefined,
-            practical_marks: r.status === "marked" && hasPractical ? Number(r.practical) : undefined,
-            percentage: info?.pct,
-            grade: info?.grade,
-            status: r.status,
-            remarks: r.remarks.trim() || undefined,
-          };
-        })
+      const { saved, skippedPublished } = await bulkSetMarks(entries);
+      setSavedMsg(
+        `Saved ${saved} marks entries.` +
+          (blankCount ? ` ${blankCount} blank row(s) skipped.` : "") +
+          (skippedPublished ? ` ${skippedPublished} published row(s) left unchanged.` : "")
       );
-      setSavedMsg(`Saved ${rows.length} marks entries.`);
       setConfirmOpen(false);
+      setOverwritePublished(false);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -302,11 +367,11 @@ export default function BulkMarksPage() {
         </div>
         <div className="flex gap-2">
           <GlassButton variant="ghost" onClick={() => fileRef.current?.click()}>
-            <span className="material-symbols-outlined text-lg">upload_file</span>
+            <Icon name="upload_file" className="h-5 w-5" />
             Upload CSV
           </GlassButton>
           <GlassButton variant="ghost" onClick={downloadTemplate}>
-            <span className="material-symbols-outlined text-lg">download</span>
+            <Icon name="download" className="h-5 w-5" />
             Template
           </GlassButton>
           <GlassButton
@@ -317,7 +382,7 @@ export default function BulkMarksPage() {
             }}
             disabled={rows.length === 0 || invalidCount > 0 || !classId || !subjectId || max <= 0 || (hasPractical && maxPrac <= 0)}
           >
-            <span className="material-symbols-outlined text-lg">save</span>
+            <Icon name="save" className="h-5 w-5" />
             Save All
           </GlassButton>
         </div>
@@ -448,11 +513,14 @@ export default function BulkMarksPage() {
                 const pracErr = pracErrors[i];
                 const obtained = Number(r.marks) + (hasPractical ? Number(r.practical) || 0 : 0);
                 const total = hasPractical ? max + maxPrac : max;
-                const info = r.status === "marked" && !err && !pracErr ? gradeInfo(obtained, total) : null;
+                const info = r.status === "marked" && r.marks.trim() !== "" && !err && !pracErr ? gradeInfo(obtained, total) : null;
                 return (
                   <tr key={r.student.id} className="border-t border-on-surface/10 hover:bg-slate-50">
                     <td className="py-2 pr-4 text-on-surface/70">{r.student.roll_number}</td>
-                    <td className="py-2 pr-4 font-medium text-on-surface">{r.student.name}</td>
+                    <td className="py-2 pr-4 font-medium text-on-surface">
+                      {r.student.name}
+                      {r.published && <span className="block text-[10px] text-on-surface/50">Published</span>}
+                    </td>
                     <td className="py-2 pr-4">
                       <Input
                         type="text"
@@ -516,11 +584,24 @@ export default function BulkMarksPage() {
       {confirmOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <div className="glass-panel p-6 w-full max-w-md space-y-4">
-            <h2 className="text-lg font-semibold">Save {rows.length} marks entries?</h2>
+            <h2 className="text-lg font-semibold">Save {saveableCount} marks entries?</h2>
             <p className="text-sm text-on-surface/70">
               {grade} · {section} · {subjects.find((s) => s.id === subjectId)?.name ?? "Subject"} · {examTerm} ({academicYear}).
               Re-saving overwrites existing entries for this subject & term.
+              {blankCount > 0 && ` ${blankCount} blank row(s) will be skipped (blank is not zero).`}
+              {publishedCount > 0 && !overwritePublished && ` ${publishedCount} published row(s) will be left unchanged.`}
             </p>
+            {publishedCount > 0 && (
+              <label className="flex items-center gap-2 text-sm text-on-surface/80 cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="accent-[#0F766E]"
+                  checked={overwritePublished}
+                  onChange={(e) => setOverwritePublished(e.target.checked)}
+                />
+                Overwrite {publishedCount} published mark(s)
+              </label>
+            )}
             {error && (
               <p className="text-xs text-error bg-rose/10 border border-rose/20 rounded-lg px-3 py-2">{error}</p>
             )}

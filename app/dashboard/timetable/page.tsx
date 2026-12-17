@@ -1,4 +1,5 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
 
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -210,7 +211,7 @@ export default function TimetablePage() {
               key={t}
               onClick={() => setTab(t)}
               className={`px-3 py-1.5 rounded-md text-xs font-semibold transition ${
-                tab === t ? "bg-white shadow-sm text-primary" : "text-on-surface/60 hover:text-on-surface"
+                tab === t ? "bg-surface shadow-sm text-primary" : "text-on-surface/60 hover:text-on-surface"
               }`}
             >
               {t === "class" ? "Class Timetable" : "Staff Timetable"}
@@ -223,7 +224,7 @@ export default function TimetablePage() {
 
       {conflicts.length > 0 && (
         <div className="rounded-lg bg-amber/10 border border-amber/30 px-3 py-2 flex items-start gap-2">
-          <span className="material-symbols-outlined text-lg text-amber mt-0.5">warning</span>
+          <Icon name="warning" className="h-5 w-5 text-amber mt-0.5" />
           <p className="text-xs text-amber">
             {conflicts.reduce((s, c) => s + c.length, 0) - conflicts.length} double-bookings:{" "}
             {conflicts
@@ -256,7 +257,7 @@ export default function TimetablePage() {
           )}
           <div className="ml-auto flex items-center gap-3 text-xs text-on-surface/50">
             <GlassButton variant="ghost" onClick={openCfgEditor}>
-              <span className="material-symbols-outlined text-lg">schedule</span>
+              <Icon name="schedule" className="h-5 w-5" />
               Edit Schedule
             </GlassButton>
             <StatusPill tone="neutral">{filledSlots} / {periods.length * cfg.days.length} slots</StatusPill>
@@ -284,7 +285,7 @@ export default function TimetablePage() {
                         colSpan={cfg.days.length + 1}
                         className="rounded-lg bg-amber/10 border border-amber/20 px-3 py-2 text-xs text-amber"
                       >
-                        <span className="material-symbols-outlined text-sm align-middle mr-1">lunch</span>
+                        <Icon name="lunch" className="h-4 w-4 align-middle mr-1" />
                         Tiffin / Break · {slot.start}–{slot.end}
                       </td>
                     </tr>
@@ -327,7 +328,7 @@ export default function TimetablePage() {
 
         <div className="flex justify-end mt-4">
           <GlassButton variant="ghost" onClick={() => window.print()}>
-            <span className="material-symbols-outlined text-lg">print</span>
+            <Icon name="print" className="h-5 w-5" />
             Print Timetable
           </GlassButton>
         </div>
@@ -470,7 +471,7 @@ export default function TimetablePage() {
                       <Input type="time" className="!py-1.5 !px-2 !w-28" value={slot.end} onChange={(e) => updSlot(i, { end: e.target.value })} />
                     </label>
                     <GlassButton type="button" variant="ghost" aria-label={`Remove slot ${i + 1}`} onClick={() => rmSlot(i)}>
-                      <span className="material-symbols-outlined text-lg">delete</span>
+                      <Icon name="delete" className="h-5 w-5" />
                     </GlassButton>
                   </div>
                 ))}

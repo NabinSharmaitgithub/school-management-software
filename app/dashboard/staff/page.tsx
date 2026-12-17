@@ -1,4 +1,5 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -19,7 +20,7 @@ export default function StaffPage() {
   const email = scope.email;
   const isAdmin = scope.isAdmin;
   // Teachers manage their own leave; only admins manage the directory.
-  const isTeacher = scope.email === "teacher@school.local" && !isAdmin;
+  const isTeacher = scope.ready && scope.role === "Teacher" && !isAdmin;
   const [tab, setTab] = useState<"directory" | "leaves">("directory");
   const [staff, setStaff] = useState<Staff[]>([]);
   const [leaves, setLeaves] = useState<LeaveRequest[]>([]);
@@ -124,14 +125,14 @@ export default function StaffPage() {
         <div className="flex gap-2">
           {tab === "leaves" && isTeacher && (
             <GlassButton variant="ghost" onClick={() => setLeaveOpen(true)}>
-              <span className="material-symbols-outlined text-lg">event_busy</span>
+              <Icon name="event_busy" className="h-5 w-5" />
               Request Leave
             </GlassButton>
           )}
           {tab === "directory" && !isTeacher && (
             <Link href="/dashboard/staff/new">
               <GlassButton>
-                <span className="material-symbols-outlined text-lg">add</span>
+                <Icon name="add" className="h-5 w-5" />
                 Add Staff
               </GlassButton>
             </Link>
@@ -158,9 +159,7 @@ export default function StaffPage() {
       {tab === "directory" ? (
         <GlassCard className="p-4">
           <div className="relative mb-4">
-            <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-on-surface/40 text-lg">
-              search
-            </span>
+            <Icon name="search" className="h-5 w-5 absolute left-3 top-1/2 -translate-y-1/2 text-on-surface/40" />
             <input
               className="glass-input pl-10 pr-4 py-2.5 rounded-lg text-sm w-full sm:w-80"
               placeholder="Search by name or role…"
@@ -234,14 +233,14 @@ export default function StaffPage() {
                             aria-label={`View details for ${s.name}`}
                             className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-primary"
                           >
-                            <span className="material-symbols-outlined text-lg">visibility</span>
+                            <Icon name="visibility" className="h-5 w-5" />
                           </Link>
                           {isAdmin && (
                             <button
                               onClick={() => setActive(s.id)}
                               className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose"
                              aria-label="Delete">
-                              <span className="material-symbols-outlined text-lg">delete</span>
+                              <Icon name="delete" className="h-5 w-5" />
                             </button>
                           )}
                         </div>

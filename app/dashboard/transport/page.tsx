@@ -1,4 +1,5 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
 
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -20,6 +21,7 @@ import {
 } from "@/lib/data";
 import type { Route, RouteAssignment, Vehicle, Student } from "@/lib/data";
 import { Field, GlassButton, GlassCard, Input, Modal, Select, StatusPill } from "@/components/ui";
+import { todayLocal } from "@/lib/utils";
 
 type Tab = "routes" | "assignments" | "fleet";
 
@@ -55,6 +57,7 @@ export default function TransportPage() {
   const [assignRoute, setAssignRoute] = useState("");
   const [assignStop, setAssignStop] = useState("");
   const [feeInput, setFeeInput] = useState("50");
+  const [saving, setSaving] = useState(false);
 
   // Fleet tab
   const [fleetFilter, setFleetFilter] = useState<"all" | "active" | "maintenance">("all");
@@ -65,7 +68,7 @@ export default function TransportPage() {
     insurance_expiry: "", permit_expiry: "",
   });
   const [serviceOpenFor, setServiceOpenFor] = useState("");
-  const [serviceForm, setServiceForm] = useState({ date: new Date().toISOString().slice(0, 10), type: "", cost: "" });
+  const [serviceForm, setServiceForm] = useState({ date: todayLocal(), type: "", cost: "" });
   const [confirmDel, setConfirmDel] = useState("");
 
   const load = async () => {
@@ -100,8 +103,16 @@ export default function TransportPage() {
   const studentOf = (id: string) => students.find((s) => s.id === id);
   const studentClass = (sid: string) => cnames[studentOf(sid)?.class_id ?? ""] ?? "—";
 
-  const assignedCount = (routeId: string) =>
-    assignments.filter((a) => a.route_id === routeId).length;
+  // Seats taken = riders actually assigned. Conflict/pending/draft records
+  // don't hold a seat, and `excludeStudentIds` lets re-assigning existing
+  // riders to their own route avoid counting them twice.
+  const assignedCount = (routeId: string, excludeStudentIds?: Set<string>) =>
+    assignments.filter(
+      (a) =>
+        a.route_id === routeId &&
+        a.status === "assigned" &&
+        !excludeStudentIds?.has(a.student_id)
+    ).length;
 
   const classList = useMemo(
     () => Array.from(new Set(students.map((s) => cnames[s.class_id] ?? ""))).filter(Boolean).sort(),
@@ -208,6 +219,7 @@ export default function TransportPage() {
   };
 
   async function onApplyToSelected() {
+    if (saving) return;
     setError("");
     const route = routeOf(bulkRouteId || undefined);
     if (!route) {
@@ -216,7 +228,9 @@ export default function TransportPage() {
     }
     const ids = selected.size > 0 ? Array.from(selected) : filteredRows.map((r) => r.student_id);
     const target = Number(route.capacity);
-    let used = assignedCount(route.id);
+    let used = assignedCount(route.id, new Set(ids));
+    setSaving(true);
+    try {
     for (const sid of ids) {
       const existing = byStudent.get(sid);
       const fits = used < target;
@@ -234,6 +248,9 @@ export default function TransportPage() {
       }
       if (fits) used += 1;
     }
+    } finally {
+      setSaving(false);
+    }
     setBulkRouteId("");
     setBulkPickup("");
     setSelected(new Set());
@@ -241,6 +258,7 @@ export default function TransportPage() {
   }
 
   async function onAssignOne() {
+    if (saving) return;
     setError("");
     const route = routeOf(assignRoute || undefined);
     if (!route) {
@@ -252,7 +270,7 @@ export default function TransportPage() {
       return;
     }
     const existing = byStudent.get(assignFor);
-    const fits = assignedCount(route.id) < Number(route.capacity);
+    const fits = assignedCount(route.id, new Set([assignFor])) < Number(route.capacity);
     const data = {
       route_id: route.id,
       pickup_stop: assignStop || undefined,
@@ -260,10 +278,15 @@ export default function TransportPage() {
       status: (fits ? "assigned" : "conflict") as RouteAssignment["status"],
       monthly_fee: Number(feeInput) || existing?.monthly_fee || 50,
     };
-    if (existing) {
-      await updateAssignment(existing.id, data);
-    } else {
-      await addAssignment({ student_id: assignFor, ...data });
+    setSaving(true);
+    try {
+      if (existing) {
+        await updateAssignment(existing.id, data);
+      } else {
+        await addAssignment({ student_id: assignFor, ...data });
+      }
+    } finally {
+      setSaving(false);
     }
     setAssignFor("");
     setAssignRoute("");
@@ -314,7 +337,7 @@ export default function TransportPage() {
       cost: Number(serviceForm.cost),
     });
     setServiceOpenFor("");
-    setServiceForm({ date: new Date().toISOString().slice(0, 10), type: "", cost: "" });
+    setServiceForm({ date: todayLocal(), type: "", cost: "" });
     setError("");
     load();
   }
@@ -374,7 +397,7 @@ export default function TransportPage() {
                   </p>
                 </div>
                 <GlassButton onClick={() => setRouteModal(true)}>
-                  <span className="material-symbols-outlined text-lg">add_road</span>
+                  <Icon name="add_road" className="h-5 w-5" />
                   Add New Route
                 </GlassButton>
               </div>
@@ -410,17 +433,17 @@ export default function TransportPage() {
                       </p>
                       <div className="grid grid-cols-3 gap-2 mb-3">
                         <div className="rounded-lg bg-slate-50 border border-slate-200 p-2 text-center">
-                          <span className="material-symbols-outlined text-base text-primary/50">pin_drop</span>
+                          <Icon name="pin_drop" className="h-[18px] w-[18px] text-primary/50" />
                           <p className="text-sm font-semibold text-on-surface">{r.stops.length}</p>
                           <p className="text-[10px] text-on-surface/50">Stops</p>
                         </div>
                         <div className="rounded-lg bg-slate-50 border border-slate-200 p-2 text-center">
-                          <span className="material-symbols-outlined text-base text-primary/50">groups</span>
+                          <Icon name="groups" className="h-[18px] w-[18px] text-primary/50" />
                           <p className="text-sm font-semibold text-on-surface">{riders}</p>
                           <p className="text-[10px] text-on-surface/50">Students</p>
                         </div>
                         <div className="rounded-lg bg-slate-50 border border-slate-200 p-2 text-center">
-                          <span className="material-symbols-outlined text-base text-primary/50">event_seat</span>
+                          <Icon name="event_seat" className="h-[18px] w-[18px] text-primary/50" />
                           <p className="text-sm font-semibold text-on-surface">{r.capacity}</p>
                           <p className="text-[10px] text-on-surface/50">Capacity</p>
                         </div>
@@ -456,11 +479,11 @@ export default function TransportPage() {
                     setRouteModal(true);
                     setTab("routes");
                   }}>
-                    <span className="material-symbols-outlined text-lg">add_road</span>
+                    <Icon name="add_road" className="h-5 w-5" />
                     New Route
                   </GlassButton>
                   <GlassButton onClick={onApplyToSelected} disabled={routes.length === 0}>
-                    <span className="material-symbols-outlined text-lg">assignment_turned_in</span>
+                    <Icon name="assignment_turned_in" className="h-5 w-5" />
                     {selected.size > 0 ? `Apply to ${selected.size} Selected` : "Bulk Assign"}
                   </GlassButton>
                 </div>
@@ -480,7 +503,7 @@ export default function TransportPage() {
                   ))}
                 </Select>
                 <div className="relative min-w-[180px] flex-1 sm:max-w-xs">
-                  <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-on-surface/40 text-lg">search</span>
+                  <Icon name="search" className="h-5 w-5 absolute left-3 top-1/2 -translate-y-1/2 text-on-surface/40" />
                   <Input
                     className="!pl-10"
                     placeholder="Search student…"
@@ -631,7 +654,7 @@ export default function TransportPage() {
                     <option value="maintenance">Maintenance</option>
                   </Select>
                   <GlassButton onClick={() => setAddVehicleOpen(true)}>
-                    <span className="material-symbols-outlined text-lg">directions_bus</span>
+                    <Icon name="directions_bus" className="h-5 w-5" />
                     Add Vehicle
                   </GlassButton>
                 </div>
@@ -652,7 +675,7 @@ export default function TransportPage() {
                       <button key={v.id} onClick={() => setVehicleOpen(v.id)} className="glass-panel p-4 text-left transition hover:bg-slate-50">
                         <div className="flex items-center justify-between mb-1">
                           <div className="flex items-center gap-2">
-                            <span className="material-symbols-outlined text-2xl text-primary/60">directions_bus</span>
+                            <Icon name="directions_bus" className="h-7 w-7 text-primary/60" />
                             <div>
                               <p className="font-semibold text-on-surface">{v.vehicle_no}</p>
                               <p className="text-[11px] text-on-surface/50">{v.plate}</p>
@@ -670,12 +693,12 @@ export default function TransportPage() {
                         </p>
                         {v.driver_name ? (
                           <p className="text-xs text-on-surface/80 mt-1 flex items-center gap-1">
-                            <span className="material-symbols-outlined text-base text-primary/50">person</span>
+                            <Icon name="person" className="h-[18px] w-[18px] text-primary/50" />
                             {v.driver_name} · {v.driver_phone}
                           </p>
                         ) : (
                           <p className="text-xs text-on-surface/40 mt-1 flex items-center gap-1">
-                            <span className="material-symbols-outlined text-base text-on-surface/30">person_off</span>
+                            <Icon name="person_off" className="h-[18px] w-[18px] text-on-surface/30" />
                             No Driver Assigned
                           </p>
                         )}
@@ -701,7 +724,7 @@ export default function TransportPage() {
             <div className="space-y-2">
               {routeStops.map((s, i) => (
                 <div key={i} className="flex items-center gap-2">
-                  <span className="material-symbols-outlined text-on-surface/30 text-base">drag_indicator</span>
+                  <Icon name="drag_indicator" className="h-[18px] w-[18px] text-on-surface/30" />
                   <span className="text-sm text-on-surface/60 w-5">{i + 1}.</span>
                   <Input
                     placeholder="Stop name (e.g. Oakwood Park)"
@@ -725,7 +748,7 @@ export default function TransportPage() {
                       onClick={() => setRouteStops((cur) => cur.filter((_, j) => j !== i))}
                       aria-label="Remove stop"
                     >
-                      <span className="material-symbols-outlined">delete</span>
+                      <Icon name="delete" className="h-5 w-5" />
                     </button>
                   )}
                 </div>
@@ -736,7 +759,7 @@ export default function TransportPage() {
               onClick={() => setRouteStops((cur) => [...cur, { name: "", stop_time: "8:00 AM" }])}
               className="text-xs text-primary mt-3 flex items-center gap-1 hover:underline"
             >
-              <span className="material-symbols-outlined text-base">add_circle</span>
+              <Icon name="add_circle" className="h-[18px] w-[18px]" />
               Add Another Stop
             </button>
           </div>
@@ -774,7 +797,7 @@ export default function TransportPage() {
         <div className="space-y-3 mb-6">
           {(routeOf(stopsFor)?.stops ?? []).map((s, i) => (
             <div key={i} className="flex items-center gap-3 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm">
-              <span className="material-symbols-outlined text-base text-primary/50">schedule</span>
+              <Icon name="schedule" className="h-[18px] w-[18px] text-primary/50" />
               <span className="flex-1 text-on-surface/80">{s.name}</span>
               <span className="text-on-surface/60">{s.stop_time}</span>
             </div>
@@ -848,7 +871,7 @@ export default function TransportPage() {
               <div className="space-y-2">
                 <div className="flex items-center justify-between rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm">
                   <span className="flex items-center gap-2 text-on-surface/80">
-                    <span className="material-symbols-outlined text-base text-primary/50">shield</span>
+                    <Icon name="shield" className="h-[18px] w-[18px] text-primary/50" />
                     Insurance
                   </span>
                   <span className="text-xs text-on-surface/60">
@@ -861,7 +884,7 @@ export default function TransportPage() {
                 </div>
                 <div className="flex items-center justify-between rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm">
                   <span className="flex items-center gap-2 text-on-surface/80">
-                    <span className="material-symbols-outlined text-base text-primary/50">badge</span>
+                    <Icon name="badge" className="h-[18px] w-[18px] text-primary/50" />
                     Permit
                   </span>
                   <span className="text-xs text-on-surface/60">
@@ -877,7 +900,7 @@ export default function TransportPage() {
 
             {vehicle.driver_name && (
               <div className="flex items-center gap-3 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm">
-                <span className="material-symbols-outlined text-xl text-primary/50">person</span>
+                <Icon name="person" className="h-6 w-6 text-primary/50" />
                 <div>
                   <p className="font-medium text-on-surface">{vehicle.driver_name}</p>
                   <p className="text-xs text-on-surface/50">{vehicle.driver_phone}</p>
@@ -892,7 +915,7 @@ export default function TransportPage() {
                   onClick={() => { setServiceOpenFor(vehicle.id); setError(""); }}
                   className="text-xs text-primary flex items-center gap-1 hover:underline"
                 >
-                  <span className="material-symbols-outlined text-base">edit_document</span>
+                  <Icon name="edit_document" className="h-[18px] w-[18px]" />
                   Log New Service
                 </button>
               </div>
@@ -903,7 +926,7 @@ export default function TransportPage() {
                   {vehicle.services.map((s, i) => (
                     <div key={i} className="flex items-center justify-between rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm">
                       <span className="flex items-center gap-2 text-on-surface/80">
-                        <span className="material-symbols-outlined text-base text-primary/50">build</span>
+                        <Icon name="build" className="h-[18px] w-[18px] text-primary/50" />
                         <span>
                           {s.type}
                           <span className="text-[11px] text-on-surface/50 ml-2">
@@ -921,7 +944,7 @@ export default function TransportPage() {
         )}
         <div className="flex justify-end gap-3 pt-4 border-t border-on-surface/10">
           <GlassButton variant="danger" onClick={() => { setConfirmDel(vehicleOpen); setError(""); }}>
-            <span className="material-symbols-outlined text-lg">delete</span>
+            <Icon name="delete" className="h-5 w-5" />
             Remove Vehicle
           </GlassButton>
           <GlassButton variant="ghost" onClick={() => setVehicleOpen("")}>Close</GlassButton>

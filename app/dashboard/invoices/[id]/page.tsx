@@ -1,4 +1,5 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -45,13 +46,13 @@ export default function InvoicePage({ params }: { params: { id: string } }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between no-print">
         <button onClick={() => router.back()} className="text-sm text-primary hover:underline flex items-center gap-1">
-          <span className="material-symbols-outlined text-lg">arrow_back</span>
+          <Icon name="arrow_back" className="h-5 w-5" />
           Back
         </button>
         <GlassButton onClick={() => window.print()}>
-          <span className="material-symbols-outlined text-lg">print</span>
+          <Icon name="print" className="h-5 w-5" />
           Print Invoice
         </GlassButton>
       </div>
@@ -59,10 +60,7 @@ export default function InvoicePage({ params }: { params: { id: string } }) {
       {!inv || !school ? (
         <div className="glass-panel p-10 text-center text-on-surface/50 text-sm">Loading invoice…</div>
       ) : (
-        <div className="max-w-3xl mx-auto relative bg-white text-[#1a1a1a] shadow-lg rounded-lg overflow-hidden print:shadow-none">
-          <style>{`
-            @media print { body { background: #fff; } .glass-panel, nav, aside { display: none !important; } }
-          `}</style>
+        <div className="print-doc max-w-3xl mx-auto relative bg-white text-[#1a1a1a] shadow-lg rounded-lg overflow-hidden print:shadow-none">
 
           <div className="relative px-8 py-10 sm:px-10">
             <div className="absolute top-0 left-0 w-[60px] h-9 bg-[#231f20]" />
@@ -196,7 +194,7 @@ export default function InvoicePage({ params }: { params: { id: string } }) {
 
       <div className="max-w-3xl mx-auto flex justify-between print:hidden">
         <Link href="/dashboard/finance" className="text-sm text-primary hover:underline flex items-center gap-1">
-          <span className="material-symbols-outlined text-lg">payments</span>
+          <Icon name="payments" className="h-5 w-5" />
           All Invoices
         </Link>
       </div>

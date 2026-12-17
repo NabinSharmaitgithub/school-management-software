@@ -1,15 +1,16 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { addStaff, uploadStaffPhoto } from "@/lib/data";
-import { useAuthEmail } from "@/components/dashboard/teacher-scope";
+import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 import { Field, GlassButton, GlassCard, Input, PhotoUpload, Select } from "@/components/ui";
 
 export default function NewStaffPage() {
   const router = useRouter();
-  const email = useAuthEmail();
+  const scope = useTeacherScope();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [form, setForm] = useState({
@@ -24,8 +25,8 @@ export default function NewStaffPage() {
   });
 
   useEffect(() => {
-    if (email === "teacher@school.local") router.replace("/dashboard/staff");
-  }, [email, router]);
+    if (scope.ready && scope.role && scope.role !== "Admin") router.replace("/dashboard/staff");
+  }, [scope.ready, scope.role, router]);
 
   function set<K extends keyof typeof form>(key: K, value: string) {
     setForm((f) => ({ ...f, [key]: value }));
@@ -65,7 +66,7 @@ export default function NewStaffPage() {
             href="/dashboard/staff"
             className="text-xs text-primary flex items-center gap-1 mb-1 hover:text-tertiary"
           >
-            <span className="material-symbols-outlined text-xs">arrow_back</span>
+            <Icon name="arrow_back" className="h-3.5 w-3.5" />
             Staff
           </Link>
           <h1 className="text-xl font-semibold">Add Staff Member</h1>
@@ -154,9 +155,9 @@ export default function NewStaffPage() {
             </Link>
             <GlassButton type="submit" disabled={saving}>
               {saving ? (
-                <span className="material-symbols-outlined text-lg animate-spin">progress_activity</span>
+                <Icon name="progress_activity" className="h-5 w-5 animate-spin" />
               ) : (
-                <span className="material-symbols-outlined text-lg">save</span>
+                <Icon name="save" className="h-5 w-5" />
               )}
               Save Member
             </GlassButton>

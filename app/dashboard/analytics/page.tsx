@@ -1,4 +1,5 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
 
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -11,19 +12,22 @@ import {
   listFeeStructures,
 } from "@/lib/data";
 import type { Class, Student, Staff, Payment, AttendanceEntry, Mark, FeeStructure } from "@/lib/data";
-import { GlassCard, Select, gradeFor, GRADE_BANDS } from "@/components/ui";
+import { GlassCard, Select } from "@/components/ui";
+import { cappedPct, gradeFor, GRADE_BANDS, num, parseAcademicYearStart } from "@/lib/utils";
 
 const CURR = (n: number) => `रु${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 function weekday(date: string) {
-  return WEEKDAYS[new Date(date + "T00:00:00").getDay()];
+  // getDay(): Sun=0..Sat=6; WEEKDAYS starts at Mon, so shift by 6.
+  return WEEKDAYS[(new Date(date + "T00:00:00").getDay() + 6) % 7];
 }
 const bandColors: Record<string, string> = {
   "A+": "#16A34A",
   A: "#22C55E",
   "B+": "#0EA5E9",
   B: "#3B82F6",
+  "C+": "#F59E0B",
   C: "#F59E0B",
   D: "#F97316",
   F: "#EF4444",
@@ -76,16 +80,34 @@ export default function AnalyticsPage() {
   const stats = useMemo(() => {
     const totalStudents = students.length;
     const totalStaff = staffs.length;
-    const payers = new Set(payments.map((p) => p.student_id)).size;
-    const feeRate = totalStudents ? Math.round((payers / totalStudents) * 100) : 0;
+    // Only currently-enrolled students who paid in the selected year count,
+    // so the rate can never exceed 100%.
+    const enrolled = new Set(students.map((st) => st.id));
+    const payers = new Set(
+      payments
+        .filter((p) => p.date.startsWith(year) && enrolled.has(p.student_id))
+        .map((p) => p.student_id)
+    ).size;
+    const feeRate = Math.round(cappedPct(payers, totalStudents));
     const recs = attendance.filter((a) => a.date.startsWith(year));
     const attRate = recs.length
       ? Math.round((recs.filter((r) => r.status !== "absent").length / recs.length) * 1000) / 10
       : 100;
     const revenue = payments.filter((p) => p.date.startsWith(year)).reduce((s, p) => s + p.amount, 0);
+    // Expected collection: annualised fee structure × enrolled students in
+    // that class, for structures of the academic year starting in `year`
+    // (legacy formats tolerated). Comparing revenue to a single template
+    // total previously produced rates far above 100%.
+    const perClass = new Map<string, number>();
+    students.forEach((st) => perClass.set(st.class_id, (perClass.get(st.class_id) ?? 0) + 1));
+    const annualise = (f: FeeStructure["fees"][number]) =>
+      num(f.amount) * (f.frequency === "Monthly" ? 12 : f.frequency === "Quarterly" ? 4 : 1);
     const budget = fees
-      .filter((f) => f.academic_year === year)
-      .reduce((s, f) => s + f.fees.reduce((a, i) => a + i.amount, 0), 0);
+      .filter((f) => parseAcademicYearStart(f.academic_year) === Number(year))
+      .reduce(
+        (s, f) => s + f.fees.reduce((a, i) => a + annualise(i), 0) * (perClass.get(f.class_id) ?? 0),
+        0
+      );
     return { totalStudents, totalStaff, feeRate, attRate, revenue, budget };
   }, [students, staffs, payments, attendance, fees, year]);
 
@@ -122,16 +144,20 @@ export default function AnalyticsPage() {
   const gradeDist = useMemo(() => {
     const counts: Record<string, number> = {};
     filteredMarks.forEach((m) => {
-      const pct = m.max_marks ? (m.marks_obtained / m.max_marks) * 100 : 0;
-      const b = gradeFor(pct);
+      if (m.status === "exempt") return;
+      const max = num(m.max_marks) + (m.has_practical ? num(m.max_practical_marks) : 0);
+      if (max <= 0) return;
+      const got = m.status === "absent" ? 0 : num(m.marks_obtained) + (m.has_practical ? num(m.practical_marks) : 0);
+      const b = gradeFor((got / max) * 100);
       counts[b] = (counts[b] ?? 0) + 1;
     });
     return GRADE_BANDS.map((b) => ({ band: b.grade, count: counts[b.grade] ?? 0 })).filter((x) => x.count > 0);
   }, [filteredMarks]);
   const totalGrade = gradeDist.reduce((s, g) => s + g.count, 0) || 1;
 
-  const excel = filteredMarks.length
-    ? ((filteredMarks.reduce((acc, m) => acc + (m.max_marks ? m.marks_obtained / m.max_marks : 0), 0) / filteredMarks.length) * 100).toFixed(1)
+  const scored = filteredMarks.filter((m) => m.status !== "exempt" && num(m.max_marks) > 0);
+  const excel = scored.length
+    ? ((scored.reduce((acc, m) => acc + (m.status === "absent" ? 0 : num(m.marks_obtained) / num(m.max_marks)), 0) / scored.length) * 100).toFixed(1)
     : "—";
 
   const maxStaffDept = Math.max(1, ...deptCount(staffs).map((d) => d.count));
@@ -166,13 +192,13 @@ export default function AnalyticsPage() {
 
       {/* ── Stat cards ─────────────────────────────────────── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard icon="groups" tone="indigo" label="Total Students" sub={`${students.length} across ${enrollment.filter((e) => e.count > 0).length} classes`}>
+        <StatCard icon="groups" tone="teal" label="Total Students" sub={`${students.length} across ${enrollment.filter((e) => e.count > 0).length} classes`}>
           <Count n={students.length} />
         </StatCard>
         <StatCard icon="badge" tone="teal" label="Total Staff" sub="Faculty & administration">
           <Count n={staffs.length} />
         </StatCard>
-        <StatCard icon="payments" tone="amber" label="Fee Collection" sub={`${stats.feeRate}% enrolled have paid`}>
+        <StatCard icon="payments" tone="amber" label="Fee Collection" sub={`${stats.feeRate}% of enrolled students paid in ${year}`}>
           {CircleDonut({ pct: stats.feeRate, color: "#F59E0B" })}
         </StatCard>
         <StatCard icon="event_available" tone="emerald" label="Overall Attendance" sub={`${year} · weighted across records`}>
@@ -184,7 +210,7 @@ export default function AnalyticsPage() {
         {/* ── Enrollment ────────────────────────────────────── */}
         <GlassCard className="p-5">
           <h2 className="text-sm font-semibold mb-4 flex items-center gap-2">
-            <span className="material-symbols-outlined text-lg text-primary/60">school</span>
+            <Icon name="school" className="h-5 w-5 text-primary/60" />
             Enrollment by Grade
           </h2>
           <div className="space-y-3">
@@ -196,7 +222,7 @@ export default function AnalyticsPage() {
                 </div>
                 <div className="h-2.5 rounded-full bg-on-surface/10 overflow-hidden">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-[#6366F1] to-[#8B5CF6] transition-all"
+                    className="h-full rounded-full bg-gradient-to-r from-[#0F766E] to-[#14B8A6] transition-all"
                     style={{ width: `${(e.count / maxEnroll) * 100}%` }}
                   />
                 </div>
@@ -209,7 +235,7 @@ export default function AnalyticsPage() {
         {/* ── Financial summary ─────────────────────────────── */}
         <GlassCard className="p-5">
           <h2 className="text-sm font-semibold mb-4 flex items-center gap-2">
-            <span className="material-symbols-outlined text-lg text-primary/60">account_balance</span>
+            <Icon name="account_balance" className="h-5 w-5 text-primary/60" />
             Financial Summary — {year}
           </h2>
           <div className="space-y-3">
@@ -226,16 +252,22 @@ export default function AnalyticsPage() {
             </div>
             <div className="h-2.5 rounded-full bg-on-surface/10 overflow-hidden">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-violet-400 to-fuchsia-500"
+                className="h-full rounded-full bg-gradient-to-r from-teal-400 to-emerald-500"
                 style={{ width: `${Math.min(100, stats.budget ? (stats.revenue / stats.budget) * 100 : 0)}%` }}
               />
             </div>
             <div className="flex items-end justify-between pt-2 border-t border-on-surface/10">
               <div>
                 <p className="text-[10px] uppercase text-on-surface/40 font-semibold">Collection rate vs budget</p>
-                <p className="text-2xl font-bold text-on-surface">{stats.budget ? Math.round((stats.revenue / stats.budget) * 100) : 0}%</p>
+                <p className="text-2xl font-bold text-on-surface">{Math.round(cappedPct(stats.revenue, stats.budget))}%</p>
               </div>
-              <p className="text-xs text-on-surface/50">{stats.budget ? `${CURR(stats.budget - stats.revenue)} remaining` : "No fee structure for this year"}</p>
+              <p className="text-xs text-on-surface/50">
+                {stats.budget
+                  ? stats.revenue > stats.budget
+                    ? `Collected exceeds the expected ${CURR(stats.budget)} (capped at 100%)`
+                    : `${CURR(stats.budget - stats.revenue)} remaining of expected ${CURR(stats.budget)}`
+                  : "No fee structure for this year"}
+              </p>
             </div>
           </div>
         </GlassCard>
@@ -243,7 +275,7 @@ export default function AnalyticsPage() {
         {/* ── Attendance heatmap ────────────────────────────── */}
         <GlassCard className="p-5">
           <h2 className="text-sm font-semibold mb-4 flex items-center gap-2">
-            <span className="material-symbols-outlined text-lg text-primary/60">calendar_month</span>
+            <Icon name="calendar_month" className="h-5 w-5 text-primary/60" />
             Attendance Heatmap
           </h2>
           <div className="overflow-x-auto">
@@ -290,7 +322,7 @@ export default function AnalyticsPage() {
         {/* ── Grade distribution ────────────────────────────── */}
         <GlassCard className="p-5">
           <h2 className="text-sm font-semibold mb-4 flex items-center gap-2">
-            <span className="material-symbols-outlined text-lg text-primary/60">monitoring</span>
+            <Icon name="monitoring" className="h-5 w-5 text-primary/60" />
             Grade Distribution {term === "All Terms" ? "" : `· ${term}`}
           </h2>
           {gradeDist.length === 0 ? (
@@ -298,7 +330,7 @@ export default function AnalyticsPage() {
           ) : (
             <>
               <div className="h-40 w-40 mx-auto rounded-full grid place-items-center mb-5" style={{ background: conic(gradeDist) }}>
-                <div className="h-32 w-32 rounded-full bg-white grid place-items-center text-center">
+                <div className="h-32 w-32 rounded-full bg-surface grid place-items-center text-center">
                   <div>
                     <p className="text-2xl font-bold text-on-surface">{totalGrade}</p>
                     <p className="text-[10px] text-on-surface/50 uppercase">entries</p>
@@ -324,17 +356,17 @@ export default function AnalyticsPage() {
       {/* ── Staff department breakdown ─────────────────────── */}
       <GlassCard className="p-5">
         <h2 className="text-sm font-semibold mb-4 flex items-center gap-2">
-          <span className="material-symbols-outlined text-lg text-primary/60">groups_2</span>
+          <Icon name="groups_2" className="h-5 w-5 text-primary/60" />
           Staff by Department
         </h2>
         <div className="flex flex-wrap gap-2">
           {depts.map((d) => (
             <div key={d.name} className="flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs">
-              <span className="material-symbols-outlined text-sm text-primary/70">department</span>
+              <Icon name="department" className="h-4 w-4 text-primary/70" />
               <span className="font-medium text-on-surface/80">{d.name}</span>
               <span className="text-on-surface/50">· {d.count}</span>
               <span className="h-1.5 w-10 rounded-full bg-on-surface/10 overflow-hidden">
-                <span className="block h-full rounded-full bg-gradient-to-r from-[#6366F1] to-[#8B5CF6]" style={{ width: `${(d.count / maxStaffDept) * 100}%` }} />
+                <span className="block h-full rounded-full bg-gradient-to-r from-[#0F766E] to-[#14B8A6]" style={{ width: `${(d.count / maxStaffDept) * 100}%` }} />
               </span>
             </div>
           ))}
@@ -351,15 +383,14 @@ function Count({ n }: { n: number }) {
 
 function StatCard(props: { icon: string; tone: string; label: string; sub: string; children: React.ReactNode }) {
   const toneBg: Record<string, string> = {
-    indigo: "bg-indigo-500/15 text-indigo-500",
     teal: "bg-primary/15 text-primary",
     amber: "bg-amber-500/15 text-amber-600",
     emerald: "bg-emerald-500/15 text-emerald-600",
   };
   return (
     <GlassCard className="p-4 flex items-start gap-3">
-      <div className={`h-10 w-10 rounded-xl grid place-items-center ${toneBg[props.tone] ?? toneBg.indigo}`}>
-        <span className="material-symbols-outlined">{props.icon}</span>
+      <div className={`h-10 w-10 rounded-xl grid place-items-center ${toneBg[props.tone] ?? toneBg.teal}`}>
+        <Icon name={props.icon} className="h-5 w-5" />
       </div>
       <div className="min-w-0 flex-1">
         <p className="text-[11px] uppercase tracking-wide text-on-surface/50 font-semibold">{props.label}</p>
@@ -374,10 +405,10 @@ function CircleDonut({ pct, color }: { pct: number; color: string }) {
   return (
     <div
       className="w-12 h-12 rounded-full shrink-0 grid place-items-center relative"
-      style={{ background: `conic-gradient(${color} ${pct * 3.6}deg, rgba(127,127,150,0.15) 0deg)` }}
+      style={{ background: `conic-gradient(${color} ${Math.min(100, Math.max(0, pct)) * 3.6}deg, rgba(127,127,150,0.15) 0deg)` }}
     >
-      <div className="w-9 h-9 rounded-full bg-white grid place-items-center text-[11px] font-bold text-on-surface">
-        {Math.round(pct)}%
+      <div className="w-9 h-9 rounded-full bg-surface grid place-items-center text-[11px] font-bold text-on-surface">
+        {Math.round(Math.min(100, Math.max(0, pct)))}%
       </div>
     </div>
   );

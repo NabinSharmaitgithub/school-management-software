@@ -1,34 +1,90 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { addNotification, listNotifications, markAllNotificationsRead } from "@/lib/data";
-import type { NotificationItem } from "@/lib/data";
-import { GlassButton, Input, Modal } from "@/components/ui";
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { Bell, CheckCheck, Megaphone, X } from "lucide-react";
+import {
+  dispatchNotification,
+  listMyNotifications,
+  markMyNotificationsRead,
+  markNotificationRead,
+  onForegroundPush,
+  type InboxNotification,
+} from "@/lib/notification-client";
+import { CATEGORY_LABELS } from "@/lib/notifications";
+import { Button, FormField, Input, Modal, Textarea } from "@/components/ui";
+import { cn } from "@/lib/cn";
 
-export function NotificationBell() {
+function relativeTime(iso?: string): string {
+  if (!iso) return "";
+  const then = Date.parse(iso);
+  if (!then) return "";
+  const mins = Math.round((Date.now() - then) / 60_000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.round(hours / 24);
+  return days < 30 ? `${days}d ago` : new Date(then).toLocaleDateString();
+}
+
+export function NotificationBell({
+  canBroadcast = false,
+  studentIds = [],
+}: {
+  canBroadcast?: boolean;
+  studentIds?: string[];
+}) {
   const [open, setOpen] = useState(false);
-  const [items, setItems] = useState<NotificationItem[]>([]);
+  const [items, setItems] = useState<InboxNotification[]>([]);
   const [compose, setCompose] = useState(false);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const [sms, setSms] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [toast, setToast] = useState<{ title: string; body: string; href?: string } | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
+  const studentKey = studentIds.join(",");
 
-  async function load() {
+  const load = useCallback(async () => {
     try {
-      setItems(await listNotifications());
+      setItems(await listMyNotifications(studentKey ? studentKey.split(",") : []));
     } catch {
-      /* auth guard shows login; keep silent */
+      /* rules/auth handle access; keep the bell quiet */
     }
-  }
+  }, [studentKey]);
 
   useEffect(() => {
     load();
+    const timer = setInterval(load, 120_000);
+    return () => clearInterval(timer);
+  }, [load]);
+
+  useEffect(() => {
+    let unsub = () => {};
+    onForegroundPush((msg) => {
+      setToast(msg);
+      load();
+    }).then((u) => {
+      unsub = u;
+    });
+    return () => unsub();
+  }, [load]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 8000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  useEffect(() => {
+    if (!open) return;
     const onDoc = (e: MouseEvent) => {
-      if (open && boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
     };
-    document.addEventListener("mousedown", onDoc);
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", onDoc);
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("mousedown", onDoc);
@@ -40,102 +96,225 @@ export function NotificationBell() {
 
   async function onSend(e: React.FormEvent) {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (!title.trim() || saving) return;
     setSaving(true);
-    await addNotification({ title: title.trim(), body: body.trim() || undefined, read: false });
-    setTitle("");
-    setBody("");
-    setCompose(false);
-    setSaving(false);
-    load();
+    setError("");
+    try {
+      const result = await dispatchNotification({
+        kind: "broadcast",
+        title: title.trim(),
+        body: body.trim() || title.trim(),
+        audience: { roles: ["Admin", "Teacher", "Student", "Parent"] },
+        channels: { push: true, sms },
+        dedupe_key: `bell:${title.trim()}:${body.trim()}:${new Date().toISOString().slice(0, 13)}`,
+      });
+      if (!result.configured) {
+        setError(
+          "Queued, but server notifications are not configured yet (service account). Nothing was sent — see Admin Settings → Notifications."
+        );
+        return;
+      }
+      setTitle("");
+      setBody("");
+      setSms(false);
+      setCompose(false);
+      await load();
+    } catch (err) {
+      setError((err as Error).message || "Could not send the notification.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
     <div className="relative" ref={boxRef}>
       <button
+        type="button"
         onClick={() => {
           setOpen((o) => !o);
           if (!open) load();
         }}
-        className="glass-btn-ghost w-10 h-10 rounded-full flex items-center justify-center text-on-surface/70 relative"
-        aria-label="Notifications"
+        aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"}
+        aria-expanded={open}
+        aria-haspopup="true"
+        className="relative grid h-11 w-11 place-items-center rounded-full border border-border bg-surface text-on-surface-v2 transition-colors hover:bg-surface-muted hover:text-on-surface"
       >
-        <span className="material-symbols-outlined">notifications</span>
+        <Bell className="h-5 w-5" aria-hidden="true" />
         {unread > 0 && (
-          <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose text-white text-[10px] font-bold flex items-center justify-center">
+          <span
+            aria-hidden="true"
+            className="absolute -right-0.5 -top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white"
+          >
             {unread > 9 ? "9+" : unread}
           </span>
         )}
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full mt-2 w-80 sm:w-96 glass-panel p-3 z-50 space-y-2">
-          <div className="flex items-center justify-between px-1">
+        <div
+          role="region"
+          aria-label="Notification centre"
+          className="absolute right-0 top-full z-50 mt-2 w-[min(24rem,calc(100vw-2rem))] rounded-lg border border-border bg-surface p-3 shadow-lg"
+        >
+          <div className="flex items-center justify-between gap-2 px-1">
             <p className="text-sm font-semibold text-on-surface">Notifications</p>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1">
               {items.some((n) => !n.read) && (
                 <button
+                  type="button"
                   onClick={async () => {
-                    await markAllNotificationsRead();
+                    await markMyNotificationsRead(items);
                     load();
                   }}
-                  className="text-xs text-primary hover:text-tertiary"
+                  className="inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-xs font-medium text-primary hover:underline"
                 >
+                  <CheckCheck className="h-4 w-4" aria-hidden="true" />
                   Mark all read
                 </button>
               )}
-              <button
-                onClick={() => setCompose(true)}
-                className="glass-btn-ghost w-7 h-7 rounded-md flex items-center justify-center text-on-surface/60 hover:text-primary text-sm"
-                aria-label="Broadcast"
-              >
-                <span className="material-symbols-outlined text-base">add_alert</span>
-              </button>
+              {canBroadcast && (
+                <button
+                  type="button"
+                  onClick={() => setCompose(true)}
+                  aria-label="Broadcast a notification"
+                  title="Broadcast a notification"
+                  className="grid h-11 w-11 place-items-center rounded-full text-on-surface-v2 transition-colors hover:bg-surface-muted hover:text-primary"
+                >
+                  <Megaphone className="h-5 w-5" aria-hidden="true" />
+                </button>
+              )}
             </div>
           </div>
 
-          <div className="max-h-80 overflow-y-auto space-y-2">
+          <div className="max-h-80 space-y-2 overflow-y-auto">
             {items.length === 0 ? (
-              <p className="text-sm text-on-surface/60 text-center py-6">No notifications yet.</p>
+              <p className="py-6 text-center text-sm text-muted">
+                No notifications yet. Absence, fee and result alerts will appear here.
+              </p>
             ) : (
-              items.slice(0, 20).map((n) => (
-                <div
-                  key={n.id}
-                  className={`rounded-lg p-3 border ${
-                    n.read ? "bg-slate-50 border-slate-200" : "bg-primary/10 border-primary/20"
-                  }`}
-                >
-                  <p className="text-sm font-medium text-on-surface">{n.title}</p>
-                  {n.body && <p className="text-xs text-on-surface/60 mt-0.5">{n.body}</p>}
-                </div>
-              ))
+              items.map((n) => {
+                const inner = (
+                  <>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <p className="text-sm font-medium text-on-surface">{n.title}</p>
+                      <span className="shrink-0 text-[11px] text-muted">
+                        {relativeTime(n.created_at)}
+                      </span>
+                    </div>
+                    {n.body && <p className="mt-0.5 text-xs text-muted">{n.body}</p>}
+                    {n.category && (
+                      <p className="mt-1 text-[11px] font-medium uppercase tracking-wide text-primary">
+                        {CATEGORY_LABELS[n.category] ?? n.category}
+                      </p>
+                    )}
+                  </>
+                );
+                const cls = cn(
+                  "block w-full rounded-md border p-3 text-left",
+                  n.read
+                    ? "border-border bg-surface-muted/60"
+                    : "border-primary/30 bg-primary-light/50 dark:bg-primary-light/40"
+                );
+                const onClick = async () => {
+                  if (!n.read) {
+                    await markNotificationRead(n.id).catch(() => {});
+                    load();
+                  }
+                  setOpen(false);
+                };
+                return n.href ? (
+                  <Link key={n.id} href={n.href} className={cls} onClick={onClick}>
+                    {inner}
+                  </Link>
+                ) : (
+                  <button key={n.id} type="button" className={cls} onClick={onClick}>
+                    {inner}
+                  </button>
+                );
+              })
             )}
           </div>
         </div>
       )}
 
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-4 right-4 z-[60] w-[min(22rem,calc(100vw-2rem))] rounded-lg border border-border bg-surface p-4 shadow-xl"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-sm font-semibold text-on-surface">{toast.title}</p>
+            <button
+              type="button"
+              aria-label="Dismiss notification"
+              onClick={() => setToast(null)}
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-muted hover:bg-surface-muted"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+          {toast.body && <p className="mt-1 text-sm text-muted">{toast.body}</p>}
+          {toast.href && (
+            <Link
+              href={toast.href}
+              onClick={() => setToast(null)}
+              className="mt-2 inline-block text-sm font-medium text-primary hover:underline"
+            >
+              Open
+            </Link>
+          )}
+        </div>
+      )}
+
       <Modal open={compose} onClose={() => setCompose(false)} title="Broadcast notification">
         <form className="space-y-4" onSubmit={onSend}>
-          <div className="space-y-4">
+          <FormField label="Title" required>
             <Input
-              placeholder="Title *"
+              placeholder="e.g. School closed tomorrow"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               required
             />
-            <Input
-              placeholder="Message"
+          </FormField>
+          <FormField label="Message">
+            <Textarea
+              placeholder="Details for students, parents and staff"
               value={body}
               onChange={(e) => setBody(e.target.value)}
+              rows={3}
             />
-          </div>
-          <div className="flex justify-end gap-3 pt-2">
-            <GlassButton type="button" variant="ghost" onClick={() => setCompose(false)}>
+          </FormField>
+          <label className="flex min-h-11 cursor-pointer items-start gap-3 text-sm text-on-surface">
+            <input
+              type="checkbox"
+              checked={sms}
+              onChange={(e) => setSms(e.target.checked)}
+              className="mt-1 h-4 w-4 accent-teal-700"
+            />
+            <span>
+              Also send by SMS
+              <span className="block text-xs text-muted">
+                SMS is charged per recipient per 160-character segment by your provider.
+                Leave off for routine notices; in-app + push are free.
+              </span>
+            </span>
+          </label>
+          <p className="text-xs text-muted">
+            Sends to all provisioned accounts (Admin, Teacher, Student, Parent) who have
+            not opted out. For class-targeted notices use Communications.
+          </p>
+          {error && (
+            <p role="alert" className="text-sm font-medium text-rose-700 dark:text-rose-300">
+              {error}
+            </p>
+          )}
+          <div className="flex justify-end gap-3 pt-1">
+            <Button type="button" variant="ghost" onClick={() => setCompose(false)}>
               Cancel
-            </GlassButton>
-            <GlassButton type="submit" disabled={saving}>
+            </Button>
+            <Button type="submit" loading={saving} disabled={!title.trim()}>
               {saving ? "Sending…" : "Send"}
-            </GlassButton>
+            </Button>
           </div>
         </form>
       </Modal>

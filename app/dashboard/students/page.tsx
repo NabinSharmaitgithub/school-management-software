@@ -3,6 +3,16 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
+  Archive,
+  Eye,
+  GraduationCap,
+  Plus,
+  RotateCcw,
+  Search,
+  Undo2,
+  Users,
+} from "lucide-react";
+import {
   listStudents,
   listArchivedStudents,
   listGraduatedStudents,
@@ -12,8 +22,28 @@ import {
   restoreGraduate,
   classNames,
 } from "@/lib/data";
-import { Button, Card, Modal, StatusPill, Alert } from "@/components/ui";
+import {
+  Alert,
+  Avatar,
+  Button,
+  DataTable,
+  EmptyState,
+  Modal,
+  PageHeader,
+  Select,
+  Skeleton,
+  StatusPill,
+  Tabs,
+  buttonClasses,
+} from "@/components/ui";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
+import { cn } from "@/lib/cn";
+
+type Tab = "active" | "graduated" | "archived";
+type Mode = "archive" | "restore" | "passout" | "passout-restore" | null;
+
+const ACTION_BTN =
+  "grid h-11 w-11 place-items-center rounded-md border border-border bg-surface text-on-surface-v2 transition-colors";
 
 export default function StudentsPage() {
   const scope = useTeacherScope();
@@ -22,10 +52,12 @@ export default function StudentsPage() {
   const [graduated, setGraduated] = useState<Awaited<ReturnType<typeof listGraduatedStudents>>>([]);
   const [names, setNames] = useState<Record<string, string>>({});
   const [q, setQ] = useState("");
-  const [tab, setTab] = useState<"active" | "graduated" | "archived">("active");
+  const [classFilter, setClassFilter] = useState("all");
+  const [tab, setTab] = useState<Tab>("active");
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [mode, setMode] = useState<"archive" | "restore" | "passout" | "passout-restore" | null>(null);
+  const [mode, setMode] = useState<Mode>(null);
   const [loading, setLoading] = useState(true);
+  const [acting, setActing] = useState(false);
   const [error, setError] = useState("");
 
   async function load() {
@@ -55,26 +87,34 @@ export default function StudentsPage() {
   const list = tab === "active" ? students : tab === "graduated" ? graduated : archived;
 
   const visible = useMemo(
-    () =>
-      scope.isAdmin
-        ? list
-        : list.filter((s) => scope.classIds.includes(s.class_id)),
-    [list, scope, tab]
+    () => (scope.isAdmin ? list : list.filter((s) => scope.classIds.includes(s.class_id))),
+    [list, scope]
   );
+
+  const classOptions = useMemo(() => {
+    const ids = [...new Set(visible.map((s) => s.class_id))];
+    return ids
+      .map((id) => ({ id, label: names[id] ?? id }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [visible, names]);
 
   const filtered = useMemo(() => {
     const term = q.trim().toLowerCase();
-    if (!term) return visible;
-    return visible.filter(
-      (s) =>
+    return visible.filter((s) => {
+      if (classFilter !== "all" && s.class_id !== classFilter) return false;
+      if (!term) return true;
+      return (
         s.name.toLowerCase().includes(term) ||
         s.roll_number.toLowerCase().includes(term) ||
-        (s.admission_number ?? "").toLowerCase().includes(term)
-    );
-  }, [visible, q]);
+        (s.admission_number ?? "").toLowerCase().includes(term) ||
+        (s.guardian ?? "").toLowerCase().includes(term)
+      );
+    });
+  }, [visible, q, classFilter]);
 
   async function onAction() {
     if (!activeId) return;
+    setActing(true);
     try {
       if (mode === "archive") await archiveStudent(activeId);
       else if (mode === "restore") await restoreStudent(activeId);
@@ -82,178 +122,266 @@ export default function StudentsPage() {
       else if (mode === "passout-restore") await restoreGraduate(activeId);
       setActiveId(null);
       setMode(null);
-      load();
+      await load();
     } catch (e) {
       setError((e as Error).message);
+    } finally {
+      setActing(false);
     }
   }
 
-  if (loading) {
-    return (
-      <Card className="p-8 text-center text-sm text-slate-500">
-        Loading students…
-      </Card>
-    );
-  }
-
-  if (error) {
-    return <Alert message={error} type="error" />;
-  }
+  const countLabel =
+    tab === "active"
+      ? `${filtered.length} active student${filtered.length !== 1 ? "s" : ""}`
+      : tab === "graduated"
+        ? `${filtered.length} passed-out record${filtered.length !== 1 ? "s" : ""}`
+        : `${filtered.length} archived student${filtered.length !== 1 ? "s" : ""}`;
 
   return (
-    <div className="space-y-6">
-      <header className="card p-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold text-slate-900">Students</h1>
-          <p className="text-sm text-slate-500">
-            {tab === "active"
-              ? `${filtered.length} active student${filtered.length !== 1 ? "s" : ""}`
-              : tab === "graduated"
-                ? `${filtered.length} passed-out record${filtered.length !== 1 ? "s" : ""}`
-                : `${filtered.length} archived student${filtered.length !== 1 ? "s" : ""}`}
-          </p>
-        </div>
-        {tab === "active" && scope.isAdmin && (
-          <Link href="/dashboard/students/new">
-            <Button>
-              <span className="material-symbols-outlined text-lg">add</span>
+    <div className="space-y-5">
+      <PageHeader
+        title="Students"
+        description={`Manage and view enrolled students · ${countLabel}`}
+        actions={
+          tab === "active" && scope.isAdmin ? (
+            <Link href="/dashboard/students/new" className={buttonClasses("primary")}>
+              <Plus className="h-4 w-4" aria-hidden="true" />
               Add Student
-            </Button>
-          </Link>
-        )}
-      </header>
-
-      <div className="flex gap-1">
-        <Button
-          variant="ghost"
-          onClick={() => setTab("active")}
-          className={tab === "active" ? "bg-teal-50 text-teal-700" : ""}
-        >
-          Active
-        </Button>
-        {scope.isAdmin && (
-          <Button
-            variant="ghost"
-            onClick={() => setTab("graduated")}
-            className={tab === "graduated" ? "bg-teal-50 text-teal-700" : ""}
-          >
-            Passed Out
-          </Button>
-        )}
-        {scope.isAdmin && (
-          <Button
-            variant="ghost"
-            onClick={() => setTab("archived")}
-            className={tab === "archived" ? "bg-teal-50 text-teal-700" : ""}
-          >
-            Archived
-          </Button>
-        )}
-      </div>
+            </Link>
+          ) : undefined
+        }
+      />
 
       {error && <Alert message={error} type="error" />}
 
-      <Card className="p-4">
-        <div className="relative mb-4">
-          <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-lg">
-            search
-          </span>
+      <div className="flex flex-wrap items-center gap-3">
+        <Tabs<Tab>
+          label="Student lists"
+          value={tab}
+          onChange={(value) => {
+            setTab(value);
+            setClassFilter("all");
+          }}
+          items={[
+            { value: "active", label: "Active", count: scope.isAdmin ? students.length : undefined },
+            ...(scope.isAdmin
+              ? [
+                  { value: "graduated" as Tab, label: "Passed Out", count: graduated.length },
+                  { value: "archived" as Tab, label: "Archived", count: archived.length },
+                ]
+              : []),
+          ]}
+        />
+        <div className="relative min-w-0 flex-1 sm:max-w-xs">
+          <Search
+            className="pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-muted"
+            aria-hidden="true"
+          />
           <input
-            className="pl-10 pr-4 py-2.5 rounded-lg text-sm w-full sm:w-80 bg-white border border-slate-200 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-teal-600"
-            placeholder="Search by name, roll or admission number…"
+            type="search"
             value={q}
             onChange={(e) => setQ(e.target.value)}
+            placeholder="Search by name, roll or admission no…"
+            aria-label="Search students"
+            className="min-h-11 w-full rounded-full border border-border bg-surface py-2.5 pl-10 pr-4 text-sm text-on-surface placeholder:text-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/40"
           />
         </div>
+        <Select
+          aria-label="Filter by class"
+          value={classFilter}
+          onChange={(e) => setClassFilter(e.target.value)}
+          className="!w-auto min-w-[150px] rounded-full"
+        >
+          <option value="all">All classes</option>
+          {classOptions.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.label}
+            </option>
+          ))}
+        </Select>
+      </div>
 
-        {loading || !scope.ready ? (
-          <p className="text-sm text-slate-500 py-8 text-center">Loading students…</p>
-        ) : filtered.length === 0 ? (
-          <p className="text-sm text-slate-500 py-8 text-center">
-            {!scope.isAdmin && visible.length === 0
-              ? "No classes assigned to you yet. Ask an admin to assign you as class teacher."
-              : list.length === 0
-                ? tab === "active"
-                  ? "No students yet. Click “Add Student” to create one."
-                  : tab === "graduated"
-                    ? "No passed-out records yet. Mark students from the Active tab."
-                    : "No archived students."
-                : "No students match your search."}
-          </p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm min-w-[600px]">
-              <thead>
-                <tr className="text-left text-xs uppercase tracking-wide text-slate-500 border-b border-slate-200">
-                  <th className="pb-3.5 pr-4">Student</th>
-                  <th className="pb-3.5 pr-4 hidden sm:table-cell">Roll No</th>
-                  <th className="pb-3.5 pr-4 hidden sm:table-cell">Admission No</th>
-                  <th className="pb-3.5 pr-4 hidden md:table-cell">Class</th>
-                  <th className="pb-3.5 pr-4 hidden lg:table-cell">Guardian</th>
-                  <th className="pb-3.5 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.map((s) => (
-                  <tr key={s.id} className="border-b border-slate-200 hover:bg-slate-50 transition-colors">
-                    <td className="py-3.5 pr-4">
-                      <Link href={`/dashboard/students/${s.id}`} className="flex items-center gap-3 group">
-                        {s.photo_url ? (
-                          <img src={s.photo_url} alt={s.name} className="w-9 h-9 rounded-full object-cover border border-slate-200 bg-slate-50 shrink-0" />
-                        ) : (
-                          <span className="w-9 h-9 rounded-full bg-teal-50 text-teal-700 flex items-center justify-center font-semibold text-xs shrink-0">
-                            {s.name.split(" ").slice(0, 2).map((w) => w[0]).join("").toUpperCase()}
-                          </span>
+      {loading || !scope.ready ? (
+        <div className="space-y-3" role="status" aria-label="Loading students">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <Skeleton key={i} className="h-16 w-full" />
+          ))}
+        </div>
+      ) : (
+        <DataTable
+          caption="Students"
+          columns={[
+            { key: "student", header: "Student" },
+            { key: "class", header: "Class" },
+            { key: "roll", header: "Roll No" },
+            { key: "admission", header: "Admission No" },
+            { key: "guardian", header: "Guardian" },
+            { key: "status", header: "Status" },
+            { key: "actions", header: "Actions", align: "right", hideLabelOnMobile: true },
+          ]}
+          rows={filtered.map((s) => ({
+            key: s.id,
+            cells: {
+              student: (
+                <Link
+                  href={`/dashboard/students/${s.id}`}
+                  className="group flex items-center gap-3 text-left"
+                >
+                  <Avatar name={s.name} src={s.photo_url} />
+                  <span
+                    className={cn(
+                      "font-medium",
+                      s.archived
+                        ? "text-muted line-through"
+                        : "text-on-surface group-hover:text-primary"
+                    )}
+                  >
+                    {s.name}
+                  </span>
+                </Link>
+              ),
+              class: <StatusPill tone="info">{names[s.class_id] ?? s.class_id}</StatusPill>,
+              roll: s.roll_number,
+              admission: s.admission_number || "—",
+              guardian: s.guardian || "—",
+              status:
+                tab === "active" ? (
+                  <StatusPill tone="success" dot>
+                    Active
+                  </StatusPill>
+                ) : tab === "graduated" ? (
+                  <StatusPill tone="info" dot>
+                    Passed out
+                  </StatusPill>
+                ) : (
+                  <StatusPill tone="neutral" dot>
+                    Archived
+                  </StatusPill>
+                ),
+              actions: (
+                <div className="flex items-center justify-end gap-1.5">
+                  <Link
+                    href={`/dashboard/students/${s.id}`}
+                    aria-label={`View details for ${s.name}`}
+                    title="View details"
+                    className={cn(ACTION_BTN, "hover:bg-primary-light/60 hover:text-primary")}
+                  >
+                    <Eye className="h-5 w-5" aria-hidden="true" />
+                  </Link>
+                  {tab === "active" && scope.isAdmin && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveId(s.id);
+                          setMode("passout");
+                        }}
+                        aria-label={`Mark ${s.name} as passed out`}
+                        title="Mark as passed out"
+                        className={cn(
+                          ACTION_BTN,
+                          "hover:bg-amber-50 hover:text-amber-700 dark:hover:bg-amber-950 dark:hover:text-amber-200"
                         )}
-                        <span className={`font-medium ${s.archived ? "text-slate-400 line-through" : "text-slate-900 group-hover:text-teal-600 transition-colors"}`}>
-                          {s.name}
-                        </span>
-                      </Link>
-                    </td>
-                    <td className="py-3.5 pr-4 hidden sm:table-cell text-slate-600">{s.roll_number}</td>
-                    <td className="py-3.5 pr-4 hidden sm:table-cell text-slate-600">{s.admission_number || "—"}</td>
-                    <td className="py-3.5 pr-4 hidden md:table-cell">
-                      <StatusPill tone="primary">{names[s.class_id] ?? s.class_id}</StatusPill>
-                    </td>
-                    <td className="py-3.5 pr-4 hidden lg:table-cell text-slate-600">{s.guardian || "—"}</td>
-                    <td className="py-3.5 text-right">
-                      <div className="flex items-center justify-end gap-1">
-                        <Link href={`/dashboard/students/${s.id}`} aria-label={`View details for ${s.name}`} className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-600 hover:bg-teal-50 hover:text-teal-700 transition-colors border border-slate-200">
-                          <span className="material-symbols-outlined text-lg">visibility</span>
-                        </Link>
-                        {tab === "active" && scope.isAdmin && (
-                          <>
-                            <button onClick={() => { setActiveId(s.id); setMode("passout"); }} aria-label={`Mark ${s.name} as passed out`} title="Mark as passed out" className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-600 hover:bg-amber-50 hover:text-amber-700 transition-colors border border-slate-200">
-                              <span className="material-symbols-outlined text-lg">school</span>
-                            </button>
-                            <button onClick={() => { setActiveId(s.id); setMode("archive"); }} aria-label={`Archive ${s.name}`} className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-600 hover:bg-rose-50 hover:text-rose-700 transition-colors border border-slate-200">
-                              <span className="material-symbols-outlined text-lg">archive</span>
-                            </button>
-                          </>
+                      >
+                        <GraduationCap className="h-5 w-5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveId(s.id);
+                          setMode("archive");
+                        }}
+                        aria-label={`Archive ${s.name}`}
+                        title="Archive"
+                        className={cn(
+                          ACTION_BTN,
+                          "hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-950 dark:hover:text-rose-200"
                         )}
-                        {tab === "graduated" && scope.isAdmin && (
-                          <button onClick={() => { setActiveId(s.id); setMode("passout-restore"); }} aria-label={`Return ${s.name} to active`} title="Return to active" className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-600 hover:bg-emerald-50 hover:text-emerald-700 transition-colors border border-slate-200">
-                            <span className="material-symbols-outlined text-lg">undo</span>
-                          </button>
-                        )}
-                        {tab === "archived" && scope.isAdmin && (
-                          <button onClick={() => { setActiveId(s.id); setMode("restore"); }} className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-600 hover:bg-emerald-50 hover:text-emerald-700 transition-colors border border-slate-200" aria-label="Restore">
-                            <span className="material-symbols-outlined text-lg">restore</span>
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
+                      >
+                        <Archive className="h-5 w-5" aria-hidden="true" />
+                      </button>
+                    </>
+                  )}
+                  {tab === "graduated" && scope.isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveId(s.id);
+                        setMode("passout-restore");
+                      }}
+                      aria-label={`Return ${s.name} to active`}
+                      title="Return to active"
+                      className={cn(
+                        ACTION_BTN,
+                        "hover:bg-emerald-50 hover:text-emerald-700 dark:hover:bg-emerald-950 dark:hover:text-emerald-200"
+                      )}
+                    >
+                      <Undo2 className="h-5 w-5" aria-hidden="true" />
+                    </button>
+                  )}
+                  {tab === "archived" && scope.isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveId(s.id);
+                        setMode("restore");
+                      }}
+                      aria-label={`Restore ${s.name}`}
+                      title="Restore"
+                      className={cn(
+                        ACTION_BTN,
+                        "hover:bg-emerald-50 hover:text-emerald-700 dark:hover:bg-emerald-950 dark:hover:text-emerald-200"
+                      )}
+                    >
+                      <RotateCcw className="h-5 w-5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              ),
+            },
+          }))}
+          empty={
+            <EmptyState
+              icon={Users}
+              title={
+                !scope.isAdmin && visible.length === 0
+                  ? "No classes assigned to you yet"
+                  : q || classFilter !== "all"
+                    ? "No students match your filters"
+                    : tab === "active"
+                      ? "No students yet"
+                      : tab === "graduated"
+                        ? "No passed-out records yet"
+                        : "No archived students"
+              }
+              description={
+                !scope.isAdmin && visible.length === 0
+                  ? "Ask an admin to assign you as class teacher."
+                  : q || classFilter !== "all"
+                    ? "Try a different search or class."
+                    : tab === "active" && scope.isAdmin
+                      ? "Add your first student to get started."
+                      : undefined
+              }
+              action={
+                tab === "active" && scope.isAdmin && !q && classFilter === "all" ? (
+                  <Link href="/dashboard/students/new" className={buttonClasses("primary")}>
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    Add Student
+                  </Link>
+                ) : undefined
+              }
+            />
+          }
+        />
+      )}
 
       <Modal
         open={!!activeId}
-        onClose={() => { setActiveId(null); setMode(null); }}
+        onClose={() => {
+          setActiveId(null);
+          setMode(null);
+        }}
         title={
           mode === "archive"
             ? "Archive student?"
@@ -264,7 +392,7 @@ export default function StudentsPage() {
                 : "Restore student?"
         }
       >
-        <p className="text-sm text-slate-700 mb-6">
+        <p className="mb-6 text-sm text-on-surface-v2">
           {mode === "archive"
             ? "This will archive the student. Archived students are hidden from active lists but their records are preserved. This can be undone."
             : mode === "passout"
@@ -274,13 +402,16 @@ export default function StudentsPage() {
                 : "This will restore the student to the active roster."}
         </p>
         <div className="flex justify-end gap-3">
-          <Button variant="ghost" onClick={() => { setActiveId(null); setMode(null); }}>
+          <Button
+            variant="ghost"
+            onClick={() => {
+              setActiveId(null);
+              setMode(null);
+            }}
+          >
             Cancel
           </Button>
-          <Button
-            variant={mode === "archive" ? "danger" : mode === "passout" ? "primary" : "primary"}
-            onClick={onAction}
-          >
+          <Button variant={mode === "archive" ? "danger" : "primary"} loading={acting} onClick={onAction}>
             {mode === "archive"
               ? "Archive"
               : mode === "passout"

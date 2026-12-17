@@ -2,20 +2,21 @@
 
 /**
  * Admin Settings — 6-tab configuration page per the Academix admin settings spec.
- * Accents are blue (#2563EB) per spec; the surrounding app shell stays the app's teal.
+ * Accents are blue (#0F766E) per spec; the surrounding app shell stays the app's teal.
  * Config persists to Firestore settings/admin_settings (one slice per tab).
  */
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  Save, Search, Bell, Moon, Sun, GraduationCap, Upload, Pencil,
-  Trash2, Mail, AlertTriangle, Check, UserCog, Shield, Users,
+  Save, Search, Bell, GraduationCap, Upload, Pencil,
+  Trash2, AlertTriangle, Check, UserCog, Shield, Users,
 } from "lucide-react";
 import {
   getAdminSettings, saveAdminSettings, listUsers, listClasses, listSubjects,
 } from "@/lib/data";
 import type { UserRecord, Class, Subject } from "@/lib/data";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
+import { AdminNotifications } from "@/components/dashboard/admin-notifications";
 
 type Cfg = Record<string, unknown>;const TABS = ["General", "Users & Roles", "Academic", "Notifications", "Security", "Backup"] as const;
 type Tab = (typeof TABS)[number];
@@ -23,7 +24,6 @@ type Tab = (typeof TABS)[number];
 export default function AdminSettingsPage() {
   const scope = useTeacherScope();
   const [tab, setTab] = useState<Tab>("General");
-  const [dark, setDark] = useState(false);
   const [q, setQ] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -32,8 +32,6 @@ export default function AdminSettingsPage() {
   // Per-tab config slices (spec defaults; merged with stored config on load)
   const [general, setGeneral] = useState<Cfg>(GENERIC_DEFAULTS.general);
   const [academic, setAcademic] = useState<Cfg>(GENERIC_DEFAULTS.academic);
-  const [notifications, setNotifications] = useState<Cfg>(GENERIC_DEFAULTS.notifications);
-  const [security, setSecurity] = useState<Cfg>(GENERIC_DEFAULTS.security);
   const [backup, setBackup] = useState<Cfg>(GENERIC_DEFAULTS.backup);
   const [grades, setGrades] = useState(STRUCTURED_DEFAULTS.grades);
 
@@ -51,8 +49,6 @@ export default function AdminSettingsPage() {
         if (cancelled) return;
         setGeneral({ ...GENERIC_DEFAULTS.general, ...(stored.general ?? {}) });
         setAcademic({ ...GENERIC_DEFAULTS.academic, ...(stored.academic ?? {}) });
-        setNotifications({ ...GENERIC_DEFAULTS.notifications, ...(stored.notifications ?? {}) });
-        setSecurity({ ...GENERIC_DEFAULTS.security, ...(stored.security ?? {}) });
         setBackup({ ...GENERIC_DEFAULTS.backup, ...(stored.backup ?? {}) });
         if (stored.academic?.grades) setGrades(stored.academic.grades as typeof grades);
         setUsers(u);
@@ -68,8 +64,6 @@ export default function AdminSettingsPage() {
   const setTabCfg = (which: Tab) => {
     if (which === "General") return [general, setGeneral] as const;
     if (which === "Academic") return [academic, setAcademic] as const;
-    if (which === "Notifications") return [notifications, setNotifications] as const;
-    if (which === "Security") return [security, setSecurity] as const;
     return [backup, setBackup] as const;
   };
 
@@ -79,6 +73,7 @@ export default function AdminSettingsPage() {
   };
 
   async function onSave(which: Tab) {
+    if (which === "Security") return;
     setSaving(true);
     setSaved("");
     try {
@@ -125,11 +120,11 @@ export default function AdminSettingsPage() {
     return <p className="text-sm text-slate-500 p-8 text-center">Loading admin settings…</p>;
   }
 
-  const cardCls = "bg-white dark:bg-slate-800 border border-[#E2E8F0] dark:border-slate-700 rounded-xl p-5";
+  const cardCls = "bg-surface border border-border rounded-xl p-5";
   void cardCls;
   return (
-    <div className={`${dark ? "dark" : ""}`}>
-      <div className={`min-h-screen space-y-4 ${dark ? "bg-slate-900" : "bg-[#F8FAFC]"} rounded-xl p-4 md:p-6`}>
+    <div>
+      <div className="space-y-4">
         {/* Top header bar (this section's navy shell) */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#0F172A] px-4 py-3">
           <div className="relative flex-1 min-w-[220px] max-w-md">
@@ -145,11 +140,7 @@ export default function AdminSettingsPage() {
           <div className="flex items-center gap-3">
             <Link href="/dashboard/communications" className="relative p-2 text-slate-300 hover:text-white" aria-label="Notifications">
               <Bell className="h-5 w-5" />
-              <span className="absolute -top-0.5 -right-0.5 h-4 min-w-4 px-0.5 rounded-full bg-rose-500 text-[10px] font-bold text-white grid place-items-center">3</span>
             </Link>
-            <button onClick={() => setDark(!dark)} className="p-2 text-slate-300 hover:text-white" aria-label="Toggle dark mode">
-              {dark ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
-            </button>
             <div className="flex items-center gap-2 pl-2 border-l border-slate-700">
               <span className="w-8 h-8 rounded-full bg-blue-600 text-white grid place-items-center text-xs font-bold">{(scope.email ?? "A")[0].toUpperCase()}</span>
               <span className="hidden sm:block leading-tight">
@@ -173,8 +164,8 @@ export default function AdminSettingsPage() {
           </div>
           <button
             onClick={() => onSave(tab)}
-            disabled={saving || tab === "Users & Roles"}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#2563EB] px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+            disabled={saving || tab === "Users & Roles" || tab === "Security" || tab === "Notifications"}
+            className="inline-flex items-center gap-2 rounded-lg bg-[#0F766E] px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
           >
             <Save className="h-4 w-4" />
             {saving ? "Saving…" : tab === "General" ? "Save All Changes" : "Save Changes"}
@@ -188,7 +179,7 @@ export default function AdminSettingsPage() {
               key={t}
               onClick={() => setTab(t)}
               className={`px-4 py-2.5 text-sm font-medium whitespace-nowrap border-b-2 transition-colors ${
-                tab === t ? "border-[#2563EB] text-[#2563EB] font-semibold" : "border-transparent text-slate-500 hover:text-slate-700 dark:text-slate-400"
+                tab === t ? "border-[#0F766E] text-[#0F766E] font-semibold" : "border-transparent text-slate-500 hover:text-slate-700 dark:text-slate-400"
               }`}
             >
               {t}
@@ -264,7 +255,7 @@ export default function AdminSettingsPage() {
                   <p className="font-medium text-slate-900 dark:text-slate-100">Admin</p>
                   <p className="text-xs text-slate-500">{scope.email ?? ""}</p>
                 </div>
-                <Link href="/dashboard/my-account" className="rounded-lg border border-[#2563EB] px-4 py-2 text-sm font-semibold text-[#2563EB] hover:bg-blue-50">
+                <Link href="/dashboard/my-account" className="rounded-lg border border-[#0F766E] px-4 py-2 text-sm font-semibold text-[#0F766E] hover:bg-blue-50">
                   Change Password
                 </Link>
               </div>
@@ -308,7 +299,7 @@ export default function AdminSettingsPage() {
                     className="w-full rounded-lg border border-[#E2E8F0] pl-9 pr-3 py-2 text-sm outline-none focus:border-blue-500"
                   />
                 </div>
-                <Link href="/dashboard/settings" className="rounded-lg bg-[#2563EB] px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700">+ Add User</Link>
+                <Link href="/dashboard/settings" className="rounded-lg bg-[#0F766E] px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700">+ Add User</Link>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm min-w-[640px]">
@@ -351,7 +342,7 @@ export default function AdminSettingsPage() {
               <div className="flex flex-wrap items-end gap-4">
                 <div className="flex-1 min-w-[180px]"><Input label="Name" value="Admin" onChange={() => {}} readOnly /></div>
                 <div className="flex-1 min-w-[220px]"><Input label="Email" value={scope.email ?? ""} onChange={() => {}} readOnly /></div>
-                <Link href="/dashboard/my-account" className="rounded-lg border border-[#2563EB] px-4 py-2 text-sm font-semibold text-[#2563EB] hover:bg-blue-50">Change Password</Link>
+                <Link href="/dashboard/my-account" className="rounded-lg border border-[#0F766E] px-4 py-2 text-sm font-semibold text-[#0F766E] hover:bg-blue-50">Change Password</Link>
               </div>
             </Card>
           </div>
@@ -367,11 +358,11 @@ export default function AdminSettingsPage() {
                 <Input label="Session End Date" type="date" value={academic.session_end} onChange={(v) => setField("Academic", "session_end", v)} />
               </div>
               <div className="mt-4 flex justify-end">
-                <button onClick={() => onSave("Academic")} className="rounded-lg bg-[#2563EB] px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">Save Changes</button>
+                <button onClick={() => onSave("Academic")} className="rounded-lg bg-[#0F766E] px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">Save Changes</button>
               </div>
             </Card>
 
-            <Card title="Classes & Sections" q={q} labels={["classes sections table"]} action={<Link href="/dashboard/academics" className="rounded-lg bg-[#2563EB] px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700">+ Add Class</Link>}>
+            <Card title="Classes & Sections" q={q} labels={["classes sections table"]} action={<Link href="/dashboard/academics" className="rounded-lg bg-[#0F766E] px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700">+ Add Class</Link>}>
               <table className="w-full text-sm">
                 <thead><tr className="text-left text-xs uppercase tracking-wide text-slate-500 border-b border-[#E2E8F0]"><th className="pb-3 pr-4">Class</th><th className="pb-3 pr-4">Sections</th><th className="pb-3 text-right">Actions</th></tr></thead>
                 <tbody>
@@ -390,7 +381,7 @@ export default function AdminSettingsPage() {
               </table>
             </Card>
 
-            <Card title="Subjects" q={q} labels={["subjects table"]} action={<Link href="/dashboard/academics" className="rounded-lg bg-[#2563EB] px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700">+ Add Subject</Link>}>
+            <Card title="Subjects" q={q} labels={["subjects table"]} action={<Link href="/dashboard/academics" className="rounded-lg bg-[#0F766E] px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700">+ Add Subject</Link>}>
               <table className="w-full text-sm">
                 <thead><tr className="text-left text-xs uppercase tracking-wide text-slate-500 border-b border-[#E2E8F0]"><th className="pb-3 pr-4">Subject Name</th><th className="pb-3 pr-4">Classes</th><th className="pb-3 text-right">Actions</th></tr></thead>
                 <tbody>
@@ -410,7 +401,7 @@ export default function AdminSettingsPage() {
             </Card>
 
             <Card title="Grading System" q={q} labels={["grading system grade marks range description"]} action={
-              <button onClick={() => { const next = [...grades, { grade: "New", range: "0 - 0", description: "" }]; setGrades(next); }} className="rounded-lg bg-[#2563EB] px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700">+ Add Grade</button>
+              <button onClick={() => { const next = [...grades, { grade: "New", range: "0 - 0", description: "" }]; setGrades(next); }} className="rounded-lg bg-[#0F766E] px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700">+ Add Grade</button>
             }>
               <table className="w-full text-sm">
                 <thead><tr className="text-left text-xs uppercase tracking-wide text-slate-500 border-b border-[#E2E8F0]"><th className="pb-3 pr-4">Grade</th><th className="pb-3 pr-4">Marks Range</th><th className="pb-3 pr-4">Description</th><th className="pb-3 text-right">Actions</th></tr></thead>
@@ -432,130 +423,36 @@ export default function AdminSettingsPage() {
           </div>
         )}
 
-        {tab === "Notifications" && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="space-y-4">
-              <Card title="Email Notifications (SMTP)" subtitle="Manage how and when the system sends notifications" q={q} labels={["email notifications smtp host port username password from"]}>
-                <ToggleRow
-                  icon={<Mail className="h-4 w-4 text-blue-600" />}
-                  title="Enable email notifications"
-                  on={notifications.email_enabled as boolean}
-                  onChange={(v) => setField("Notifications", "email_enabled", v)}
-                  dense
-                />
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
-                  <Input label="SMTP Host" value={notifications.smtp_host} onChange={(v) => setField("Notifications", "smtp_host", v)} />
-                  <Input label="SMTP Port" type="number" value={notifications.smtp_port} onChange={(v) => setField("Notifications", "smtp_port", v)} />
-                  <Input label="Email Username" value={notifications.smtp_user} onChange={(v) => setField("Notifications", "smtp_user", v)} />
-                  <Input label="Email Password" type="password" value={notifications.smtp_pass} onChange={(v) => setField("Notifications", "smtp_pass", v)} />
-                  <Input label="From Name" value={notifications.from_name} onChange={(v) => setField("Notifications", "from_name", v)} />
-                  <Input label="From Email" value={notifications.from_email} onChange={(v) => setField("Notifications", "from_email", v)} />
-                </div>
-                <div className="mt-4 flex items-center justify-between">
-                  <span className="inline-flex items-center gap-2 text-xs text-emerald-700">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                    {notifications.smtp_host ? "Email settings are configured" : "Email settings incomplete"}
-                  </span>
-                  <button onClick={() => onSave("Notifications")} className="rounded-lg bg-[#2563EB] px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">Test Email</button>
-                </div>
-              </Card>
-            </div>
-            <div className="space-y-4">
-              <Card title="In-App Notifications" subtitle="Control in-app notification behavior" q={q} labels={["notification types registration payment results attendance messages updates"]}>
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-2">Notification Types</p>
-                <div className="divide-y divide-[#E2E8F0] dark:divide-slate-700">
-                  {NOTIF_TYPES.map((n) => (
-                    <ToggleRow key={n.key} icon={<Bell className="h-4 w-4 text-blue-600" />} title={n.title} hideDesc on={notifications[n.key] as boolean} onChange={(v) => setField("Notifications", n.key, v)} dense />
-                  ))}
-                </div>
-              </Card>
-              <Card title="Notification Templates" q={q} labels={["templates welcome fee reminder exam result"]} action={<span className="text-xs text-slate-400">Manage Templates</span>}>
-                <div className="divide-y divide-[#E2E8F0] dark:divide-slate-700">
-                  {[
-                    ["Welcome Email", "Welcome to Academix School"],
-                    ["Fee Reminder", "Your fee payment is due"],
-                    ["Exam Result", "Your exam results are now available"],
-                  ].map(([t, s]) => (
-                    <div key={t} className="flex items-center gap-3 py-3">
-                      <Mail className="h-4 w-4 text-slate-400" />
-                      <div className="flex-1">
-                        <p className="text-sm font-medium text-slate-800 dark:text-slate-200">{t}</p>
-                        <p className="text-xs text-slate-500">{s}</p>
-                      </div>
-                      <span className="text-xs text-slate-400">Edit</span>
-                    </div>
-                  ))}
-                </div>
-              </Card>
-            </div>
-          </div>
-        )}
+        {tab === "Notifications" && <AdminNotifications />}
 
         {tab === "Security" && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="space-y-4">
-              <Card title="Authentication Settings" q={q} labels={["two factor session expiry login attempts lockout"]}>
-                <ToggleRow
-                  icon={<Shield className="h-4 w-4 text-blue-600" />}
-                  title="Enable Two-Factor Authentication (2FA)"
-                  desc="Recommended for admin accounts"
-                  on={security.two_fa as boolean}
-                  onChange={(v) => setField("Security", "two_fa", v)}
-                />
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-4">
-                  <Input label="Session Expiry (hours)" type="number" value={security.session_expiry} onChange={(v) => setField("Security", "session_expiry", v)} />
-                  <Input label="Allowed Login Attempts" type="number" value={security.login_attempts} onChange={(v) => setField("Security", "login_attempts", v)} />
-                  <Input label="Lockout Duration (minutes)" type="number" value={security.lockout} onChange={(v) => setField("Security", "lockout", v)} />
-                </div>
-              </Card>
-              <Card title="Access Control" q={q} labels={["restrict admin access ip addresses"]}>
-                <ToggleRow
-                  icon={<Shield className="h-4 w-4 text-blue-600" />}
-                  title="Restrict admin access to specific IPs"
-                  on={security.ip_restrict as boolean}
-                  onChange={(v) => setField("Security", "ip_restrict", v)}
-                />
-                <div className="mt-4">
-                  <label className="block text-xs font-semibold text-slate-600 mb-1.5">Allowed IP Addresses</label>
-                  <textarea
-                    value={security.current_ips as string}
-                    onChange={(e) => setField("Security", "current_ips", e.target.value)}
-                    placeholder="e.g. 192.168.1.1, 192.168.1.0/24"
-                    className="w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-sm outline-none focus:border-blue-500 min-h-24"
-                  />
-                </div>
-              </Card>
-              <Card title="Security Logs" q={q} labels={["security logs view logs"]}>
-                <div className="flex items-center justify-between">
-                  <Shield className="h-6 w-6 text-slate-400" />
-                  <span className="rounded-lg border border-[#2563EB] px-4 py-2 text-sm font-semibold text-[#2563EB]">View Logs</span>
-                </div>
+              <Card title="Access Control" subtitle="Enforced by Firestore security rules, not by toggles here" q={q} labels={["access control firestore rules roles admin teacher parent"]}>
+                <ul className="space-y-2 text-sm text-slate-600 dark:text-slate-300">
+                  <li>Only provisioned users (a users record created by an admin) can access data; signing in alone grants nothing.</li>
+                  <li>Admins manage finance, payroll, settings and user provisioning.</li>
+                  <li>Teachers see school operational data and can write marks/attendance only for their assigned classes and subjects.</li>
+                  <li>Students and parents see only records linked to their student.</li>
+                  <li>Audit logs are append-only — nobody can edit or delete them from the app.</li>
+                </ul>
+                <p className="mt-3 text-xs text-slate-500">
+                  Manage who is provisioned, and their role, in the Users &amp; Roles tab.
+                </p>
               </Card>
             </div>
             <div className="space-y-4">
-              <Card title="Password Policy" q={q} labels={["password policy length uppercase lowercase number special"]}>
-                <div className="mb-4"><Input label="Minimum password length" type="number" value={security.pw_length} onChange={(v) => setField("Security", "pw_length", v)} /></div>
-                <div className="divide-y divide-[#E2E8F0] dark:divide-slate-700">
-                  {[
-                    ["pw_upper", "Require uppercase letter"],
-                    ["pw_lower", "Require lowercase letter"],
-                    ["pw_number", "Require number"],
-                    ["pw_special", "Require special character"],
-                  ].map(([k, t]) => (
-                    <ToggleRow key={k} icon={<Shield className="h-4 w-4 text-blue-600" />} title={t} hideDesc on={security[k] as boolean} onChange={(v) => setField("Security", k, v)} dense />
-                  ))}
-                </div>
-              </Card>
-              <Card title="Data Privacy" q={q} labels={["hide student personal data audit logs export"]}>
-                <div className="divide-y divide-[#E2E8F0] dark:divide-slate-700">
-                  {[
-                    ["hide_pii", "Hide student personal data from non-admins"],
-                    ["audit_logs", "Enable audit logs"],
-                    ["allow_export", "Allow data export"],
-                  ].map(([k, t], i) => (
-                    <ToggleRow key={k} icon={<Shield className="h-4 w-4 text-blue-600" />} title={t} desc={i === 2 ? "Requires admin permission" : undefined} hideDesc={!i && false} on={security[k] as boolean} onChange={(v) => setField("Security", k, v)} />
-                  ))}
-                </div>
+              <Card title="Authentication" subtitle="Managed in Firebase Authentication" q={q} labels={["authentication firebase password mfa two factor"]}>
+                <ul className="space-y-2 text-sm text-slate-600 dark:text-slate-300">
+                  <li>Passwords, sign-in providers and account disabling live in the Firebase Console (Authentication), not in this app.</li>
+                  <li>Enable multi-factor authentication and a password policy there if your Firebase plan supports it.</li>
+                  <li>Disable public sign-up and remove any demo accounts before going live.</li>
+                </ul>
+                <p className="mt-3 text-xs text-slate-500">
+                  There are deliberately no security toggles on this page: a switch
+                  stored in Firestore cannot enforce anything, and showing one
+                  would only create a false sense of security.
+                </p>
               </Card>
             </div>
           </div>
@@ -598,7 +495,7 @@ export default function AdminSettingsPage() {
                 </div>
                 <div className="mt-4"><Select label="Retention Period" value={backup.retention} onChange={(v) => setField("Backup", "retention", v)} options={["7 days", "30 days", "90 days", "1 year"]} /></div>
                 <div className="mt-4 flex justify-end">
-                  <button onClick={() => onSave("Backup")} className="rounded-lg bg-[#2563EB] px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">Save Changes</button>
+                  <button onClick={() => onSave("Backup")} className="rounded-lg bg-[#0F766E] px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">Save Changes</button>
                 </div>
               </Card>
               <Card title="Recent Backups" q={q} labels={["recent backups table download"]}>
@@ -622,8 +519,6 @@ export default function AdminSettingsPage() {
 const GENERIC_DEFAULTS = {
   general: { school_name: "Academix Higher Secondary School", motto: "Knowledge Builds Tomorrow", academic_year: "2025 - 2026", email: "info@academix.edu.np", phone: "+977 9812345678", address: "Pokhara-17, Kaski, Nepal", website: "https://academix.edu.np", timezone: "Asia/Kathmandu", student_registration: true, online_payment: true, attendance_system: true, exam_management: true, notifications_feature: true, parent_portal: false, default_class: "Grade 10", default_section: "A", default_attendance: "Present", default_exam: "Mid Term", grading_system: "Percentage (100)", passing_pct: "40" } as Cfg,
   academic: { academic_year: "2025 - 2026", semester: "2nd Semester", session_start: "2025-04-01", session_end: "2026-03-31" } as Cfg,
-  notifications: { email_enabled: true, smtp_host: "smtp.gmail.com", smtp_port: "587", smtp_user: "info@academix.edu.np", smtp_pass: "••••••••••••••••", from_name: "Academix School", from_email: "info@academix.edu.np", new_student: true, fee_payment: true, exam_results: true, attendance_alerts: true, message_received: true, system_updates: true } as Cfg,
-  security: { two_fa: true, session_expiry: "8", login_attempts: "5", lockout: "30", pw_length: "8", pw_upper: true, pw_lower: true, pw_number: true, pw_special: true, ip_restrict: true, current_ips: "", hide_pii: true, audit_logs: true, allow_export: true } as Cfg,
   backup: { backup_type: "Full Backup (Database + Files)", auto: true, frequency: "Daily", time: "02:00 AM", retention: "30 days", restore_target: "" } as Cfg,
 };
 
@@ -647,14 +542,6 @@ const FEATURES = [
   { key: "parent_portal", title: "Parent Portal", desc: "Allow parents to access student information", Icon: Shield, cls: "text-orange-600" },
 ] as const;
 
-const NOTIF_TYPES = [
-  { key: "new_student", title: "New student registration" },
-  { key: "fee_payment", title: "Fee payment received" },
-  { key: "exam_results", title: "Exam results published" },
-  { key: "attendance_alerts", title: "Attendance alerts" },
-  { key: "message_received", title: "Message received" },
-  { key: "system_updates", title: "System updates" },
-] as const;
 
 function Card({ title, subtitle, q, labels = [], action, children }: { title: string; subtitle?: string; q: string; labels?: string[]; action?: React.ReactNode; children: React.ReactNode }) {
   const haystack = (labels.join(" ") + " " + title).toLowerCase();
@@ -711,7 +598,7 @@ function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void 
       onClick={() => onChange(!on)}
       role="switch"
       aria-checked={on}
-      className={`w-10 h-6 rounded-full transition-colors shrink-0 ${on ? "bg-[#2563EB]" : "bg-slate-300"}`}
+      className={`w-10 h-6 rounded-full transition-colors shrink-0 ${on ? "bg-[#0F766E]" : "bg-slate-300"}`}
     >
       <span className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${on ? "translate-x-5 ml-0.5" : "ml-0.5"}`} />
     </button>

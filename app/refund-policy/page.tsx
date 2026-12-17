@@ -1,118 +1,77 @@
-import Link from "next/link";
+import type { Metadata } from "next";
+import { ContactBlock, LegalLink, LegalPage, Section, Ul } from "@/components/legal-page";
+import { LEGAL } from "@/lib/legal";
+
+export const metadata: Metadata = { title: "Fees & Refunds · Academix" };
 
 export default function RefundPolicyPage() {
   return (
-    <div className="min-h-screen bg-background text-on-surface">
-      <nav className="hidden md:flex justify-center items-center py-6 border-b border-border">
-        <Link href="/" className="px-4 py-2 text-sm text-on-surface-v2 hover:text-teal-600">
-          Home
-        </Link>
-        <Link href="/dashboard" className="px-4 py-2 text-sm text-on-surface-v2 hover:text-teal-600">
-          Portal
-        </Link>
-      </nav>
+    <LegalPage
+      title="Fees & Refunds"
+      current="/refund-policy"
+      intro={`How fee payments, overpayments, duplicate recordings and withdrawals are handled for ${LEGAL.schoolName}. The Portal records payments — it does not itself process card or wallet payments online.`}
+    >
+      <Section title="1. How payments work">
+        <p>
+          Fees are payable through the channels the School announces (for example the
+          school office, bank deposit, or a wallet/bank method the School has separately
+          arranged). School staff record each payment against the student&rsquo;s invoice
+          in the Portal, which issues a receipt number. Please keep your own payment
+          proof (bank/wallet confirmation or office receipt) until the payment appears
+          correctly in the Portal, and report any mismatch promptly.
+        </p>
+        <p>
+          Because the Portal does not take online payments, there is no online checkout,
+          card refund, or payment-gateway chargeback process in the software. If the
+          School later enables a payment gateway, this page and the{" "}
+          <LegalLink href="/terms-of-service">Terms of Service</LegalLink> will be updated
+          with that gateway&rsquo;s refund terms before it is used.
+        </p>
+      </Section>
 
-      <main className="max-w-3xl mx-auto px-4 py-12">
-        <header className="mb-10">
-          <h1 className="text-3xl font-bold text-slate-900 mb-4">Refund Policy</h1>
-          <p className="text-slate-600">
-            Last updated: October 16, 2026
-          </p>
-        </header>
+      <Section title="2. Overpayments and credits">
+        <p>
+          If more is paid than an invoice requires, the excess is normally held as a
+          credit toward the student&rsquo;s future invoices. A guardian may instead ask
+          the School office to refund an overpayment; refunds require verification of
+          the payer and approval by the School administration.
+        </p>
+      </Section>
 
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">1. Policy Overview</h2>
-          <p className="text-slate-700 mb-4">
-            Google Academy Birgunj strives to provide clear and fair fee collection
-            practices. This Refund Policy explains how overpayments, duplicate payments, and
-            withdrawals are handled.
-          </p>
-        </section>
+      <Section title="3. Duplicate or wrongly recorded payments">
+        <p>
+          The Portal guards against duplicate invoice generation and records each payment
+          against a specific invoice. If a payment is recorded twice or against the wrong
+          student/invoice, tell the School office with the receipt number and payment
+          proof. Verified errors will be corrected in the records, and any money owed
+          back will be refunded or credited, as agreed with the payer.
+        </p>
+      </Section>
 
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">2. Fee Payments</h2>
-          <p className="text-slate-700 mb-4">
-            All fee payments made through the school office or configured payment methods are
-            recorded in the school management system. Each payment is assigned a unique
-            receipt number and is linked to a specific invoice. Payments are applied first to
-            outstanding balances, then to the current invoice.
-          </p>
-        </section>
+      <Section title="4. Withdrawal and prepaid fees">
+        <p>
+          If a student withdraws, treatment of prepaid fees (including any pro-rating,
+          notice period, or non-refundable admission/examination/transport charges) is
+          governed by the School&rsquo;s published fee and withdrawal policy and the
+          enrolment agreement, not by the software. Ask the School office for that policy
+          in writing when you enrol and when you give notice of withdrawal.
+        </p>
+      </Section>
 
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">3. Overpayments</h2>
-          <p className="text-slate-700 mb-4">
-            If a payment exceeds the amount due on an invoice, the excess amount is applied
-            to the student&rsquo;s account as a credit toward future invoices. Refunds of
-            overpayments are considered on a case-by-case basis and require approval from the
-            school administration.
-          </p>
-        </section>
+      <Section title="5. How to request a refund">
+        <Ul
+          items={[
+            "Submit a written request to the School office (or the contact below) with the student's name, admission number, invoice/receipt number, amount, and reason.",
+            "Attach payment proof. Refunds are normally made to the original payer by a traceable method, not in cash to a third party.",
+            `The School will review and process approved refunds within: ${LEGAL.refundTimeline}.`,
+            "If a request is refused, the School should give the reason and explain how to raise a grievance.",
+          ]}
+        />
+      </Section>
 
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">4. Duplicate Payments</h2>
-          <p className="text-slate-700 mb-4">
-            Our system prevents duplicate payments for the same invoice, amount, date, and
-            transaction reference. If a duplicate payment is recorded in error, it will be
-            voided and the funds will either be:
-          </p>
-          <ul className="list-disc list-inside text-slate-700 mb-4 space-y-2">
-            <li>Refunded to the payer, or</li>
-            <li>Applied as a credit to the student&rsquo;s account</li>
-          </ul>
-        </section>
-
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">5. Student Withdrawal</h2>
-          <p className="text-slate-700 mb-4">
-            If a student withdraws from the school, any prepaid fees for the current term may
-            be refunded on a pro-rated basis, subject to the school&rsquo;s withdrawal policy.
-            Refund requests must be submitted in writing to the school administration.
-          </p>
-        </section>
-
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">6. Refund Request Process</h2>
-          <p className="text-slate-700 mb-4">
-            To request a refund:
-          </p>
-          <ul className="list-disc list-inside text-slate-700 mb-4 space-y-2">
-            <li>Submit a written request to the school administration</li>
-            <li>Include the student&rsquo;s name, admission number, and invoice/receipt number</li>
-            <li>Provide the reason for the refund request</li>
-            <li>Attach supporting documentation (e.g., bank statement, receipt)</li>
-          </ul>
-          <p className="text-slate-700 mb-4">
-            Refund requests are reviewed within 10 business days. Approved refunds are
-            processed within 30 days of approval.
-          </p>
-        </section>
-
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">7. Non-Refundable Fees</h2>
-          <p className="text-slate-700 mb-4">
-            The following fees are non-refundable once incurred:
-          </p>
-          <ul className="list-disc list-inside text-slate-700 mb-4 space-y-2">
-            <li>Application and admission fees</li>
-            <li>Examination fees</li>
-            <li>Late fees and penalties</li>
-            <li>Transport fees for services already rendered</li>
-          </ul>
-        </section>
-
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">8. Contact Us</h2>
-          <p className="text-slate-700 mb-4">
-            If you have questions about this Refund Policy, please contact the school
-            administration office.
-          </p>
-        </section>
-
-        <footer className="mt-12 pt-8 border-t border-border text-sm text-slate-500">
-          Google Academy Birgunj &middot; 123 Education Boulevard, Knowledge City
-        </footer>
-      </main>
-    </div>
+      <Section title="6. Contact">
+        <ContactBlock />
+      </Section>
+    </LegalPage>
   );
 }

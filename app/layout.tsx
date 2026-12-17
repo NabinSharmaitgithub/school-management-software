@@ -1,12 +1,19 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import "./globals.css";
-import { CookieConsentBanner } from "@/components/ui/cookie-consent";
+import { LEGAL_LINKS } from "@/lib/legal";
 
 export const metadata: Metadata = {
   title: "Academix Portal",
   description: "School Management System",
 };
+
+/**
+ * No-flash theme bootstrap: runs before first paint, applies the stored
+ * preference ("light" | "dark" | "system", default system) as a class on
+ * <html>. ThemeToggle (components/ui) keeps it in sync afterwards.
+ */
+const THEME_SCRIPT = `(function(){try{var t=localStorage.getItem("academix-theme")||"system";var dark=t==="dark"||(t!=="light"&&window.matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.classList.toggle("dark",dark);document.documentElement.style.colorScheme=dark?"dark":"light";}catch(e){}})();`;
 
 export default function RootLayout({
   children,
@@ -14,63 +21,46 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link
-          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
-          rel="stylesheet"
-        />
-        <link
-          href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap"
           rel="stylesheet"
         />
       </head>
-      <body className="min-h-screen text-on-surface bg-background">
+      <body className="min-h-screen bg-background text-on-surface">
         <a
           href="#main-content"
-          className="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-50 focus:px-4 focus:py-2 focus:bg-teal-600 focus:text-white focus:rounded focus:outline-none"
+          className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[110] focus:rounded-md focus:bg-primary focus:px-4 focus:py-2.5 focus:text-sm focus:font-semibold focus:text-primary-foreground"
         >
           Skip to main content
         </a>
         {children}
-        <footer className="border-t border-border bg-slate-50 py-8 mt-auto">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="flex flex-col md:flex-row justify-between items-center gap-4">
-              <div className="text-sm text-slate-500">
-                Google Academy Birgunj &middot; 123 Education Boulevard, Knowledge City
-              </div>
-              <div className="flex gap-6 text-sm text-slate-500">
+        {/* Public pages only — hidden behind the dashboard shell (globals.css)
+            and when printing. School name/address come from Settings and are
+            shown inside the app, never hard-coded here. */}
+        <footer className="no-print mt-auto border-t border-border bg-surface">
+          <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-4 px-4 py-6 sm:px-6 md:flex-row lg:px-8">
+            <p className="text-sm text-muted">Academix · School Management</p>
+            <nav aria-label="Legal" className="flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm text-muted">
+              {LEGAL_LINKS.map((l) => (
                 <Link
-                  href="/privacy-policy"
-                  className="hover:text-teal-600 transition-colors"
+                  key={l.href}
+                  href={l.href}
+                  className="py-1 transition-colors hover:text-primary"
                 >
-                  Privacy Policy
+                  {l.label}
                 </Link>
-                <Link
-                  href="/terms-of-service"
-                  className="hover:text-teal-600 transition-colors"
-                >
-                  Terms of Service
-                </Link>
-                <Link
-                  href="/refund-policy"
-                  className="hover:text-teal-600 transition-colors"
-                >
-                  Refund Policy
-                </Link>
-                <Link
-                  href="/cookie-policy"
-                  className="hover:text-teal-600 transition-colors"
-                >
-                  Cookie Policy
-                </Link>
-              </div>
-            </div>
+              ))}
+            </nav>
           </div>
         </footer>
-        <CookieConsentBanner />
+        {/* No cookie banner: only essential sign-in storage and device
+            preferences are used (see /cookie-policy). Adding non-essential
+            cookies/analytics requires consent UI first. */}
       </body>
     </html>
   );

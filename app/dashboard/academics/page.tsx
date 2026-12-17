@@ -1,4 +1,5 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
 
 import { useEffect, useState } from "react";
 import { listClasses, listSubjects, addClass, updateClass, deleteClass, addSubject, updateSubject, deleteSubject } from "@/lib/data";
@@ -132,7 +133,7 @@ function ClassesTable({
       <div className="flex items-center justify-between mb-4">
         <p className="text-sm text-on-surface/60">{classes.length} classes</p>
         <GlassButton onClick={() => open()}>
-          <span className="material-symbols-outlined text-lg">add</span>
+          <Icon name="add" className="h-5 w-5" />
           New Class
         </GlassButton>
       </div>
@@ -165,10 +166,10 @@ function ClassesTable({
                   <td className="py-3 text-right">
                     <div className="flex items-center justify-end gap-1">
                       <button onClick={() => open(c)} className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-primary" aria-label="Edit">
-                        <span className="material-symbols-outlined text-lg">edit</span>
+                        <Icon name="edit" className="h-5 w-5" />
                       </button>
                       <button onClick={() => setConfirm(c.id)} className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose" aria-label="Delete">
-                        <span className="material-symbols-outlined text-lg">delete</span>
+                        <Icon name="delete" className="h-5 w-5" />
                       </button>
                     </div>
                   </td>
@@ -325,7 +326,7 @@ function SubjectsTable({
       <div className="flex items-center justify-between mb-4">
         <p className="text-sm text-on-surface/60">{subjects.length} subjects</p>
         <GlassButton onClick={() => open()}>
-          <span className="material-symbols-outlined text-lg">add</span>
+          <Icon name="add" className="h-5 w-5" />
           New Subject
         </GlassButton>
       </div>
@@ -354,10 +355,10 @@ function SubjectsTable({
                   <td className="py-3 text-right">
                     <div className="flex items-center justify-end gap-1">
                       <button onClick={() => open(s)} className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-primary" aria-label="Edit">
-                        <span className="material-symbols-outlined text-lg">edit</span>
+                        <Icon name="edit" className="h-5 w-5" />
                       </button>
                       <button onClick={() => setConfirm(s.id)} className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose" aria-label="Delete">
-                        <span className="material-symbols-outlined text-lg">delete</span>
+                        <Icon name="delete" className="h-5 w-5" />
                       </button>
                     </div>
                   </td>

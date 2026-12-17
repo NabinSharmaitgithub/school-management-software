@@ -1,4 +1,5 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -23,12 +24,11 @@ import type { Class, Student, FeeInvoice, Discount, LateFee } from "@/lib/data";
 import { auth } from "@/lib/firebase";
 import { Field, GlassButton, GlassCard, Input, Modal, Select, Alert } from "@/components/ui";
 import PayrollSection from "@/components/payroll/PayrollSection";
+import { monthOptions, todayLocal } from "@/lib/utils";
 
 type Payment = { id: string; student_id: string; description: string; amount: number; date: string; method: string };
 
-function today() {
-  return new Date().toISOString().slice(0, 10);
-}
+function today() { return todayLocal(); }
 
 const CURR = (n: number) => `रु${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 
@@ -39,11 +39,7 @@ function monthLabel(month: string) {
   return d.toLocaleDateString("en-US", { month: "long", year: "numeric" });
 }
 
-const MONTHS = Array.from({ length: 12 }, (_, i) => {
-  const d = new Date();
-  d.setMonth(d.getMonth() - i);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-});
+const MONTHS = monthOptions(12);
 
 const STATUS_STYLE: Record<string, string> = {
   PAID: "text-success",
@@ -171,18 +167,7 @@ export default function FinancePage() {
   async function onDelete() {
     if (!confirm) return;
     const p = payments.find((x) => x.id === confirm);
-    await deletePayment(confirm);
-    try {
-      await writeFeeAuditLog({
-        action: "deletion",
-        student_id: p?.student_id ?? "",
-        amount: p?.amount ?? 0,
-        recorded_by: auth?.currentUser?.email ?? "admin",
-        reason: `Deleted payment record: ${p?.description ?? ""}`,
-      });
-    } catch {
-      /* audit log failure must not roll back */
-    }
+    await deletePayment(confirm, auth?.currentUser?.email ?? undefined);
     setConfirm(null);
     load();
   }
@@ -313,18 +298,18 @@ export default function FinancePage() {
           </div>
           {tab === "collections" && (
             <GlassButton onClick={() => setAddOpen(true)}>
-              <span className="material-symbols-outlined text-lg">add</span>
+              <Icon name="add" className="h-5 w-5" />
               Record Payment
             </GlassButton>
           )}
           {tab === "fees" && (
             <div className="flex gap-2">
               <GlassButton variant="ghost" onClick={() => setSettingsOpen(true)}>
-                <span className="material-symbols-outlined text-lg">settings</span>
+                <Icon name="settings" className="h-5 w-5" />
                 Fee Settings
               </GlassButton>
               <GlassButton onClick={() => { setGenStudent(""); setGenOpen(true); }}>
-                <span className="material-symbols-outlined text-lg">receipt_long</span>
+                <Icon name="receipt_long" className="h-5 w-5" />
                 Generate Invoices
               </GlassButton>
             </div>
@@ -387,7 +372,7 @@ export default function FinancePage() {
                         onClick={() => setConfirm(p.id)}
                         className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose"
                        aria-label="Delete">
-                        <span className="material-symbols-outlined text-lg">delete</span>
+                        <Icon name="delete" className="h-5 w-5" />
                       </button>
                     </td>
                   </tr>
@@ -477,7 +462,7 @@ export default function FinancePage() {
                         <td className="py-3 text-right">
                           <div className="flex items-center justify-end gap-1">
                             <Link href={`/dashboard/invoices/${b.id}`} className="inline-flex items-center gap-1 text-xs text-primary hover:underline mr-2">
-                              <span className="material-symbols-outlined text-lg">receipt_long</span>
+                              <Icon name="receipt_long" className="h-5 w-5" />
                               View
                             </Link>
                             <GlassButton
@@ -485,7 +470,7 @@ export default function FinancePage() {
                               disabled={b.status === "PAID"}
                               onClick={() => { setPayInv(b); setPayAmount(String(b.payable - b.paid > 0 ? b.payable - b.paid : "")); setPayDate(today()); setPayError(""); }}
                             >
-                              <span className="material-symbols-outlined text-lg">payments</span>
+                              <Icon name="payments" className="h-5 w-5" />
                               Collect
                             </GlassButton>
                           </div>
@@ -556,7 +541,7 @@ export default function FinancePage() {
               Cancel
             </GlassButton>
             <GlassButton type="submit" disabled={!!invClass && !selectedClassHasFees}>
-              <span className="material-symbols-outlined text-lg">receipt_long</span>
+              <Icon name="receipt_long" className="h-5 w-5" />
               Generate
             </GlassButton>
           </div>
@@ -616,7 +601,7 @@ export default function FinancePage() {
                 Close
               </GlassButton>
               <GlassButton onClick={() => downloadReceipt(receipt)}>
-                <span className="material-symbols-outlined text-lg">download</span>
+                <Icon name="download" className="h-5 w-5" />
                 Download PDF
               </GlassButton>
             </div>

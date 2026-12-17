@@ -1,15 +1,17 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
 
 import { useEffect, useMemo, useState } from "react";
 import {
   listClasses,
   studentsInClass,
-  listMarks,
+  listMarksForStudents,
   listSubjects,
   addStudent,
   deleteStudent,
 } from "@/lib/data";
-import { Field, GlassButton, GlassCard, GradePill, Input, Modal, Select } from "@/components/ui";
+import { Field, GlassButton, GlassCard, Input, Modal, Select, StatusPill } from "@/components/ui";
+import { gradeFor } from "@/lib/utils";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 import { ClassAttendance } from "@/components/dashboard/class-attendance";
 
@@ -72,9 +74,10 @@ export default function MyClassPage() {
     setLoading(true);
     (async () => {
       try {
-        const [studs, ms, subs] = await Promise.all([
-          studentsInClass(classId),
-          listMarks(),
+        const studs = await studentsInClass(classId);
+        // Scoped to this class's students — no download-all marks.
+        const [ms, subs] = await Promise.all([
+          listMarksForStudents(studs.map((st) => st.id)),
           listSubjects(),
         ]);
         setStudents(studs);
@@ -83,13 +86,7 @@ export default function MyClassPage() {
         setSubjectNames(names);
         setSubjectList(subs.map((s) => ({ id: s.id })));
         const allowed = scope.isAdmin ? null : scope.subjectByClass[classId];
-        setMarks(
-          ms.filter(
-            (m) =>
-              studs.some((st) => st.id === m.student_id) &&
-              (!allowed || allowed.includes(m.subject_id))
-          )
-        );
+        setMarks(ms.filter((m) => !allowed || allowed.includes(m.subject_id)));
       } finally {
         setLoading(false);
       }
@@ -102,6 +99,7 @@ export default function MyClassPage() {
 
   async function onAddStudent(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
     setError("");
     if (!form.name.trim()) {
       setError("Student name is required.");
@@ -131,8 +129,13 @@ export default function MyClassPage() {
   }
 
   async function onRemove() {
-    if (!confirmDelete) return;
-    await deleteStudent(confirmDelete);
+    if (!confirmDelete || saving) return;
+    setSaving(true);
+    try {
+      await deleteStudent(confirmDelete);
+    } finally {
+      setSaving(false);
+    }
     setConfirmDelete(null);
     reloadStudents();
   }
@@ -165,7 +168,7 @@ export default function MyClassPage() {
           max += a.max;
         }
       });
-      const overall = max > 0 ? Math.round((obtained / max) * 100) : null;
+      const overall = max > 0 ? (obtained / max) * 100 : null;
       return { student: st, sub, overall, obtained, max };
     });
   }, [students, marks, subjectList]);
@@ -208,7 +211,7 @@ export default function MyClassPage() {
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="material-symbols-outlined text-primary text-lg">groups</span>
+            <Icon name="groups" className="h-5 w-5 text-primary" />
             <span className="text-sm font-medium text-on-surface">
               {classObj ? `${classObj.name} ${classObj.section}` : classId}
             </span>
@@ -240,7 +243,7 @@ export default function MyClassPage() {
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <p className="text-sm text-on-surface/60">{students.length} students</p>
                 <GlassButton onClick={() => setAdding(true)}>
-                  <span className="material-symbols-outlined text-lg">add</span>
+                  <Icon name="add" className="h-5 w-5" />
                   Add Student
                 </GlassButton>
               </div>
@@ -278,7 +281,7 @@ export default function MyClassPage() {
                         className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose"
                         title="Remove student"
                       >
-                        <span className="material-symbols-outlined text-lg">person_remove</span>
+                        <Icon name="person_remove" className="h-5 w-5" />
                       </button>
                     </div>
                   ))}
@@ -330,10 +333,10 @@ export default function MyClassPage() {
                           );
                         })}
                         <td className="py-3 text-center font-semibold text-on-surface">
-                          {row.overall === null ? "—" : `${row.overall}%`}
+                          {row.overall === null ? "—" : `${Math.round(row.overall)}%`}
                         </td>
                         <td className="py-3 text-center">
-                          {row.overall === null ? <span className="text-on-surface/40">—</span> : <GradePill pct={row.overall} />}
+                          {row.overall === null ? <span className="text-on-surface/40">—</span> : <StatusPill tone="primary">{gradeFor(row.overall)}</StatusPill>}
                         </td>
                       </tr>
                     ))}
@@ -392,9 +395,9 @@ export default function MyClassPage() {
             </GlassButton>
             <GlassButton type="submit" disabled={saving}>
               {saving ? (
-                <span className="material-symbols-outlined text-lg animate-spin">progress_activity</span>
+                <Icon name="progress_activity" className="h-5 w-5 animate-spin" />
               ) : (
-                <span className="material-symbols-outlined text-lg">save</span>
+                <Icon name="save" className="h-5 w-5" />
               )}
               Save Student
             </GlassButton>

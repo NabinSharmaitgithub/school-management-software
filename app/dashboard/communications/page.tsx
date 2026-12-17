@@ -1,27 +1,30 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
 
 import { useEffect, useMemo, useState } from "react";
 import {
-  ensureThread,
+  ensureThreadWithParticipant,
   listClasses,
   listAnnouncements,
   addAnnouncement,
   deleteAnnouncement,
   listBroadcasts,
   addBroadcast,
+  updateBroadcast,
   listStaff,
   listThreads,
   sendThreadMessage,
 } from "@/lib/data";
 import type { Announcement, Broadcast, Staff, Thread } from "@/lib/data";
-import { useAuthEmail } from "@/components/dashboard/teacher-scope";
+import { useAuthState } from "@/components/dashboard/teacher-scope";
 import { Field, GlassButton, GlassCard, Input, Modal, Select, StatusPill } from "@/components/ui";
+import { todayLocal } from "@/lib/utils";
+import { dispatchNotification } from "@/lib/notification-client";
+import { smsSegments, smsText, type AudienceSpec } from "@/lib/notifications";
 
 type Tab = "notice" | "broadcast" | "messenger";
 
-function today() {
-  return new Date().toISOString().slice(0, 10);
-}
+const today = todayLocal;
 
 function timeAgo(iso: string): string {
   const t = new Date(iso).getTime();
@@ -53,6 +56,7 @@ const PRIORITY_TONES = {
 
 const CHANNEL_ICON: Record<Broadcast["channel"], string> = {
   inapp: "smartphone",
+  push: "notifications",
   sms: "sms",
   email: "mail",
 };
@@ -74,7 +78,7 @@ export default function CommunicationsPage() {
   const [threads, setThreads] = useState<Thread[]>([]);
   const [staff, setStaff] = useState<Staff[]>([]);
   const [activeThread, setActiveThread] = useState<string>("");
-  const email = useAuthEmail();
+  const { email, ready: authReady } = useAuthState();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -100,6 +104,8 @@ export default function CommunicationsPage() {
     subject: "",
     body: "",
     channel: "inapp" as Broadcast["channel"],
+    push: true,
+    sms: false,
     groups: [] as string[],
   });
   const [draftGroup, setDraftGroup] = useState("");
@@ -144,23 +150,39 @@ export default function CommunicationsPage() {
 
   const myName = useMemo(() => {
     if (!email) return "";
-    if (email === "admin@school.local") return "Admin";
-    return staff.find((s) => s.email === email)?.name ?? "Admin";
+    return staff.find((s) => s.email?.toLowerCase() === email.toLowerCase())?.name ?? email;
   }, [email, staff]);
 
+  const myKey = (email ?? "").toLowerCase();
   const roster = useMemo(
     () =>
       staff
-        .map((s) => ({ name: s.name, role: s.role }))
-        .concat([{ name: "Admin", role: "Administrator" }])
-        .filter((p) => !threads.some((t) => t.name === p.name)),
-    [staff, threads]
+        .map((s) => ({
+          // Stable key: email when known, else staff doc id — never the name.
+          key: (s.email ?? `staff:${s.id}`).toLowerCase(),
+          name: s.name,
+          role: s.role,
+        }))
+        .filter((p) => p.key !== myKey)
+        .filter(
+          (p) =>
+            !threads.some(
+              (t) => t.participant_keys?.includes(p.key) && t.participant_keys?.includes(myKey)
+            )
+        ),
+    [staff, threads, myKey]
   );
 
-  async function startConversation(name: string) {
+  async function startConversation(person: { key: string; name: string }) {
+    if (!authReady) return; // participant key depends on the signed-in email
     setError("");
     try {
-      const id = await ensureThread(name);
+      const id = await ensureThreadWithParticipant({
+        participantKey: person.key,
+        participantName: person.name,
+        meKey: myKey,
+        meName: myName || email || "Admin",
+      });
       setActiveThread(id);
       load();
     } catch (err) {
@@ -227,30 +249,87 @@ export default function CommunicationsPage() {
   // Recipient count reflects groups targeted (not fabricated individual counts).
   const totalRecipients = broadcastForm.groups.length;
 
+  function audienceForGroups(groups: string[]): AudienceSpec {
+    const class_ids: string[] = [];
+    const roles: string[] = [];
+    for (const g of groups) {
+      if (g === "Staff") roles.push("Teacher", "Admin");
+      else if (g === "Parents") roles.push("Parent");
+      else if (g === "All Students") roles.push("Student");
+      else if (g.endsWith(" (class)")) {
+        const name = g.slice(0, -" (class)".length);
+        class_ids.push(...classes.filter((c) => c.name === name).map((c) => c.id));
+      }
+    }
+    return {
+      class_ids: class_ids.length ? [...new Set(class_ids)] : undefined,
+      roles: roles.length ? [...new Set(roles)] : undefined,
+    };
+  }
+
   async function onSendBroadcast() {
     setError("");
     if (!broadcastForm.subject.trim() || !broadcastForm.body.trim()) {
       setError("Add a subject and message before sending.");
       return;
     }
+    if (broadcastForm.groups.length === 0) {
+      setError("Select at least one recipient group.");
+      return;
+    }
     setSaving(true);
+    const subject = broadcastForm.subject.trim();
+    const body = broadcastForm.body.trim();
     try {
-      if (!broadcastForm.groups || broadcastForm.groups.length === 0) {
-        setError("Select at least one recipient group.");
-        setSaving(false);
-        return;
-      }
-      // Do not claim delivery until the messaging service confirms it.
-      await addBroadcast({
-        subject: broadcastForm.subject.trim(),
-        body: broadcastForm.body.trim(),
-        channel: broadcastForm.channel,
+      const broadcastId = await addBroadcast({
+        subject,
+        body,
+        channel: broadcastForm.sms ? "sms" : broadcastForm.push ? "push" : "inapp",
         groups: broadcastForm.groups,
         count: totalRecipients,
         status: "pending",
       });
+      await addAnnouncement({
+        title: subject,
+        body,
+        audience: "all",
+        priority: "normal",
+        draft: false,
+        author: myName || "Principal's Office",
+        date: today(),
+      });
+      try {
+        const result = await dispatchNotification({
+          kind: "broadcast",
+          title: subject,
+          body,
+          audience: audienceForGroups(broadcastForm.groups),
+          channels: { push: broadcastForm.push, sms: broadcastForm.sms },
+          dedupe_key: `broadcast:${broadcastId}`,
+        });
+        await updateBroadcast(broadcastId, {
+          status: result.configured ? "sent" : "queued_not_configured",
+          count: result.recipients,
+          summary: result.configured
+            ? `${result.inapp} in-app · push ${JSON.stringify(result.push)} · SMS ${JSON.stringify(result.sms)}`
+            : "Queued in outbox — server notifications not configured; nothing sent yet.",
+        });
+        if (!result.configured) {
+          setError(
+            "Posted to the notice board and queued, but server notifications are not configured yet, so push/SMS were not sent. See Admin Settings → Notifications."
+          );
+        }
+      } catch (err) {
+        await updateBroadcast(broadcastId, {
+          status: "failed",
+          summary: (err as Error).message,
+        }).catch(() => {});
+        setError(
+          `Posted to the notice board, but sending failed: ${(err as Error).message}`
+        );
+      }
       setComposeOpen(false);
-      setBroadcastForm({ subject: "", body: "", channel: "inapp", groups: [] });
+      setBroadcastForm({ subject: "", body: "", channel: "inapp", push: true, sms: false, groups: [] });
       setDraftGroup("");
       load();
     } catch (err) {
@@ -262,15 +341,23 @@ export default function CommunicationsPage() {
 
   async function onSendMessage(e: React.FormEvent) {
     e.preventDefault();
-    if (!activeThread || !draft.trim()) return;
-    await sendThreadMessage(activeThread, {
-      text: draft.trim(),
-      from: myName,
-      at: new Date().toISOString(),
-      mine: true,
-    });
-    setDraft("");
-    load();
+    if (!activeThread || !draft.trim() || saving || !authReady) return;
+    setSaving(true);
+    try {
+      await sendThreadMessage(activeThread, {
+        text: draft.trim(),
+        from: myName || email || "Admin",
+        from_key: myKey,
+        at: new Date().toISOString(),
+        mine: true,
+      });
+      setDraft("");
+      load();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
   }
 
   const groupOptions = [
@@ -338,7 +425,7 @@ export default function CommunicationsPage() {
                   </p>
                 </div>
                 <GlassButton onClick={() => setPostOpen(true)}>
-                  <span className="material-symbols-outlined text-lg">campaign</span>
+                  <Icon name="campaign" className="h-5 w-5" />
                   Create Announcement
                 </GlassButton>
               </div>
@@ -378,13 +465,9 @@ export default function CommunicationsPage() {
                     <div key={n.id} className="relative glass-panel p-4">
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex gap-3">
-                          <span
-                            className={`material-symbols-outlined text-xl ${
+                          <Icon name={n.priority === "high" ? "push_pin" : "campaign"} className={`h-6 w-6 ${
                               n.priority === "high" ? "text-error" : "text-primary/50"
-                            }`}
-                          >
-                            {n.priority === "high" ? "push_pin" : "campaign"}
-                          </span>
+                            }`} />
                           <div>
                             <div className="flex flex-wrap items-center gap-2">
                               <p className="font-semibold text-on-surface">{n.title}</p>
@@ -416,7 +499,7 @@ export default function CommunicationsPage() {
                             className="text-on-surface/40 hover:text-error transition"
                             aria-label="Delete notice"
                           >
-                            <span className="material-symbols-outlined text-base">delete</span>
+                            <Icon name="delete" className="h-[18px] w-[18px]" />
                           </button>
                         </div>
                       </div>
@@ -442,11 +525,13 @@ export default function CommunicationsPage() {
                   <div>
                     <h2 className="text-base font-semibold">Broadcast Center</h2>
                     <p className="text-xs text-on-surface/60">
-                      Compose targeted messages to parents, staff, or classes.
+                      Sends in-app alerts to the targeted groups, plus push and
+                      (optionally) SMS when providers are configured in
+                      Admin Settings → Notifications. Also posted to the notice board.
                     </p>
                   </div>
                   <GlassButton onClick={() => setComposeOpen(true)}>
-                    <span className="material-symbols-outlined text-lg">edit_square</span>
+                    <Icon name="edit_square" className="h-5 w-5" />
                     New Broadcast
                   </GlassButton>
                 </div>
@@ -463,7 +548,7 @@ export default function CommunicationsPage() {
                           <th className="pb-3 pr-4">Date</th>
                           <th className="pb-3 pr-4">Subject</th>
                           <th className="pb-3 pr-4 hidden sm:table-cell">Channel</th>
-                          <th className="pb-3 pr-4 hidden md:table-cell">Recipients</th>
+                          <th className="pb-3 pr-4 hidden md:table-cell">Groups</th>
                           <th className="pb-3 text-right">Status</th>
                         </tr>
                       </thead>
@@ -471,7 +556,7 @@ export default function CommunicationsPage() {
                         {broadcasts.length === 0 && (
                           <tr>
                             <td className="py-3 text-on-surface/60" colSpan={5}>
-                              No broadcasts sent yet. Start with &ldquo;New Broadcast&rdquo;.
+                              No broadcasts yet. Start with &ldquo;New Broadcast&rdquo;.
                             </td>
                           </tr>
                         )}
@@ -492,19 +577,21 @@ export default function CommunicationsPage() {
                             <td className="py-3 pr-4 font-medium text-on-surface">{b.subject}</td>
                             <td className="py-3 pr-4 hidden sm:table-cell">
                               <span className="inline-flex items-center gap-1.5 text-on-surface/70 capitalize">
-                                <span className="material-symbols-outlined text-base text-on-surface/50">
-                                  {CHANNEL_ICON[b.channel]}
-                                </span>
-                                {b.channel === "inapp" ? "In-App" : b.channel.toUpperCase()}
+                                <Icon name={CHANNEL_ICON[b.channel]} className="h-[18px] w-[18px] text-on-surface/50" />
+                                {b.status === "posted_notice_board" ? "Notice board (legacy)" : b.channel === "inapp" ? "In-App" : b.channel.toUpperCase()}
                               </span>
                             </td>
                             <td className="py-3 pr-4 hidden md:table-cell text-on-surface/70">
                               {b.groups.join(", ") || "—"} ({b.count})
                             </td>
                             <td className="py-3 text-right">
-                              {b.status === "delivered" && <StatusPill tone="success">Delivered</StatusPill>}
-                              {b.status === "pending" && <StatusPill tone="warning">Pending</StatusPill>}
+                              {b.status === "sent" && <StatusPill tone="success">Sent</StatusPill>}
+                              {b.status === "queued_not_configured" && <StatusPill tone="warning">Queued — providers not configured</StatusPill>}
+                              {b.status === "posted_notice_board" && <StatusPill tone="warning">Notice board only (legacy)</StatusPill>}
+                              {b.status === "delivered" && <StatusPill tone="neutral">Legacy: marked delivered</StatusPill>}
+                              {b.status === "pending" && <StatusPill tone="warning">Sending…</StatusPill>}
                               {b.status === "failed" && <StatusPill tone="error">Failed</StatusPill>}
+                              {b.summary && <span className="mt-1 block text-[11px] text-on-surface/50">{b.summary}</span>}
                             </td>
                           </tr>
                         ))}
@@ -585,10 +672,10 @@ export default function CommunicationsPage() {
                         </p>
                         {roster.map((p) => (
                           <button
-                            key={p.name}
-                            onClick={() => startConversation(p.name)}
+                            key={p.key}
+                            onClick={() => startConversation(p)}
                             className={`w-full text-left px-4 py-3 flex items-start gap-3 transition border-b border-slate-200 ${
-                              activeThread === p.name ? "bg-primary/10" : "hover:bg-slate-50"
+                              "hover:bg-slate-50"
                             }`}
                           >
                             <span className="shrink-0 w-10 h-10 rounded-full bg-primary/15 text-primary flex items-center justify-center font-semibold text-sm">
@@ -608,7 +695,7 @@ export default function CommunicationsPage() {
                               </span>
                             </span>
                             <span className="shrink-0 text-on-surface/40">
-                              <span className="material-symbols-outlined text-base">add_comment</span>
+                              <Icon name="add_comment" className="h-[18px] w-[18px]" />
                             </span>
                           </button>
                         ))}
@@ -623,9 +710,7 @@ export default function CommunicationsPage() {
                     <div className="px-4 py-3 flex items-center justify-between border-b border-slate-200">
                       <div className="flex items-center gap-3">
                         <span className="relative">
-                          <span className="material-symbols-outlined text-2xl text-primary/60">
-                            account_circle
-                          </span>
+                          <Icon name="account_circle" className="h-7 w-7 text-primary/60" />
                           {active.online && (
                             <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-success border-2 border-white" />
                           )}
@@ -638,8 +723,8 @@ export default function CommunicationsPage() {
                         </div>
                       </div>
                       <div className="flex items-center gap-1 text-on-surface/50">
-                        <span className="material-symbols-outlined text-lg">call</span>
-                        <span className="material-symbols-outlined text-lg">videocam</span>
+                        <Icon name="call" className="h-5 w-5" />
+                        <Icon name="videocam" className="h-5 w-5" />
                       </div>
                     </div>
 
@@ -652,7 +737,7 @@ export default function CommunicationsPage() {
                       {active.messages.map((m, i) => (
                         <div
                           key={`${m.at}-${i}`}
-                          className={`flex ${m.mine ? "justify-end" : "justify-start"}`}
+                          className={`flex ${(m.from_key ? m.from_key === myKey : m.mine) ? "justify-end" : "justify-start"}`}
                         >
                           <div
                             className={`max-w-[75%] rounded-2xl px-3.5 py-2 text-sm ${
@@ -676,9 +761,7 @@ export default function CommunicationsPage() {
                             >
                               {clock(m.at)}
                               {m.mine && (
-                                <span className="material-symbols-outlined text-[12px]">
-                                  done_all
-                                </span>
+                                <Icon name="done_all" className="h-3 w-3" />
                               )}
                             </p>
                           </div>
@@ -697,7 +780,7 @@ export default function CommunicationsPage() {
                         className="text-on-surface/30 cursor-not-allowed"
                         aria-label="Attach (coming soon)"
                       >
-                        <span className="material-symbols-outlined">attach_file</span>
+                        <Icon name="attach_file" className="h-5 w-5" />
                       </button>
                       <Input
                         placeholder="Type a message…"
@@ -710,7 +793,7 @@ export default function CommunicationsPage() {
                         aria-label="Send"
                         className="w-10 h-10 rounded-full bg-primary text-white flex items-center justify-center hover:bg-primary/90 transition"
                       >
-                        <span className="material-symbols-outlined text-lg">send</span>
+                        <Icon name="send" className="h-5 w-5" />
                       </button>
                     </form>
                   </div>
@@ -836,33 +919,45 @@ export default function CommunicationsPage() {
       {/* ── New broadcast modal ────────────────────────────────── */}
       <Modal open={composeOpen} onClose={() => setComposeOpen(false)} title="New Broadcast" wide>
         <div className="space-y-4">
-          <Field label="Channel">
-            <div className="grid grid-cols-3 gap-2">
-              {(
-                [
-                  ["inapp", "smartphone", "In-App"],
-                  ["sms", "sms", "SMS"],
-                  ["email", "mail", "Email"],
-                ] as const
-              ).map(([val, icon, label]) => (
-                <button
-                  key={val}
-                  type="button"
-                  onClick={() => setBroadcastForm((f) => ({ ...f, channel: val }))}
-                  className={`rounded-xl border px-3 py-2.5 flex flex-col items-center gap-1 text-sm transition ${
-                    broadcastForm.channel === val
-                      ? "border-primary text-primary bg-primary/10 font-medium"
-                      : "border-slate-200 text-on-surface/70 hover:bg-slate-50"
-                  }`}
-                >
-                  <span className="material-symbols-outlined text-lg">{icon}</span>
-                  {label}
-                </button>
-              ))}
+          <p className="text-xs text-on-surface/60">
+            Recipients get an in-app alert and a notice-board post. Push goes to
+            devices that enabled it; SMS goes to guardian/staff numbers on file
+            and is charged per recipient — use it for urgent notices.
+          </p>
+          <Field label="Channels">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <span className="flex min-h-11 items-center gap-2 rounded-xl border border-primary bg-primary/10 px-3 py-2.5 text-sm font-medium text-primary">
+                <Icon name="smartphone" className="h-5 w-5" /> In-app (always)
+              </span>
+              <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-slate-200 px-3 py-2.5 text-sm text-on-surface">
+                <input
+                  type="checkbox"
+                  checked={broadcastForm.push}
+                  onChange={(e) => setBroadcastForm((f) => ({ ...f, push: e.target.checked }))}
+                  className="h-4 w-4 accent-teal-700"
+                />
+                <Icon name="notifications" className="h-5 w-5" /> Push
+              </label>
+              <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-slate-200 px-3 py-2.5 text-sm text-on-surface">
+                <input
+                  type="checkbox"
+                  checked={broadcastForm.sms}
+                  onChange={(e) => setBroadcastForm((f) => ({ ...f, sms: e.target.checked }))}
+                  className="h-4 w-4 accent-teal-700"
+                />
+                <Icon name="sms" className="h-5 w-5" /> SMS (paid)
+              </label>
             </div>
+            {broadcastForm.sms && (
+              <p className="mt-2 text-xs text-amber-700 dark:text-amber-300" role="note">
+                SMS cost: {smsSegments(smsText({ title: broadcastForm.subject || "Subject", body: broadcastForm.body || "Message", href: "" })).segments} segment(s)
+                per recipient × every guardian/staff number in the selected groups.
+                English fits 160 chars/segment; Nepali (Unicode) 70.
+              </p>
+            )}
           </Field>
 
-          <Field label="Recipients">
+          <Field label="Groups">
             <div className="flex flex-wrap gap-2 mb-2">
               {broadcastForm.groups.length === 0 && (
                 <span className="text-xs text-on-surface/40 py-1">No groups selected yet.</span>
@@ -879,7 +974,7 @@ export default function CommunicationsPage() {
                     className="hover:text-error"
                     aria-label={`Remove ${g}`}
                   >
-                    <span className="material-symbols-outlined text-sm">close</span>
+                    <Icon name="close" className="h-4 w-4" />
                   </button>
                 </span>
               ))}
@@ -944,7 +1039,7 @@ export default function CommunicationsPage() {
                 ))}
               </div>
               <span className="text-[11px] text-on-surface/40">
-                {broadcastForm.body.length}/160
+                {smsSegments(smsText({ title: broadcastForm.subject, body: broadcastForm.body, href: "" })).units} chars · {smsSegments(smsText({ title: broadcastForm.subject, body: broadcastForm.body, href: "" })).segments} SMS segment(s)
               </span>
             </div>
           </Field>
@@ -958,15 +1053,15 @@ export default function CommunicationsPage() {
           <div className="flex justify-between items-center pt-2">
             <span className="text-xs text-on-surface/50">
               {totalRecipients > 0
-                ? `Sending to ${broadcastForm.groups.length} group(s) · ${totalRecipients.toLocaleString("en-IN")} recipients`
-                : "No recipients selected"}
+                ? `Sending to ${broadcastForm.groups.length} group(s)${broadcastForm.sms ? " including paid SMS" : ""}`
+                : "No groups selected"}
             </span>
             <div className="flex gap-3">
               <GlassButton type="button" variant="ghost" onClick={() => setComposeOpen(false)}>
                 Cancel
               </GlassButton>
               <GlassButton onClick={onSendBroadcast} disabled={saving}>
-                {saving ? "Sending…" : "Send Now"}
+                {saving ? "Sending…" : "Send Broadcast"}
               </GlassButton>
             </div>
           </div>

@@ -1,4 +1,6 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
+import { csvRow } from "@/lib/security";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import html2canvas from "html2canvas";
@@ -13,7 +15,8 @@ import {
   getSchoolSettings,
 } from "@/lib/data";
 import type { Class, Subject, Mark, AttendanceEntry, SchoolSettings, Exam } from "@/lib/data";
-import { Field, GlassButton, GlassCard, Select, gradeFor, gpaFor } from "@/components/ui";
+import { Field, GlassButton, GlassCard, Select } from "@/components/ui";
+import { academicYearsEqual, gradeFor, gpaFor, num } from "@/lib/utils";
 
 function grade(pct: number) {
   return gradeFor(pct);
@@ -101,79 +104,125 @@ export default function ReportCardsPage() {
     if (classStudents[0]?.id !== studentId) setStudentId(classStudents[0]?.id ?? "");
   }, [classId]);
 
-  const rows = useMemo(() => {
+  // Only marks for the selected exam's academic year, and never explicitly
+  // unpublished ones. Legacy marks with no year/published flag are included
+  // (they predate those fields); published === false is always excluded.
+  const examYear = exams.find((e) => e.name === term)?.academic_year;
+  const usableMarks = useMemo(
+    () =>
+      marks.filter(
+        (m) =>
+          m.exam_term === term &&
+          m.published !== false &&
+          (!m.academic_year || !examYear || academicYearsEqual(m.academic_year, examYear))
+      ),
+    [marks, term, examYear]
+  );
+
+  type Row = {
+    subject: string;
+    status: "marked" | "absent" | "exempt";
+    theory: number;
+    practical: number;
+    total: number;
+    max: number;
+    pct: number;
+    grade: string;
+    gpa: number;
+  };
+
+  const rows = useMemo<Row[]>(() => {
     if (!student) return [];
     return subjects
-      .map((sub) => {
-        const m = marks.find((x) => x.student_id === (student as { id: string }).id && x.subject_id === sub.id && x.exam_term === term);
+      .map((sub): Row | null => {
+        const m = usableMarks.find((x) => x.student_id === student.id && x.subject_id === sub.id);
         if (!m) return null;
-        const theory = m.marks_obtained;
-        const practical = m.has_practical ? (m.practical_marks ?? 0) : 0;
-        const maxTheory = m.max_marks;
-        const maxPrac = m.has_practical ? (m.max_practical_marks ?? 0) : 0;
+        const maxT = num(m.max_marks) + (m.has_practical ? num(m.max_practical_marks) : 0);
+        if (m.status === "absent") {
+          // Absent: shown as AB, counts 0 against the full max, fails the subject.
+          return { subject: sub.name, status: "absent", theory: 0, practical: 0, total: 0, max: maxT, pct: 0, grade: "AB", gpa: 0 };
+        }
+        if (m.status === "exempt") {
+          // Exempt: shown, but excluded from totals/GPA/rank entirely.
+          return { subject: sub.name, status: "exempt", theory: 0, practical: 0, total: 0, max: 0, pct: 0, grade: "EX", gpa: 0 };
+        }
+        const theory = num(m.marks_obtained);
+        const practical = m.has_practical ? num(m.practical_marks) : 0;
         const total = theory + practical;
-        const maxT = maxTheory + maxPrac;
-        const pct = maxT ? (total / maxT) * 100 : 0;
-        return { subject: sub.name, theory, practical, total, max: maxT, pct, grade: grade(pct), gpa: gpa(pct) };
+        const pct = maxT > 0 ? (total / maxT) * 100 : 0;
+        return { subject: sub.name, status: "marked", theory, practical, total, max: maxT, pct, grade: gradeFor(pct), gpa: gpaFor(pct) };
       })
-      .filter(Boolean) as { subject: string; theory: number; practical: number; total: number; max: number; pct: number; grade: string; gpa: number }[];
-  }, [student, subjects, marks, term]);
+      .filter((r): r is Row => r !== null);
+  }, [student, subjects, usableMarks]);
 
-  const sumTotal = rows.reduce((s, r) => s + r.total, 0);
-  const sumMax = rows.reduce((s, r) => s + r.max, 0);
-  const overall = sumMax ? Math.round((sumTotal / sumMax) * 100) : 0;
-  const overallGpa = rows.length ? Math.round((rows.reduce((s, r) => s + r.gpa, 0) / rows.length) * 100) / 100 : 0;
-  const passed = rows.every((r) => r.pct >= 35);
+  const counted = rows.filter((r) => r.status !== "exempt");
+  const sumTotal = counted.reduce((s, r) => s + r.total, 0);
+  const sumMax = counted.reduce((s, r) => s + r.max, 0);
+  const overallRaw = sumMax > 0 ? (sumTotal / sumMax) * 100 : 0;
+  const overall = Math.round(overallRaw * 10) / 10;
+  const overallGpa = counted.length
+    ? Math.round((counted.reduce((s, r) => s + r.gpa, 0) / counted.length) * 100) / 100
+    : 0;
+  const hasMarks = counted.length > 0;
+  const passed = hasMarks && counted.every((r) => r.status === "marked" && r.pct >= 35);
 
-  const attendancePct = useMemo(() => {
-    if (!student) return 100;
+  const attendancePct = useMemo<number | null>(() => {
+    if (!student) return null;
     const recs = attendance.filter((a) => a.student_id === student.id);
-    if (!recs.length) return 100;
+    if (!recs.length) return null; // no records != 100%
     const attended = recs.filter((a) => a.status !== "absent").length;
     return Math.round((attended / recs.length) * 1000) / 10;
   }, [attendance, student]);
 
-  const classRank = useMemo(() => {
-    if (!student) return 1;
-    const avgs = classStudents.map((s) => {
-      const ms = marks.filter((m) => m.student_id === s.id && m.exam_term === term);
-      if (!ms.length) return 0;
-      return ms.reduce((acc, m) => acc + (m.max_marks ? (m.marks_obtained / m.max_marks) * 100 : 0), 0) / ms.length;
-    });
-    const idx = classStudents.findIndex((s) => s.id === student.id);
-    const myVal = idx >= 0 ? avgs[idx] : 0;
-    return myVal ? avgs.filter((v) => v > myVal).length + 1 : classStudents.length || 1;
-  }, [student, classStudents, marks, term]);
-
+  // Single rank calculation: the tabulation below is the only place ranks
+  // are computed; the individual card reads its rank from there.
   const tabulation = useMemo(() => {
     const idOf = (name: string) => subjects.find((x) => x.name === name)?.id;
     const columns = subjects
       .map((s) => s.name)
       .filter((name) =>
-        marks.some(
-          (m) => m.exam_term === term && m.subject_id === idOf(name) && classStudents.some((s2) => s2.id === m.student_id)
+        usableMarks.some(
+          (m) => m.subject_id === idOf(name) && classStudents.some((s2) => s2.id === m.student_id)
         )
       );
-    const rows = classStudents.map((st) => {
-      let total = 0, max = 0, gpaSum = 0, n = 0, pass = true;
+    const base = classStudents.map((st) => {
+      let total = 0, max = 0, gpaSum = 0, n = 0, pass = true, any = false;
       const cells = columns.map((name) => {
-        const m = marks.find((x) => x.student_id === st.id && x.subject_id === idOf(name) && x.exam_term === term);
-        if (!m) return null;
-        const t = m.marks_obtained + (m.has_practical ? (m.practical_marks ?? 0) : 0);
-        const mx = m.max_marks + (m.has_practical ? (m.max_practical_marks ?? 0) : 0);
+        const m = usableMarks.find((x) => x.student_id === st.id && x.subject_id === idOf(name));
+        if (!m || m.status === "exempt") return null;
+        any = true;
+        const mx = num(m.max_marks) + (m.has_practical ? num(m.max_practical_marks) : 0);
+        if (m.status === "absent") {
+          max += mx; n++; pass = false;
+          return "AB";
+        }
+        const t = num(m.marks_obtained) + (m.has_practical ? num(m.practical_marks) : 0);
         total += t; max += mx; n++;
-        const pct = mx ? (t / mx) * 100 : 0;
-        gpaSum += gpa(pct);
+        const pct = mx > 0 ? (t / mx) * 100 : 0;
+        gpaSum += gpaFor(pct);
         if (pct < 35) pass = false;
         return t;
       });
-      return { st, cells, total, max, pct: max ? (total / max) * 100 : 0, grade: max ? grade((total / max) * 100) : "F", gpa: n ? gpaSum / n : 0, pass };
+      const pct = max > 0 ? (total / max) * 100 : null;
+      return {
+        st, cells, total, max, pct,
+        grade: pct === null ? "—" : gradeFor(pct),
+        gpa: n ? gpaSum / n : 0,
+        pass: any && pass,
+      };
     });
     return {
       columns,
-      rows: rows.map((r) => ({ ...r, rank: r.pct ? rows.filter((x) => x.pct > r.pct).length + 1 : rows.length || 1 })),
+      rows: base.map((r) => ({
+        ...r,
+        rank: r.pct === null ? null : base.filter((x) => x.pct !== null && x.pct > (r.pct as number)).length + 1,
+      })),
     };
-  }, [classStudents, subjects, marks, term]);
+  }, [classStudents, subjects, usableMarks]);
+
+  const classRank = student
+    ? tabulation.rows.find((r) => r.st.id === student.id)?.rank ?? null
+    : null;
 
   function exportCsv() {
     const { columns, rows } = tabulation;
@@ -183,12 +232,10 @@ export default function ReportCardsPage() {
       return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
     const head = ["Roll No.", "Student Name", ...columns, "Total Marks", "Percentage", "Grade", "GPA", "Rank", "Result"];
-    const lines = [head.map(esc).join(",")];
+    const lines = [csvRow(head)];
     for (const r of rows)
       lines.push(
-        [r.st.roll_number, r.st.name, ...r.cells.map((c) => esc(c)), r.total, `${r.pct.toFixed(2)}%`, r.grade, r.gpa.toFixed(2), r.rank, r.pass ? "PASS" : "FAIL"]
-          .map(esc)
-          .join(",")
+csvRow([r.st.roll_number, r.st.name, ...r.cells, r.total, r.pct === null ? "" : `${r.pct.toFixed(2)}%`, r.grade, r.gpa.toFixed(2), r.rank ?? "", r.pass ? "PASS" : "FAIL"])
       );
     const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
@@ -252,11 +299,11 @@ export default function ReportCardsPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <GlassButton onClick={onPrint} disabled={downloading}>
-            <span className="material-symbols-outlined text-lg">download</span>
+            <Icon name="download" className="h-5 w-5" />
             {downloading ? "Generating…" : "Download PDF"}
           </GlassButton>
           <GlassButton variant="ghost" onClick={exportCsv} disabled={!tabulation.rows.length}>
-            <span className="material-symbols-outlined text-lg">grid_on</span>
+            <Icon name="grid_on" className="h-5 w-5" />
             Export Class CSV
           </GlassButton>
         </div>
@@ -271,7 +318,7 @@ export default function ReportCardsPage() {
         <GlassCard className="lg:col-span-3 p-4 space-y-5 print:hidden">
           <div>
             <h2 className="text-sm font-semibold mb-3 flex items-center gap-2">
-              <span className="material-symbols-outlined text-lg text-primary/60">filter_list</span>
+              <Icon name="filter_list" className="h-5 w-5 text-primary/60" />
               Target Selection
             </h2>
             <div className="grid grid-cols-2 gap-3">
@@ -314,7 +361,7 @@ export default function ReportCardsPage() {
                 <label key={label as string} className="flex items-center gap-2 text-sm text-on-surface/80 cursor-pointer">
                   <input
                     type="checkbox"
-                    className="accent-[#6366F1]"
+                    className="accent-[#0F766E]"
                     checked={val as boolean}
                     onChange={(e) => (set as (b: boolean) => void)(e.target.checked)}
                   />
@@ -338,7 +385,7 @@ export default function ReportCardsPage() {
           ) : loading ? (
             <GlassCard className="p-8 text-center text-sm text-on-surface/60">Loading…</GlassCard>
           ) : (
-            <div ref={reportRef} key={`print-${student.id}`} className="bg-white rounded-xl border border-slate-200 shadow-lg p-8 max-w-[850px] mx-auto print:shadow-none print:border-0 print:p-0">
+            <div ref={reportRef} key={`print-${student.id}`} className="print-doc bg-white text-slate-900 rounded-xl border border-slate-200 shadow-lg p-8 max-w-[850px] mx-auto print:shadow-none print:border-0 print:p-0">
               {/* Header */}
               <div className="flex items-center justify-between border-b-2 border-slate-900 pb-5 mb-6">
                 <div className="flex items-center gap-5">
@@ -352,7 +399,7 @@ export default function ReportCardsPage() {
                   )}
                   <div>
                     <h1 className="text-[26px] font-bold text-slate-900 leading-tight">{settings?.school_name ?? "School"}</h1>
-                    <p className="text-sm text-slate-500">{settings?.school_address ?? ""} · Academic Session {new Date().getFullYear() - 1}–{new Date().getFullYear()}</p>
+                    <p className="text-sm text-slate-500">{settings?.school_address ?? ""} · Academic Session {examYear ?? ""}</p>
                   </div>
                 </div>
                 <div className="text-right">
@@ -415,10 +462,10 @@ export default function ReportCardsPage() {
                       <tr key={r.subject} className={i % 2 === 0 ? "bg-slate-50" : ""}>
                         <td className="py-3 px-3.5 text-sm border-b border-slate-200 text-center">{i + 1}</td>
                         <td className="py-3 px-3.5 text-sm font-semibold border-b border-slate-200">{r.subject}</td>
-                        <td className="py-3 px-3.5 text-sm border-b border-slate-200 text-center">{r.theory}</td>
-                        <td className="py-3 px-3.5 text-sm border-b border-slate-200 text-center">{r.practical}</td>
-                        <td className="py-3 px-3.5 text-sm border-b border-slate-200 text-center">{r.total}</td>
-                        <td className="py-3 px-3.5 text-sm border-b border-slate-200 text-center">{r.pct.toFixed(2)}%</td>
+                        <td className="py-3 px-3.5 text-sm border-b border-slate-200 text-center">{r.status === "marked" ? r.theory : r.grade}</td>
+                        <td className="py-3 px-3.5 text-sm border-b border-slate-200 text-center">{r.status === "marked" ? r.practical : "—"}</td>
+                        <td className="py-3 px-3.5 text-sm border-b border-slate-200 text-center">{r.status === "exempt" ? "—" : r.total}</td>
+                        <td className="py-3 px-3.5 text-sm border-b border-slate-200 text-center">{r.status === "marked" ? `${r.pct.toFixed(2)}%` : "—"}</td>
                         <td className="py-3 px-3.5 text-sm font-bold border-b border-slate-200 text-center">{r.grade}</td>
                         <td className="py-3 px-3.5 text-sm border-b border-slate-200 text-center">{r.gpa.toFixed(1)}</td>
                       </tr>
@@ -443,21 +490,21 @@ export default function ReportCardsPage() {
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-center">
                   <p className="text-[11px] font-semibold uppercase text-slate-500">Final Grade</p>
-                  <p className="text-lg font-bold text-slate-900">{grade(overall)}</p>
+                  <p className="text-lg font-bold text-slate-900">{hasMarks ? grade(overallRaw) : "—"}</p>
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-center">
                   <p className="text-[11px] font-semibold uppercase text-slate-500">Result</p>
-                  <span className={`inline-block text-sm font-bold px-3 py-0.5 rounded-full mt-1 ${passed ? "bg-green-100 text-green-700" : "bg-red-100 text-red-700"}`}>{passed ? "PASS" : "FAIL"}</span>
+                  <span className={`inline-block text-sm font-bold px-3 py-0.5 rounded-full mt-1 ${passed ? "bg-green-100 text-green-700" : "bg-red-100 text-red-700"}`}>{hasMarks ? (passed ? "PASS" : "FAIL") : "—"}</span>
                 </div>
               </div>
 
               {inclAttendance && (
                 <div className="flex justify-center mb-4 text-sm text-slate-600">
-                  Attendance: <span className="font-semibold ml-1">{attendancePct}%</span>
+                  Attendance: <span className="font-semibold ml-1">{attendancePct === null ? "—" : `${attendancePct}%`}</span>
                 </div>
               )}
               {inclRank && (
-                <p className="text-center text-sm text-slate-600 mb-4">Class Rank: <span className="font-semibold">#{classRank} of {classStudents.length || 1}</span></p>
+                <p className="text-center text-sm text-slate-600 mb-4">Class Rank: <span className="font-semibold">{classRank === null ? "—" : `#${classRank} of ${classStudents.length || 1}`}</span></p>
               )}
 
               {/* Signatures */}

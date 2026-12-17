@@ -1,7 +1,9 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
 
 import { useEffect, useState } from "react";
-import { listStaff, staffAttendanceFor } from "@/lib/data";
+import { staffAttendanceFor, staffByEmail } from "@/lib/data";
+import { currentMonthLocal, shiftMonth } from "@/lib/utils";
 import type { StaffAttendance } from "@/lib/data";
 import { GlassCard, GlassButton, StatusPill } from "@/components/ui";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
@@ -11,11 +13,7 @@ const MONTH_LABELS = [
   "July", "August", "September", "October", "November", "December",
 ];
 
-function shift(month: string, delta: number): string {
-  const [y, m] = month.split("-").map(Number);
-  const d = new Date(y, m - 1 + delta, 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
+const shift = shiftMonth;
 
 function daysInMonth(month: string): number {
   const [y, m] = month.split("-").map(Number);
@@ -24,20 +22,26 @@ function daysInMonth(month: string): number {
 
 export default function MyAttendancePage() {
   const scope = useTeacherScope();
-  const now = new Date().toISOString().slice(0, 7);
+  const now = currentMonthLocal();
   const [month, setMonth] = useState(now);
   const [records, setRecords] = useState<StaffAttendance[] | null>(null);
   const [staffId, setStaffId] = useState<string>("");
+  const [staffResolved, setStaffResolved] = useState(false);
 
   useEffect(() => {
-    if (!scope.ready) return;
-    listStaff()
-      .then((staff) => {
-        const me = staff.find((s) => s.email === scope.email);
-        setStaffId(me?.id ?? "");
-      })
-      .catch(() => {});
-  }, [scope]);
+    if (!scope.ready) return; // wait for auth before deciding anything
+    if (!scope.email) {
+      setStaffResolved(true);
+      return;
+    }
+    let cancelled = false;
+    // Scoped lookup by email — no download-all staff.
+    staffByEmail(scope.email)
+      .then((me) => { if (!cancelled) setStaffId(me?.id ?? ""); })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) setStaffResolved(true); });
+    return () => { cancelled = true; };
+  }, [scope.ready, scope.email]);
 
   useEffect(() => {
     if (!staffId) return;
@@ -70,7 +74,7 @@ export default function MyAttendancePage() {
         </div>
         <div className="flex items-center gap-2">
           <GlassButton variant="ghost" onClick={() => setMonth(shift(month, -1))}>
-            <span className="material-symbols-outlined text-lg">chevron_left</span>
+            <Icon name="chevron_left" className="h-5 w-5" />
           </GlassButton>
           <span className="text-sm font-medium text-on-surface w-36 text-center">
             {MONTH_LABELS[Number(month.slice(5, 7)) - 1]} {month.slice(0, 4)}
@@ -80,17 +84,19 @@ export default function MyAttendancePage() {
             disabled={month >= now}
             onClick={() => setMonth(shift(month, 1))}
           >
-            <span className="material-symbols-outlined text-lg">chevron_right</span>
+            <Icon name="chevron_right" className="h-5 w-5" />
           </GlassButton>
         </div>
       </header>
 
-      {!scope.ready || (scope.ready && staffId === "" && records === null) ? (
+      {!scope.ready || !staffResolved ? (
         <p className="text-sm text-on-surface/60 py-8 text-center">Loading…</p>
       ) : !staffId ? (
         <GlassCard className="p-8 text-center">
           <p className="text-sm text-on-surface/60">
-            No staff profile linked to your account. Ask an admin to add you as staff.
+            {scope.email
+              ? "No staff profile linked to your account. Ask an admin to add you as staff."
+              : "You are not signed in."}
           </p>
         </GlassCard>
       ) : (

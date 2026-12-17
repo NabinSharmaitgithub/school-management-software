@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { getStudent, listClasses, getSchoolSettings } from "@/lib/data";
 import type { Student, Class, SchoolSettings } from "@/lib/data";
-import { Card, Button, Alert } from "@/components/ui";
+import { ArrowLeft, Printer } from "lucide-react";
+import { Button, Alert, Skeleton } from "@/components/ui";
 
 function initials(name: string): string {
   return name
@@ -67,9 +68,10 @@ export default function CharacterCertificatePage() {
 
   if (loading) {
     return (
-      <Card className="p-8 text-center text-sm text-slate-500">
-        Loading character certificate…
-      </Card>
+      <div className="space-y-4" role="status" aria-label="Loading character certificate…">
+        <Skeleton className="h-16 w-full" />
+        <Skeleton className="mx-auto h-[560px] w-full max-w-3xl" />
+      </div>
     );
   }
 
@@ -79,42 +81,31 @@ export default function CharacterCertificatePage() {
 
   return (
     <div className="space-y-6">
-      <header className="card p-4 flex flex-wrap items-center justify-between gap-3">
+      <header className="no-print card flex flex-wrap items-center justify-between gap-3 p-4">
         <Link
           href="/dashboard/documents"
-          className="text-xs text-teal-600 flex items-center gap-1 hover:text-teal-700"
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-primary hover:underline"
         >
-          <span className="material-symbols-outlined text-xs">arrow_back</span>
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           Documents
         </Link>
         <div>
-          <h1 className="text-xl font-semibold text-slate-900">Character Certificate</h1>
-          <p className="text-sm text-slate-500">
+          <h1 className="text-xl font-semibold text-on-surface">Character Certificate</h1>
+          <p className="text-sm text-muted">
             Character and conduct certificate for {student.name}
           </p>
         </div>
         <div className="flex gap-2">
-          <Button variant="ghost" onClick={() => window.print()} className="hidden md:block">
-            <span className="material-symbols-outlined text-lg">print</span>
-            Print
-          </Button>
           <Button variant="primary" onClick={() => window.print()}>
-            <span className="material-symbols-outlined text-lg">print</span>
+            <Printer className="h-4 w-4" aria-hidden="true" />
             Print Character Certificate
           </Button>
         </div>
       </header>
 
-      <div className="max-w-3xl mx-auto relative bg-white text-slate-900 shadow-lg rounded-lg overflow-hidden print:shadow-none">
-        <style>{`
-          @media print {
-            body { background: #fff; }
-            .no-print { display: none !important; }
-            .char-doc { box-shadow: none; border: 2px solid #000; }
-          }
-        `}</style>
+      <div className="relative mx-auto max-w-3xl">
 
-        <div className="char-doc no-print p-8 sm:p-12 bg-white border-2 border-slate-900">
+        <div className="char-doc print-doc relative overflow-hidden rounded-lg border-2 border-slate-900 p-8 shadow-lg sm:p-12">
           <div className="flex items-center justify-between mb-8">
             <div className="flex items-center gap-4">
               {settings?.logo_url ? (
@@ -124,7 +115,7 @@ export default function CharacterCertificatePage() {
                   className="w-[80px] h-[80px] rounded-full object-cover border border-slate-200"
                 />
               ) : (
-                <div className="w-[80px] h-[80px] rounded-full bg-slate-800 text-white flex items-center justify-center font-bold text-3xl">
+                <div className="w-[80px] h-[80px] rounded-full bg-teal-700 text-white flex items-center justify-center font-bold text-3xl">
                   {initials(settings?.school_name ?? "S")}
                 </div>
               )}
@@ -186,13 +177,13 @@ export default function CharacterCertificatePage() {
           </div>
         </div>
 
-        <div className="no-print mt-6 flex justify-end gap-2">
+        <div className="no-print mt-6 flex flex-wrap justify-end gap-2">
           <Button variant="ghost" onClick={() => router.back()}>
-            <span className="material-symbols-outlined text-lg">arrow_back</span>
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             Back
           </Button>
           <Button variant="primary" onClick={() => window.print()}>
-            <span className="material-symbols-outlined text-lg">print</span>
+            <Printer className="h-4 w-4" aria-hidden="true" />
             Print Character Certificate
           </Button>
         </div>

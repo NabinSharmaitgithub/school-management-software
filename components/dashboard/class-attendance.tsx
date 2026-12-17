@@ -1,4 +1,5 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
 
 import { useEffect, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
@@ -6,15 +7,16 @@ import { auth } from "@/lib/firebase";
 import {
   studentsInClass,
   attendanceFor,
-  setAttendance,
+  setClassAttendance,
 } from "@/lib/data";
+import { addDaysToDateString, todayLocal } from "@/lib/utils";
 import { Field, Button, Card, Select, StatusPill, Alert } from "@/components/ui";
 
 type Student = { id: string; name: string; roll_number: string };
 type Status = "present" | "absent" | "late";
 
 function today() {
-  return new Date().toISOString().slice(0, 10);
+  return todayLocal();
 }
 
 export function ClassAttendance({ classId }: { classId: string }) {
@@ -63,15 +65,18 @@ export function ClassAttendance({ classId }: { classId: string }) {
 
   async function onSave(e: React.FormEvent) {
     e.preventDefault();
-    if (!classId) return;
+    if (!classId || saving) return; // double-submit guard
     setSaving(true);
     setError("");
     try {
-      await Promise.all(
-        students.map((s) =>
-          setAttendance(classId, s.id, date, statuses[s.id] ?? "present", correctorEmail ?? undefined, correctorEmail ? "Attendance marked/corrected by teacher" : undefined)
-        )
+      await setClassAttendance(
+        classId,
+        date,
+        students.map((s) => ({ student_id: s.id, status: statuses[s.id] ?? "present" })),
+        correctorEmail ?? undefined,
+        correctorEmail ? "Attendance marked/corrected by teacher" : undefined
       );
+      setOriginal({ ...statuses });
       setSaved(true);
     } catch (err) {
       setError((err as Error).message);
@@ -84,7 +89,11 @@ export function ClassAttendance({ classId }: { classId: string }) {
     setStatuses(Object.fromEntries(students.map((s) => [s.id, status])) as Record<string, Status>);
   }
 
-  const hasChanges = Object.keys(statuses).some((sid) => (statuses[sid] ?? "present") !== (original[sid] ?? "present"));
+  // A day with no saved records yet is saveable even when everyone is
+  // present (the default) — otherwise an all-present day could never save.
+  const hasChanges = students.some(
+    (s) => !(s.id in original) || (statuses[s.id] ?? "present") !== original[s.id]
+  );
 
   return (
     <form className="space-y-6" onSubmit={onSave}>
@@ -93,9 +102,7 @@ export function ClassAttendance({ classId }: { classId: string }) {
           <Select value={date} onChange={(e) => setDate(e.target.value)}>
             <option value={today()}>Today</option>
             {Array.from({ length: 6 }, (_, i) => {
-              const d = new Date();
-              d.setDate(d.getDate() - (i + 1));
-              const iso = d.toISOString().slice(0, 10);
+              const iso = addDaysToDateString(today(), -(i + 1));
               return <option key={iso} value={iso}>{iso}</option>;
             })}
           </Select>
@@ -106,7 +113,7 @@ export function ClassAttendance({ classId }: { classId: string }) {
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-slate-500 mr-1">Mark all:</span>
           {(["present", "late", "absent"] as Status[]).map((st) => (
-            <button key={st} type="button" onClick={() => onMarkAll(st)} className="px-3 py-1.5 rounded-lg text-xs text-slate-600 hover:bg-teal hover:text-white transition-colors border border-slate-200 capitalize">
+            <button key={st} type="button" onClick={() => onMarkAll(st)} className="min-h-[44px] px-4 py-2 rounded-lg text-xs text-slate-600 hover:bg-teal hover:text-white transition-colors border border-slate-200 capitalize">
               {st}
             </button>
           ))}
@@ -137,7 +144,7 @@ export function ClassAttendance({ classId }: { classId: string }) {
       ) : (
         <div className="space-y-2 max-h-[50vh] overflow-y-auto">
           {students.map((s, idx) => (
-            <StudentRow key={s.id} idx={idx} student={s} status={statuses[s.id] ?? "present"} original={original[s.id] ?? "present"} onStatus={(status) => setStatuses((prev) => ({ ...prev, [s.id]: status }))} />
+            <StudentRow key={s.id} idx={idx} student={s} status={statuses[s.id] ?? "present"} original={original[s.id] ?? "present"} onStatus={(status) => { setSaved(false); setStatuses((prev) => ({ ...prev, [s.id]: status })); }} />
           ))}
         </div>
       )}
@@ -145,7 +152,7 @@ export function ClassAttendance({ classId }: { classId: string }) {
       {students.length > 0 && (
         <div className="flex justify-end">
           <Button type="submit" disabled={saving || loading || !hasChanges} className={!hasChanges ? "opacity-50 cursor-not-allowed" : ""}>
-            {saving ? <span className="material-symbols-outlined text-lg animate-spin">progress_activity</span> : <span className="material-symbols-outlined text-lg">save</span>}{saved ? " Saved" : " Save Attendance"}
+            {saving ? <Icon name="progress_activity" className="h-5 w-5 animate-spin" /> : <Icon name="save" className="h-5 w-5" />}{saved ? " Saved" : " Save Attendance"}
           </Button>
         </div>
       )}
@@ -156,7 +163,7 @@ export function ClassAttendance({ classId }: { classId: string }) {
 function StudentRow({ idx, student, status, original, onStatus }: { idx: number; student: Student; status: Status; original: Status; onStatus: (s: Status) => void }) {
   const changed = status !== original;
   return (
-    <div className="flex items-center gap-3 p-3 rounded-lg bg-white border border-slate-200">
+    <div className="flex items-center gap-3 p-3 rounded-lg bg-surface border border-slate-200">
       <span className="w-8 h-8 rounded-full bg-primary-light text-primary flex items-center justify-center text-xs font-semibold shrink-0">{idx + 1}</span>
       <div className="flex-1 min-w-0">
         <p className="text-sm font-medium text-slate-900 truncate">{student.name}</p>
@@ -164,7 +171,7 @@ function StudentRow({ idx, student, status, original, onStatus }: { idx: number;
       </div>
       <div className="flex gap-1">
         {(["present", "late", "absent"] as Status[]).map((st) => (
-          <button key={st} type="button" onClick={() => onStatus(st)} className={`px-3 py-1.5 rounded-lg text-xs capitalize transition-all ${status === st ? st === "present" ? "bg-emerald-600 text-white font-semibold" : st === "late" ? "bg-slate-500 text-white font-semibold" : "bg-rose text-white font-semibold" : "text-slate-500 hover:bg-slate-50 hover:text-slate-900"} ${changed ? "ring-1 ring-teal" : ""}`}>{st}</button>
+          <button key={st} type="button" onClick={() => onStatus(st)} className={`min-h-[44px] min-w-[64px] px-4 py-2 rounded-lg text-sm capitalize transition-all ${status === st ? st === "present" ? "bg-emerald-600 text-white font-semibold" : st === "late" ? "bg-slate-500 text-white font-semibold" : "bg-rose text-white font-semibold" : "text-slate-500 hover:bg-slate-50 hover:text-slate-900"} ${changed ? "ring-1 ring-teal" : ""}`}>{st}</button>
         ))}
       </div>
     </div>
@@ -173,7 +180,7 @@ function StudentRow({ idx, student, status, original, onStatus }: { idx: number;
 
 function StatBox({ label, value, tone }: { label: string; value: number; tone: string }) {
   return (
-    <div className="flex items-center justify-between px-4 py-3 rounded-lg bg-white border border-slate-200">
+    <div className="flex items-center justify-between px-4 py-3 rounded-lg bg-surface border border-slate-200">
       <span className="text-xs text-slate-500">{label}</span>
       <span className={`text-lg font-semibold ${tone}`}>{value}</span>
     </div>

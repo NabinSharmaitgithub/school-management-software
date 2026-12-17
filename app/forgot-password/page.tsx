@@ -1,4 +1,5 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
 
 import { useState } from "react";
 import { sendPasswordResetEmail } from "firebase/auth";
@@ -31,7 +32,7 @@ export default function ForgotPasswordPage() {
         <div className="glass-panel p-8">
           <div className="text-center mb-8">
             <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-slate-50 p-3 shadow-sm border border-slate-200 flex items-center justify-center text-primary">
-              <span className="material-symbols-outlined text-4xl">lock_reset</span>
+              <Icon name="lock_reset" className="h-9 w-9" />
             </div>
             <h1 className="text-2xl font-semibold mb-2 tracking-tight">Forgot Password</h1>
             <p className="text-sm text-on-surface/70">
@@ -46,7 +47,7 @@ export default function ForgotPasswordPage() {
                   Email
                 </label>
                 <div className="relative">
-                  <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-on-surface/40 material-symbols-outlined text-xl">mail</span>
+                  <Icon name="mail" className="h-6 w-6 absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-on-surface/40" />
                   <input
                     id="email"
                     type="email"

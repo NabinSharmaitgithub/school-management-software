@@ -1,21 +1,33 @@
 {
-  "firestore": {
-    "database": "(default)",
-    "location": "us-central1",
-    "rules": "firestore.rules",
-    "indexes": "firestore.indexes.json"
-  },
-  "hosting": {
-    "public": "out",
-    "ignore": [
-      "firebase.json",
-      "**/.*",
-      "**/node_modules/**"
-    ]
-  },
-  "auth": {
-    "providers": {
-      "emailPassword": true
+    "auth": {
+        "providers": {
+            "emailPassword": true
+        }
+    },
+    "emulators": {
+        "auth": {
+            "port": 9099
+        },
+        "firestore": {
+            "port": 8080
+        },
+        "singleProjectMode": true,
+        "ui": {
+            "enabled": false
+        }
+    },
+    "firestore": {
+        "database": "(default)",
+        "indexes": "firestore.indexes.json",
+        "location": "us-central1",
+        "rules": "firestore.rules"
+    },
+    "hosting": {
+        "ignore": [
+            "firebase.json",
+            "**/.*",
+            "**/node_modules/**"
+        ],
+        "public": "out"
     }
-  }
 }

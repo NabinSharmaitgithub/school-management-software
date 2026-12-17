@@ -1,4 +1,5 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
 
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
@@ -116,7 +117,7 @@ export default function StudentProfilePage() {
             href="/dashboard/students"
             className="text-xs text-teal-600 flex items-center gap-1 mb-1 hover:text-teal-700"
           >
-            <span className="material-symbols-outlined text-xs">arrow_back</span>
+            <Icon name="arrow_back" className="h-3.5 w-3.5" />
             Students
           </Link>
           <div className="flex items-center gap-3">
@@ -141,18 +142,18 @@ export default function StudentProfilePage() {
         <div className="flex gap-2">
           {!editing && (
             <Button variant="ghost" onClick={() => setEditing(true)}>
-              <span className="material-symbols-outlined text-lg">edit</span>
+              <Icon name="edit" className="h-5 w-5" />
               Edit
             </Button>
           )}
           {!student.archived && (
             <Button variant="ghost" onClick={() => setConfirm(true)}>
-              <span className="material-symbols-outlined text-lg">archive</span>
+              <Icon name="archive" className="h-5 w-5" />
             </Button>
           )}
           {student.archived && (
             <Button variant="ghost" onClick={() => setConfirm(true)}>
-              <span className="material-symbols-outlined text-lg">restore</span>
+              <Icon name="restore" className="h-5 w-5" />
             </Button>
           )}
         </div>

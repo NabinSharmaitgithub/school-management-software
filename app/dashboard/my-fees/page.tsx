@@ -1,11 +1,12 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
 
 import { useEffect, useState } from "react";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
-import { getUserByEmail, listInvoicesHydrated } from "@/lib/data";
+import { getStudent, getUserByEmail, listInvoicesForStudent } from "@/lib/data";
+import { useAuthState } from "@/components/dashboard/teacher-scope";
 import type { FeeInvoice } from "@/lib/data";
-import { auth } from "@/lib/firebase";
 import { GlassCard, GlassButton } from "@/components/ui";
 
 const CURR = (n: number) => `रु${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
@@ -26,34 +27,40 @@ const STATUS_STYLE: Record<string, string> = {
 export default function MyFeesPage() {
   const [invoices, setInvoices] = useState<FeeInvoice[]>([]);
   const [studentName, setStudentName] = useState("");
-  const [email, setEmail] = useState<string | null>(null);
+  const { email, ready: authReady } = useAuthState();
   const [loading, setLoading] = useState(true);
   const [note, setNote] = useState("");
 
   useEffect(() => {
+    if (!authReady) return; // wait for auth; never flash "not signed in"
+    let cancelled = false;
     (async () => {
-      const me = auth?.currentUser?.email ?? null;
-      setEmail(me);
-      if (!me) {
-        setLoading(false);
-        setNote("You are not signed in.");
-        return;
+      try {
+        if (!email) {
+          if (!cancelled) setNote("You are not signed in.");
+          return;
+        }
+        const user = await getUserByEmail(email);
+        if (!user?.student_id) {
+          if (!cancelled) setNote("No student account is linked to your login yet. Contact the school office.");
+          return;
+        }
+        // Scoped to the linked student only — no download-all.
+        const [mine, student] = await Promise.all([
+          listInvoicesForStudent(user.student_id),
+          getStudent(user.student_id),
+        ]);
+        if (cancelled) return;
+        setInvoices(mine);
+        setStudentName(student?.name ?? mine[0]?.student_name ?? "");
+      } catch (e) {
+        if (!cancelled) setNote((e as Error).message);
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-      const user = await getUserByEmail(me);
-      if (!user?.student_id) {
-        setLoading(false);
-        setNote("No student account is linked to your login yet. Contact the school office.");
-        return;
-      }
-      const all = await listInvoicesHydrated();
-      const mine = all
-        .filter((i) => i.student_id === user.student_id)
-        .sort((a, b) => b.month.localeCompare(a.month));
-      setInvoices(mine);
-      setStudentName(mine[0]?.student_name ?? "");
-      setLoading(false);
     })();
-  }, []);
+    return () => { cancelled = true; };
+  }, [email, authReady]);
 
   function downloadReceipt(inv: FeeInvoice) {
     const doc = new jsPDF({ unit: "mm", format: "a4" });
@@ -127,7 +134,7 @@ export default function MyFeesPage() {
                     </td>
                     <td className="py-3 text-right">
                       <GlassButton variant="ghost" onClick={() => downloadReceipt(i)}>
-                        <span className="material-symbols-outlined text-lg">download</span>
+                        <Icon name="download" className="h-5 w-5" />
                         PDF
                       </GlassButton>
                     </td>

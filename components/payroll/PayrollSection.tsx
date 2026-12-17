@@ -1,7 +1,9 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
 
 import { useEffect, useMemo, useState } from "react";
-import { listStaff, getPayslips, generatePayroll, updatePayslipStatus, updatePayslipAmounts, getSchoolSettings } from "@/lib/data";
+import { listStaff, getPayslips, generatePayroll, updatePayslipStatus, updatePayslipAmounts, getSchoolSettings, updateStaff, FALLBACK_BASIC_SALARY } from "@/lib/data";
+import { monthOptions } from "@/lib/utils";
 import type { Staff, Payslip, SchoolSettings } from "@/lib/data";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 import { Field, GlassButton, GlassCard, Input, Modal, Select, StatusPill, Alert } from "@/components/ui";
@@ -21,11 +23,8 @@ function monthLabel(month: string) {
   return d.toLocaleDateString("en-US", { month: "long", year: "numeric" });
 }
 
-const MONTHS = Array.from({ length: 6 }, (_, i) => {
-  const d = new Date();
-  d.setMonth(d.getMonth() - i);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-});
+// Integer month arithmetic: on Jan 31 this still yields Feb, not March.
+const MONTHS = monthOptions(6);
 
 export default function PayrollSection() {
   const scope = useTeacherScope();
@@ -46,6 +45,8 @@ export default function PayrollSection() {
   const [preview, setPreview] = useState<Payslip | null>(null);
   const [toast, setToast] = useState("");
   const [editing, setEditing] = useState<Payslip | null>(null);
+  const [salaryDrafts, setSalaryDrafts] = useState<Record<string, string>>({});
+  const [savingSalary, setSavingSalary] = useState<string>("");
   const [basic, setBasic] = useState("");
   const [allowances, setAllowances] = useState("");
   const [deductions, setDeductions] = useState("");
@@ -151,6 +152,35 @@ export default function PayrollSection() {
     }
   }
 
+  const missingSalary = activeStaff.filter(
+    (st) => !(Number.isFinite(st.basic_salary) && (st.basic_salary ?? 0) > 0)
+  );
+
+  async function saveSalary(st: Staff) {
+    const value = Number(salaryDrafts[st.id]);
+    if (!Number.isFinite(value) || value <= 0) {
+      setError(`Enter a positive basic salary for ${st.name}.`);
+      return;
+    }
+    setSavingSalary(st.id);
+    setError("");
+    try {
+      await updateStaff(st.id, { basic_salary: value });
+      setStaff((prev) => prev.map((x) => (x.id === st.id ? { ...x, basic_salary: value } : x)));
+      setToast(`Basic salary saved for ${st.name}.`);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSavingSalary("");
+    }
+  }
+
+  if (!scope.ready) {
+    return (
+      <GlassCard className="p-8 text-center text-sm text-slate-500">Loading…</GlassCard>
+    );
+  }
+
   if (!isAdmin) {
     return (
       <GlassCard className="p-8 text-center text-sm text-slate-500">
@@ -162,6 +192,52 @@ export default function PayrollSection() {
     <>
       {error && <p className="text-xs text-error bg-rose/10 border border-rose/20 rounded-lg px-3 py-2">{error}</p>}
       {toast && <p className="text-xs text-success bg-emerald/10 border border-emerald/20 rounded-lg px-3 py-2">{toast}</p>}
+      {missingSalary.length > 0 && (
+        <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+          {missingSalary.length} active staff have no basic salary set
+          ({missingSalary.map((st) => st.name).join(", ")}). Generating payroll will
+          use the fallback {CURR(FALLBACK_BASIC_SALARY)} for them and flag those
+          payslips — set real salaries below first.
+        </p>
+      )}
+
+      <GlassCard className="p-4 sm:p-6">
+        <h3 className="text-sm font-semibold mb-1">Staff basic salaries</h3>
+        <p className="text-xs text-on-surface/60 mb-3">
+          Used as the basic pay when generating payroll.
+        </p>
+        <div className="space-y-2">
+          {activeStaff.map((st) => (
+            <div key={st.id} className="flex flex-wrap items-center gap-3">
+              <span className="text-sm text-on-surface min-w-40">
+                {st.name}
+                <span className="block text-xs text-on-surface/50">
+                  {st.department} · {st.basic_salary ? `Basic ${CURR(st.basic_salary)}` : "No salary set"}
+                </span>
+              </span>
+              <Input
+                type="number"
+                inputMode="numeric"
+                min="1"
+                className="!w-36"
+                placeholder={st.basic_salary ? String(st.basic_salary) : "e.g. 45000"}
+                value={salaryDrafts[st.id] ?? ""}
+                onChange={(e) => setSalaryDrafts((d) => ({ ...d, [st.id]: e.target.value }))}
+              />
+              <GlassButton
+                variant="ghost"
+                disabled={savingSalary === st.id || !(salaryDrafts[st.id] ?? "").trim()}
+                onClick={() => saveSalary(st)}
+              >
+                {savingSalary === st.id ? "Saving…" : "Save salary"}
+              </GlassButton>
+            </div>
+          ))}
+          {activeStaff.length === 0 && (
+            <p className="text-sm text-on-surface/60">No active staff.</p>
+          )}
+        </div>
+      </GlassCard>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <GlassCard className="p-4">
@@ -202,12 +278,12 @@ export default function PayrollSection() {
           <div className="ml-auto text-xs text-on-surface/50">
             {uncovered.length > 0 ? (
               <span className="inline-flex items-center gap-1 text-amber">
-                <span className="material-symbols-outlined text-sm">info</span>
+                <Icon name="info" className="h-4 w-4" />
                 {uncovered.length} active staff not yet in this payroll
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 text-success">
-                <span className="material-symbols-outlined text-sm">check_circle</span>
+                <Icon name="check_circle" className="h-4 w-4" />
                 All active staff covered
               </span>
             )}
@@ -220,7 +296,7 @@ export default function PayrollSection() {
           <div className="py-10 text-center text-sm text-on-surface/60">
             <p className="mb-3">No payslips for {monthLabel(month)}{dept !== "All" ? ` in ${dept}` : ""}.</p>
             <GlassButton onClick={() => onRunPayroll({ preventDefault: () => {} } as React.FormEvent)} disabled={running}>
-              <span className="material-symbols-outlined text-lg">bolt</span>
+              <Icon name="bolt" className="h-5 w-5" />
               Generate {uncovered.length} Payslips
             </GlassButton>
           </div>
@@ -244,7 +320,10 @@ export default function PayrollSection() {
                   <tr key={r.id} className="border-b border-on-surface/5">
                     <td className="py-3 pr-2">
                       <p className="font-medium text-on-surface">{r.staff_name}</p>
-                      <p className="text-xs text-on-surface/50">{r.staff_id}</p>
+                      <p className="text-xs text-on-surface/50">
+                        {r.staff_id}
+                        {r.salary_fallback && <span className="text-amber-600"> · fallback salary</span>}
+                      </p>
                     </td>
                     <td className="py-3 pr-2 text-on-surface/70">{r.department}</td>
                     <td className="py-3 pr-2 text-right">{CURR(r.basic)}</td>
@@ -280,7 +359,7 @@ export default function PayrollSection() {
       <Modal open={!!preview} onClose={() => setPreview(null)} title={`Payslip · ${preview ? monthLabel(preview.month) : ""}`}>
         {preview && (
           <div>
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <div className="rounded-xl border border-slate-200 bg-surface p-4">
               <div className="flex items-center justify-between border-b border-on-surface/10 pb-3 mb-3">
                 <div>
                   <p className="font-bold text-primary">{settings?.school_name || "Academix High"}</p>
@@ -329,12 +408,12 @@ export default function PayrollSection() {
             <div className="flex justify-between items-center mt-4">
               <div className="flex gap-2">
                 <GlassButton variant="ghost" onClick={() => openEdit(preview)}>
-                  <span className="material-symbols-outlined text-lg">edit</span>
+                  <Icon name="edit" className="h-5 w-5" />
                   Edit Amounts
                 </GlassButton>
                 {preview.status === "pending" ? (
                   <GlassButton onClick={() => setStatus(preview, "paid")}>
-                    <span className="material-symbols-outlined text-lg">check</span>
+                    <Icon name="check" className="h-5 w-5" />
                     Mark as Paid
                   </GlassButton>
                 ) : (
@@ -344,7 +423,7 @@ export default function PayrollSection() {
                 )}
               </div>
               <GlassButton variant="ghost" onClick={() => window.print()}>
-                <span className="material-symbols-outlined text-lg">print</span>
+                <Icon name="print" className="h-5 w-5" />
                 Print
               </GlassButton>
             </div>
@@ -367,7 +446,7 @@ export default function PayrollSection() {
             <div className="flex justify-between items-center pt-1">
               <p className="text-sm text-on-surface/70">Net Payable: <span className="font-semibold text-on-surface">{CURR(Number(basic) + Number(allowances) - Number(deductions))}</span></p>
               <GlassButton type="submit">
-                <span className="material-symbols-outlined text-lg">save</span>
+                <Icon name="save" className="h-5 w-5" />
                 Save
               </GlassButton>
             </div>

@@ -1,146 +1,137 @@
-import Link from "next/link";
+import type { Metadata } from "next";
+import { ContactBlock, LegalLink, LegalPage, Section, Ul } from "@/components/legal-page";
+import { LEGAL } from "@/lib/legal";
+
+export const metadata: Metadata = { title: "Terms of Service · Academix" };
 
 export default function TermsOfServicePage() {
   return (
-    <div className="min-h-screen bg-background text-on-surface">
-      <nav className="hidden md:flex justify-center items-center py-6 border-b border-border">
-        <Link href="/" className="px-4 py-2 text-sm text-on-surface-v2 hover:text-teal-600">
-          Home
-        </Link>
-        <Link href="/dashboard" className="px-4 py-2 text-sm text-on-surface-v2 hover:text-teal-600">
-          Portal
-        </Link>
-      </nav>
+    <LegalPage
+      title="Terms of Service"
+      current="/terms-of-service"
+      intro={`These terms govern use of the Academix portal operated by ${LEGAL.schoolName} ("the School"). By signing in or using the Portal you agree to these terms and to the Privacy Policy. If you do not agree, do not use the Portal and contact the School office instead.`}
+    >
+      <Section title="1. Accounts are provisioned by the School">
+        <p>
+          There is no public registration. Accounts for administrators, teachers, students
+          and parents/guardians are created and assigned a role by the School. You may
+          only use an account issued to you, for the role it was issued for. Tell the
+          School promptly if your contact details change or if you believe your account
+          has been used by someone else.
+        </p>
+      </Section>
 
-      <main className="max-w-3xl mx-auto px-4 py-12">
-        <header className="mb-10">
-          <h1 className="text-3xl font-bold text-slate-900 mb-4">Terms of Service</h1>
-          <p className="text-slate-600">
-            Last updated: October 16, 2026
-          </p>
-        </header>
+      <Section title="2. Your responsibilities">
+        <Ul
+          items={[
+            "Keep your password confidential and unique; do not share your account. Activity under your account is treated as yours until you report a problem.",
+            "Provide accurate information and correct it when it changes, especially guardian contact details.",
+            "Use the Portal only for school purposes: viewing your linked records, teaching and administration duties, and communicating with the School.",
+            "Guardians are responsible for supervising a child's use of any student account and for the accuracy of information they submit for the child.",
+          ]}
+        />
+      </Section>
 
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">1. Acceptance of Terms</h2>
-          <p className="text-slate-700 mb-4">
-            By accessing and using the Google Academy Birgunj Management System
-            (&ldquo;the Portal&rdquo;), you agree to be bound by these Terms of Service. If you do
-            not agree, you may not use the Portal.
-          </p>
-        </section>
+      <Section title="3. Acceptable use">
+        <p>You must not:</p>
+        <Ul
+          items={[
+            "Access, or try to access, another person's records, another role's functions, or parts of the system you are not authorised for — including by guessing links, changing record IDs, or using someone else's credentials.",
+            "Upload unlawful, abusive, harassing or misleading content, or another person's photo or documents without authority.",
+            "Interfere with the Portal's security or availability, probe or scan it, introduce malware, scrape it in bulk, or circumvent access controls or rate limits.",
+            "Copy, export or disclose student, guardian or staff information except as your role and school policy allow.",
+            "Use the Portal to send spam or unsolicited marketing, or for any unlawful purpose.",
+          ]}
+        />
+        <p>
+          We may suspend or remove access, and the School may take disciplinary or legal
+          action, where these rules are broken or where needed to protect students,
+          staff or the system. Suspected security problems should be reported to the
+          contact below rather than tested against live student data.
+        </p>
+      </Section>
 
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">2. Eligibility</h2>
-          <p className="text-slate-700 mb-4">
-            The Portal is intended for use by students, parents, staff, and administrators of
-            Google Academy Birgunj. Users must have a valid account issued by the
-            school administration to access the Portal.
-          </p>
-        </section>
+      <Section title="4. School records and accuracy">
+        <p>
+          Attendance, marks, invoices and documents in the Portal are school records.
+          If you believe a record is wrong, contact the School office; corrections are
+          made by authorised staff so that an audit trail is kept. Report cards,
+          certificates and receipts generated by the Portal should be checked against
+          the School&rsquo;s official records if anything looks inconsistent.
+        </p>
+      </Section>
 
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">3. User Accounts</h2>
-          <p className="text-slate-700 mb-4">
-            You are responsible for maintaining the confidentiality of your account credentials
-            and for all activities that occur under your account. You agree to:
-          </p>
-          <ul className="list-disc list-inside text-slate-700 mb-4 space-y-2">
-            <li>Provide accurate and complete information during registration</li>
-            <li>Notify us immediately of any unauthorized use of your account</li>
-            <li>Not share your login credentials with unauthorized persons</li>
-          </ul>
-        </section>
+      <Section title="5. Fees and payments">
+        <p>
+          The Portal shows fee structures and invoices and records payments made to the
+          School. It does not itself take card or wallet payments online: payment is
+          made through the channels the School tells you about (for example the school
+          office or a bank/wallet method the School has separately arranged), and staff
+          record it in the Portal. A receipt in the Portal evidences a recorded payment;
+          keep your own payment proof as well. Overpayments, duplicate recordings and
+          withdrawals are handled under the{" "}
+          <LegalLink href="/refund-policy">Fees &amp; Refunds</LegalLink> page and the
+          School&rsquo;s fee policy. Any subscription or service fee between the School
+          and the software provider is governed by their separate agreement, not by
+          these terms.
+        </p>
+      </Section>
 
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">4. Acceptable Use</h2>
-          <p className="text-slate-700 mb-4">
-            You agree not to use the Portal for any unlawful purpose or in any way that could
-            damage, disable, overburden, or impair the Portal. Prohibited activities include:
-          </p>
-          <ul className="list-disc list-inside text-slate-700 mb-4 space-y-2">
-            <li>Attempting to gain unauthorized access to any part of the Portal</li>
-            <li>Submitting false or misleading information</li>
-            <li>Interfering with another user&rsquo;s account or data</li>
-            <li>Using the Portal to transmit harmful code or viruses</li>
-          </ul>
-        </section>
+      <Section title="6. Availability and changes">
+        <p>
+          We aim to keep the Portal available and accurate but do not guarantee
+          uninterrupted or error-free operation. Maintenance, provider outages and
+          network problems may interrupt access; urgent school matters should also be
+          raised with the school office directly. Features may change; material changes
+          to these terms will be announced through the Portal or the school office, and
+          continued use after the effective date means you accept the updated terms.
+        </p>
+      </Section>
 
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">5. Fee Payments</h2>
-          <p className="text-slate-700 mb-4">
-            The Portal may be used to view fee invoices and record payments. All payments are
-            subject to verification by the school administration. We do not process payments
-            directly; payments are made at the school office or via the configured payment
-            methods. Receipts issued through the Portal are for record-keeping purposes.
-          </p>
-        </section>
+      <Section title="7. Intellectual property">
+        <p>
+          The Portal software, design and branding belong to their respective owners.
+          School records and content uploaded by the School remain the School&rsquo;s (or
+          the uploader&rsquo;s) property. These terms give you a limited, revocable right
+          to use the Portal for school purposes only; they do not transfer ownership.
+        </p>
+      </Section>
 
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">6. Intellectual Property</h2>
-          <p className="text-slate-700 mb-4">
-            All content on the Portal, including text, graphics, logos, and software, is the
-            property of Google Academy Birgunj or its content suppliers and is
-            protected by copyright and trademark laws.
-          </p>
-        </section>
+      <Section title="8. Liability">
+        <p>
+          To the extent permitted by law, neither the School nor the software provider is
+          liable for indirect or consequential loss arising from use of, or inability to
+          use, the Portal, or for loss caused by inaccurate information supplied by
+          users, unauthorised use of your credentials, or third-party provider outages.
+          Nothing in these terms limits liability that cannot lawfully be limited,
+          including for fraud or for death or personal injury caused by negligence, or
+          affects statutory rights that cannot be excluded.
+        </p>
+      </Section>
 
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">7. Disclaimer of Warranties</h2>
-          <p className="text-slate-700 mb-4">
-            The Portal is provided on an &ldquo;as is&rdquo; and &ldquo;as available&rdquo; basis without
-            warranties of any kind, either express or implied. We do not warrant that the
-            Portal will be error-free, uninterrupted, or free of viruses or other harmful
-            components.
-          </p>
-        </section>
+      <Section title="9. Suspension and ending access">
+        <p>
+          The School may suspend or close an account when a student leaves, a guardian
+          link ends, employment ends, these terms are breached, or for security reasons.
+          Closing portal access does not delete school records the School must retain;
+          see the <LegalLink href="/privacy-policy">Privacy Policy</LegalLink> for
+          retention and your rights.
+        </p>
+      </Section>
 
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">8. Limitation of Liability</h2>
-          <p className="text-slate-700 mb-4">
-            To the fullest extent permitted by law, Google Academy Birgunj shall not
-            be liable for any indirect, incidental, special, consequential, or punitive
-            damages, or any loss of profits or revenue, whether incurred directly or
-            indirectly, in connection with the Portal.
-          </p>
-        </section>
+      <Section title="10. Governing law and disputes">
+        <p>
+          These terms are governed by {LEGAL.governingLaw}. Please raise disputes with
+          the School first using the{" "}
+          <LegalLink href="/contact">Contact &amp; Grievances</LegalLink> page so we can
+          try to resolve them; that does not remove any right to approach a competent
+          authority or court.
+        </p>
+      </Section>
 
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">9. Termination</h2>
-          <p className="text-slate-700 mb-4">
-            We may terminate or suspend your account and access to the Portal immediately,
-            without prior notice or liability, for any reason, including if you breach these
-            Terms of Service.
-          </p>
-        </section>
-
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">10. Governing Law</h2>
-          <p className="text-slate-700 mb-4">
-            These Terms shall be governed by and construed in accordance with the laws of the
-            jurisdiction in which Google Academy Birgunj is located, without regard to
-            its conflict of law provisions.
-          </p>
-        </section>
-
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">11. Changes to These Terms</h2>
-          <p className="text-slate-700 mb-4">
-            We may revise these Terms at any time. Your continued use of the Portal after any
-            revision constitutes your acceptance of the new Terms.
-          </p>
-        </section>
-
-        <section className="mb-8">
-          <h2 className="text-xl font-semibold text-slate-900 mb-3">12. Contact Us</h2>
-          <p className="text-slate-700 mb-4">
-            If you have questions about these Terms, please contact the school administration.
-          </p>
-        </section>
-
-        <footer className="mt-12 pt-8 border-t border-border text-sm text-slate-500">
-          Google Academy Birgunj &middot; 123 Education Boulevard, Knowledge City
-        </footer>
-      </main>
-    </div>
+      <Section title="11. Contact">
+        <ContactBlock />
+      </Section>
+    </LegalPage>
   );
 }

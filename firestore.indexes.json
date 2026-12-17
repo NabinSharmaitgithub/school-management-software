@@ -1,51 +1,153 @@
 {
-  // Example (Standard Edition):
-  //
-  // "indexes": [
-  //   {
-  //     "collectionGroup": "widgets",
-  //     "queryScope": "COLLECTION",
-  //     "fields": [
-  //       { "fieldPath": "foo", "arrayConfig": "CONTAINS" },
-  //       { "fieldPath": "bar", "mode": "DESCENDING" }
-  //     ]
-  //   },
-  //
-  //  "fieldOverrides": [
-  //    {
-  //      "collectionGroup": "widgets",
-  //      "fieldPath": "baz",
-  //      "indexes": [
-  //        { "order": "ASCENDING", "queryScope": "COLLECTION" }
-  //      ]
-  //    },
-  //   ]
-  // ]
-  //
-  // Example (Enterprise Edition):
-  //
-  // "indexes": [
-  //   {
-  //     "collectionGroup": "reviews",
-  //     "queryScope": "COLLECTION_GROUP",
-  //     "apiScope": "MONGODB_COMPATIBLE_API",
-  //     "density": "DENSE",
-  //     "multikey": false,
-  //     "fields": [
-  //       { "fieldPath": "baz", "mode": "ASCENDING" }
-  //     ]
-  //   },
-  //   {
-  //     "collectionGroup": "items",
-  //     "queryScope": "COLLECTION_GROUP",
-  //     "apiScope": "MONGODB_COMPATIBLE_API",
-  //     "density": "SPARSE_ANY",
-  //     "multikey": true,
-  //     "fields": [
-  //       { "fieldPath": "baz", "mode": "ASCENDING" }
-  //     ]
-  //   },
-  // ]
-  "indexes": [],
-  "fieldOverrides": []
+    "fieldOverrides": [],
+    "indexes": [
+        {
+            "collectionGroup": "attendance",
+            "fields": [
+                {
+                    "fieldPath": "student_id",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "date",
+                    "order": "DESCENDING"
+                }
+            ],
+            "queryScope": "COLLECTION"
+        },
+        {
+            "collectionGroup": "attendance",
+            "fields": [
+                {
+                    "fieldPath": "class_id",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "date",
+                    "order": "DESCENDING"
+                }
+            ],
+            "queryScope": "COLLECTION"
+        },
+        {
+            "collectionGroup": "marks",
+            "fields": [
+                {
+                    "fieldPath": "student_id",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "published",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "exam_term",
+                    "order": "ASCENDING"
+                }
+            ],
+            "queryScope": "COLLECTION"
+        },
+        {
+            "collectionGroup": "payments",
+            "fields": [
+                {
+                    "fieldPath": "student_id",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "date",
+                    "order": "DESCENDING"
+                }
+            ],
+            "queryScope": "COLLECTION"
+        },
+        {
+            "collectionGroup": "fee_invoices",
+            "fields": [
+                {
+                    "fieldPath": "student_id",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "month",
+                    "order": "DESCENDING"
+                }
+            ],
+            "queryScope": "COLLECTION"
+        },
+        {
+            "collectionGroup": "staff_attendance",
+            "fields": [
+                {
+                    "fieldPath": "staff_id",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "date",
+                    "order": "DESCENDING"
+                }
+            ],
+            "queryScope": "COLLECTION"
+        },
+        {
+            "collectionGroup": "leave_requests",
+            "fields": [
+                {
+                    "fieldPath": "staff_id",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "start_date",
+                    "order": "DESCENDING"
+                }
+            ],
+            "queryScope": "COLLECTION"
+        },
+        {
+            "collectionGroup": "payslips",
+            "fields": [
+                {
+                    "fieldPath": "staff_id",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "month",
+                    "order": "DESCENDING"
+                }
+            ],
+            "queryScope": "COLLECTION"
+        },
+        {
+            "collectionGroup": "loans",
+            "fields": [
+                {
+                    "fieldPath": "student_id",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "due_date",
+                    "order": "ASCENDING"
+                }
+            ],
+            "queryScope": "COLLECTION"
+        },
+        {
+            "collectionGroup": "announcements",
+            "fields": [
+                {
+                    "fieldPath": "audience",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "draft",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "date",
+                    "order": "DESCENDING"
+                }
+            ],
+            "queryScope": "COLLECTION"
+        }
+    ]
 }

@@ -1,4 +1,5 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
 
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -13,30 +14,26 @@ import {
 } from "@/lib/data";
 import type { Book, Loan } from "@/lib/data";
 import { Field, GlassButton, GlassCard, Input, Modal, Select, StatusPill } from "@/components/ui";
+import { addDaysToDateString, daysBetweenDateStrings, num, todayLocal } from "@/lib/utils";
 
 const FINE_PER_DAY = 5; // रु
 const GENRES = ["Fiction", "Non-Fiction", "Science", "Science Fiction", "History", "Fantasy"];
 
-function today() {
-  return new Date().toISOString().slice(0, 10);
-}
+const today = todayLocal;
+const addDays = addDaysToDateString;
+const daysBetween = daysBetweenDateStrings;
 
-function addDays(date: string, days: number): string {
-  const d = new Date(date + "T00:00:00");
-  d.setDate(d.getDate() + days);
-  return d.toISOString().slice(0, 10);
-}
-
-function daysBetween(from: string, to: string): number {
-  const a = new Date(from + "T00:00:00").getTime();
-  const b = new Date(to + "T00:00:00").getTime();
-  return Math.round((b - a) / 86400000);
-}
-
+/** Total fine accrued on a loan as of `todayIso`. */
 function fineFor(loan: Loan, todayIso: string): number {
-  if (loan.returned_date) return loan.fine ?? 0;
+  if (loan.returned_date) return num(loan.fine);
   const days = daysBetween(loan.due_date, todayIso);
-  return days > 0 ? days * FINE_PER_DAY : 0;
+  return Math.max(num(loan.fine), days > 0 ? days * FINE_PER_DAY : 0);
+}
+
+/** Fine still owed: accrued minus what was already collected (once). */
+function outstandingFine(loan: Loan, todayIso: string): number {
+  const collected = num(loan.fine_paid_amount) || (loan.fine_paid ? num(loan.fine) : 0);
+  return Math.max(0, fineFor(loan, todayIso) - collected);
 }
 
 type Tab = "catalog" | "borrowing" | "fines";
@@ -62,7 +59,7 @@ export default function LibraryPage() {
   // Issue / return modals
   const [issueOpen, setIssueOpen] = useState(false);
   const [issueForm, setIssueForm] = useState({ book_id: "", student_id: "", due_days: "14" });
-  const [returnBookId, setReturnBookId] = useState("");
+  const [returnLoanId, setReturnLoanId] = useState("");
   const [returnOpen, setReturnOpen] = useState(false);
 
   // Fines
@@ -118,17 +115,19 @@ export default function LibraryPage() {
   const fines = useMemo(() => {
     const now = today();
     return loans
-      .filter((l) => (l.returned_date ? (l.fine ?? 0) > 0 && !l.fine_paid : fineFor(l, now) > 0))
-      .map((l) => ({ loan: l, fine: fineFor(l, now), active: !l.returned_date }));
+      .map((l) => ({ loan: l, fine: outstandingFine(l, now), active: !l.returned_date }))
+      .filter((f) => f.fine > 0);
   }, [loans]);
 
   const totalOutstanding = fines.reduce((s, f) => s + f.fine, 0);
-  const collectedThisMonth = loans
-    .filter((l) => l.returned_date && l.fine_paid && l.fine! > 0)
-    .reduce((s, l) => s + (l.fine ?? 0), 0);
+  const collectedThisMonth = loans.reduce(
+    (s, l) => s + (num(l.fine_paid_amount) || (l.fine_paid ? num(l.fine) : 0)),
+    0
+  );
 
   async function onAddBook(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
     setError("");
     const copies = Number(bookForm.copies);
     if (!bookForm.title.trim() || !bookForm.author.trim() || !isFinite(copies) || copies < 1) {
@@ -156,6 +155,7 @@ export default function LibraryPage() {
 
   async function onIssue(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
     setError("");
     const remainingCount = remaining[issueForm.book_id] ?? 0;
     if (!issueForm.book_id || !issueForm.student_id) {
@@ -185,11 +185,12 @@ export default function LibraryPage() {
     }
   }
 
-  const selectedReturnLoan = loans.find(
-    (l) => !l.returned_date && l.book_id === returnBookId
-  );
+  // Return is by loan (book + borrower), not by book: several students may
+  // hold copies of the same title.
+  const selectedReturnLoan = loans.find((l) => l.id === returnLoanId && !l.returned_date);
 
   async function onReturn() {
+    if (saving) return;
     setError("");
     const loan = selectedReturnLoan;
     if (!loan) {
@@ -200,9 +201,9 @@ export default function LibraryPage() {
     try {
       const now = today();
       const fine = fineFor(loan, now);
-      await returnLoan(loan.id, now, fine, false);
+      await returnLoan(loan.id, now, fine, outstandingFine(loan, now) === 0 && fine > 0);
       setReturnOpen(false);
-      setReturnBookId("");
+      setReturnLoanId("");
       load();
     } catch (err) {
       setError((err as Error).message);
@@ -212,11 +213,21 @@ export default function LibraryPage() {
   }
 
   async function onCollect() {
-    if (!collectId) return;
+    if (!collectId || saving) return;
     const loan = loans.find((l) => l.id === collectId);
-    if (loan) await collectLoanFine(loan.id, fineFor(loan, today()));
-    setCollectId(null);
-    load();
+    if (!loan) return;
+    setSaving(true);
+    setError("");
+    try {
+      await collectLoanFine(loan.id, fineFor(loan, today()));
+      setCollectId(null);
+      load();
+    } catch (err) {
+      setError((err as Error).message);
+      setCollectId(null);
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function onDelete() {
@@ -285,7 +296,7 @@ export default function LibraryPage() {
                   </p>
                 </div>
                 <GlassButton onClick={() => setAddOpen(true)}>
-                  <span className="material-symbols-outlined text-lg">add</span>
+                  <Icon name="add" className="h-5 w-5" />
                   Add New Book
                 </GlassButton>
               </div>
@@ -327,9 +338,7 @@ export default function LibraryPage() {
                     return (
                       <div key={b.id} className="relative glass-panel p-4">
                         <div className="flex items-start justify-between gap-2 mb-2">
-                          <span className="material-symbols-outlined text-2xl text-primary/60">
-                            menu_book
-                          </span>
+                          <Icon name="menu_book" className="h-7 w-7 text-primary/60" />
                           {left > 0 ? (
                             <StatusPill tone="success">Available</StatusPill>
                           ) : out >= b.copies ? (
@@ -351,7 +360,7 @@ export default function LibraryPage() {
                           className="absolute top-3 right-3 glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/40 hover:text-rose"
                           aria-label="Delete book"
                         >
-                          <span className="material-symbols-outlined text-base">delete</span>
+                          <Icon name="delete" className="h-[18px] w-[18px]" />
                         </button>
                       </div>
                     );
@@ -371,11 +380,11 @@ export default function LibraryPage() {
                 </p>
                 <div className="flex flex-wrap gap-3">
                   <GlassButton onClick={() => setIssueOpen(true)}>
-                    <span className="material-symbols-outlined text-lg">book_4</span>
+                    <Icon name="book_4" className="h-5 w-5" />
                     Issue Book
                   </GlassButton>
                   <GlassButton variant="ghost" onClick={() => setReturnOpen(true)}>
-                    <span className="material-symbols-outlined text-lg">assignment_return</span>
+                    <Icon name="assignment_return" className="h-5 w-5" />
                     Return Book
                   </GlassButton>
                 </div>
@@ -449,7 +458,7 @@ export default function LibraryPage() {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <GlassCard className="p-4">
                   <p className="text-xs text-on-surface/60 flex items-center gap-1.5">
-                    <span className="material-symbols-outlined text-base text-warning">warning</span>
+                    <Icon name="warning" className="h-[18px] w-[18px] text-warning" />
                     Total Outstanding Fines
                   </p>
                   <p className="text-2xl font-bold text-on-surface mt-1">
@@ -458,9 +467,7 @@ export default function LibraryPage() {
                 </GlassCard>
                 <GlassCard className="p-4">
                   <p className="text-xs text-on-surface/60 flex items-center gap-1.5">
-                    <span className="material-symbols-outlined text-base text-success">
-                      check_circle
-                    </span>
+                    <Icon name="check_circle" className="h-[18px] w-[18px] text-success" />
                     Collected
                   </p>
                   <p className="text-2xl font-bold text-on-surface mt-1">
@@ -469,9 +476,7 @@ export default function LibraryPage() {
                 </GlassCard>
                 <GlassCard className="p-4">
                   <p className="text-xs text-on-surface/60 flex items-center gap-1.5">
-                    <span className="material-symbols-outlined text-base text-primary">
-                      auto_stories
-                    </span>
+                    <Icon name="auto_stories" className="h-[18px] w-[18px] text-primary" />
                     Active Fines
                   </p>
                   <p className="text-2xl font-bold text-on-surface mt-1">{fines.length}</p>
@@ -522,24 +527,18 @@ export default function LibraryPage() {
                             </td>
                             <td className="py-3 pr-4">
                               {active ? (
-                                <StatusPill tone="error">Overdue</StatusPill>
+                                <StatusPill tone="error">Overdue · on loan</StatusPill>
                               ) : (
-                                <StatusPill tone="warning">Pending</StatusPill>
+                                <StatusPill tone="warning">Returned · unpaid</StatusPill>
                               )}
                             </td>
                             <td className="py-3 text-right">
-                              {active ? (
-                                <GlassButton
-                                  variant="ghost"
-                                  onClick={() => setCollectId(returnId)}
-                                >
-                                  Collect
-                                </GlassButton>
-                              ) : (
-                                <span className="text-xs text-on-surface/40">
-                                  Awaiting return
-                                </span>
-                              )}
+                              <GlassButton
+                                variant="ghost"
+                                onClick={() => setCollectId(returnId)}
+                              >
+                                Collect
+                              </GlassButton>
                             </td>
                           </tr>
                         );
@@ -681,12 +680,12 @@ export default function LibraryPage() {
       {/* ── Return book modal ──────────────────────────────────── */}
       <Modal open={returnOpen} onClose={() => setReturnOpen(false)} title="Return Book">
         <div className="space-y-4">
-          <Field label="Book *">
-            <Select value={returnBookId} onChange={(e) => setReturnBookId(e.target.value)}>
-              <option value="">Select a book…</option>
+          <Field label="Loan (book · borrower) *">
+            <Select value={returnLoanId} onChange={(e) => setReturnLoanId(e.target.value)}>
+              <option value="">Select a loan…</option>
               {activeLoanList.map((l) => (
-                <option key={l.id} value={l.book_id}>
-                  {bookName(l.book_id)}
+                <option key={l.id} value={l.id}>
+                  {bookName(l.book_id)} · {names[l.student_id] ?? l.student_id} · due {l.due_date}
                 </option>
               ))}
             </Select>
@@ -702,9 +701,9 @@ export default function LibraryPage() {
               </p>
               <p className="text-on-surface/70">Due Date: {selectedReturnLoan.due_date}</p>
               <p className="text-on-surface/70">
-                Calculated Fine:{" "}
+                Outstanding Fine:{" "}
                 <span className="font-semibold text-error">
-                  रु{fineFor(selectedReturnLoan, today()).toLocaleString("en-IN")}
+                  रु{outstandingFine(selectedReturnLoan, today()).toLocaleString("en-IN")}
                 </span>
               </p>
             </div>
@@ -720,7 +719,7 @@ export default function LibraryPage() {
             <GlassButton variant="ghost" onClick={() => setReturnOpen(false)}>
               Cancel
             </GlassButton>
-            <GlassButton onClick={onReturn} disabled={saving || !returnBookId}>
+            <GlassButton onClick={onReturn} disabled={saving || !returnLoanId}>
               {saving ? "Processing…" : "Process Return"}
             </GlassButton>
           </div>
@@ -731,7 +730,7 @@ export default function LibraryPage() {
       <Modal open={!!collectId} onClose={() => setCollectId(null)} title="Collect fine?">
         {(() => {
           const loan = loans.find((l) => l.id === collectId);
-          const amount = loan ? fineFor(loan, today()) : 0;
+          const amount = loan ? outstandingFine(loan, today()) : 0;
           return (
             <>
               <p className="text-sm text-on-surface/70 mb-6">
@@ -743,7 +742,7 @@ export default function LibraryPage() {
                 <GlassButton variant="ghost" onClick={() => setCollectId(null)}>
                   Cancel
                 </GlassButton>
-                <GlassButton onClick={onCollect}>Collect</GlassButton>
+                <GlassButton onClick={onCollect} disabled={saving}>Collect</GlassButton>
               </div>
             </>
           );

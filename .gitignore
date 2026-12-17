@@ -1,9 +1,22 @@
 node_modules/
 .next/
 out/
+# Environment files: never commit secrets. The example template is the
+# only .env* file that may be tracked.
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+!.env.local.example
+# Credentials / keys (Firebase service accounts, TLS, signing keys)
+*service-account*.json
+*serviceAccount*.json
+firebase-adminsdk*.json
+credentials.json
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
 *.log
 .DS_Store
 next-env.d.ts

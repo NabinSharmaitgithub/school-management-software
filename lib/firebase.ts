@@ -1,10 +1,10 @@
 import { initializeApp, getApps, getApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
-import { getFirestore } from "firebase/firestore";
+import { getFirestore, initializeFirestore } from "firebase/firestore";
 
 const isBrowser = typeof window !== "undefined";
 
-const firebaseConfig = {
+export const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
   authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
   projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
@@ -14,5 +14,19 @@ const firebaseConfig = {
 
 const app = isBrowser ? (getApps().length ? getApp() : initializeApp(firebaseConfig)) : null;
 
+export const firebaseApp = app;
 export const auth = app ? getAuth(app) : null;
-export const db = app ? getFirestore(app) : null;
+
+// ignoreUndefinedProperties: optional fields left undefined (e.g. a mark with
+// no practical component) must not make the whole write throw.
+function initDb() {
+  if (!app) return null;
+  try {
+    return initializeFirestore(app, { ignoreUndefinedProperties: true });
+  } catch {
+    // Already initialized (HMR / another module got there first).
+    return getFirestore(app);
+  }
+}
+
+export const db = initDb();

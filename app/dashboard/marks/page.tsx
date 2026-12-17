@@ -1,4 +1,5 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -7,12 +8,14 @@ import {
   addMark,
   deleteMark,
   listStudents,
-  studentNames,
   subjectNames,
   listExams,
   listClasses,
+  publishMarks,
 } from "@/lib/data";
-import { Field, GlassButton, GlassCard, GradePill, Input, Modal, Select, StatusPill, Alert } from "@/components/ui";
+import { auth } from "@/lib/firebase";
+import { Field, GlassButton, GlassCard, Input, Modal, Select, StatusPill, Alert } from "@/components/ui";
+import { gradeFor } from "@/lib/utils";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 
 type Mark = { id: string; student_id: string; class_id?: string; subject_id: string; exam_term: string; marks_obtained: number; max_marks: number; has_practical?: boolean; max_practical_marks?: number; practical_marks?: number };
@@ -28,6 +31,8 @@ export default function MarksPage() {
   const [loading, setLoading] = useState(true);
   const [addOpen, setAddOpen] = useState(false);
   const [confirm, setConfirm] = useState<string | null>(null);
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [form, setForm] = useState({
@@ -44,10 +49,14 @@ export default function MarksPage() {
 
   async function load() {
     try {
-      const [m, s, subj, e, cls] = await Promise.all([listMarks(), studentNames(), subjectNames(), listExams(), listClasses()]);
-      const studs = await listStudents();
+      const [m, studs, subj, e, cls] = await Promise.all([listMarks(), listStudents(), subjectNames(), listExams(), listClasses()]);
       const classOf: Record<string, string> = {};
-      for (const st of studs) classOf[st.id] = st.class_id;
+      const names: Record<string, string> = {};
+      for (const st of studs) {
+        classOf[st.id] = st.class_id;
+        names[st.id] = st.name;
+      }
+      setStudents(names); // populate the student dropdown + table names
       let visible = m;
       if (!scope.isAdmin) {
         visible = m.filter((mk) => {
@@ -73,21 +82,32 @@ export default function MarksPage() {
   async function onAdd(e: React.FormEvent) {
     e.preventDefault();
     setError("");
-    const obtained = Number(form.marks_obtained);
+    if (saving) return; // double-submit guard
+    // Blank is not zero: Number("") === 0 must not slip through.
+    const obtained = form.marks_obtained.trim() === "" ? NaN : Number(form.marks_obtained);
     const max = Number(form.max_marks);
-    const practical = Number(form.practical_marks);
+    const practical = form.practical_marks.trim() === "" ? NaN : Number(form.practical_marks);
     const maxPractical = Number(form.max_practical_marks);
     if (!form.class_id || !form.student_id || !form.subject_id || !form.exam_term || !isFinite(obtained) || !isFinite(max) || max <= 0) {
       setError("Class, student, subject, exam, marks and max marks are required (max > 0).");
+      return;
+    }
+    if (obtained < 0 || obtained > max) {
+      setError(`Marks obtained must be between 0 and ${max}.`);
       return;
     }
     if (form.has_practical && (!isFinite(practical) || !isFinite(maxPractical) || maxPractical <= 0)) {
       setError("Practical marks and max practical marks are required (max > 0).");
       return;
     }
+    if (form.has_practical && (practical < 0 || practical > maxPractical)) {
+      setError(`Practical marks must be between 0 and ${maxPractical}.`);
+      return;
+    }
     setSaving(true);
     try {
       await addMark({
+        academic_year: exams.find((x) => x.name === form.exam_term)?.academic_year,
         student_id: form.student_id,
         class_id: form.class_id,
         subject_id: form.subject_id,
@@ -109,10 +129,40 @@ export default function MarksPage() {
   }
 
   async function onDelete() {
-    if (!confirm) return;
-    await deleteMark(confirm);
+    if (!confirm || saving) return;
+    setSaving(true);
+    try {
+      await deleteMark(confirm);
+    } finally {
+      setSaving(false);
+    }
     setConfirm(null);
     load();
+  }
+
+  const publishable = marks.filter((m) => m.exam_term === form.exam_term);
+
+  async function onPublish() {
+    if (saving || !form.exam_term || publishable.length === 0) return;
+    setSaving(true);
+    setError("");
+    try {
+      await publishMarks(
+        publishable.map((m) => m.id),
+        true,
+        auth?.currentUser?.email ?? "staff",
+        "Results published from Marks page"
+      );
+      setPublishOpen(false);
+      setNotice(
+        `Results for ${form.exam_term} published. Guardians/students are notified by in-app alert, push and SMS where configured (see Admin Settings → Notifications for delivery).`
+      );
+      load();
+    } catch (err) {
+      setError((err as Error).message || "Could not publish results.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   const classOptions = classes
@@ -143,17 +193,31 @@ export default function MarksPage() {
             href="/dashboard/marks/bulk"
             className="glass-btn-ghost inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium"
           >
-            <span className="material-symbols-outlined text-lg">grid_on</span>
+            <Icon name="grid_on" className="h-5 w-5" />
             Bulk Entry
           </Link>
+          <GlassButton
+            variant="ghost"
+            onClick={() => setPublishOpen(true)}
+            disabled={!form.exam_term || publishable.length === 0}
+          >
+            <Icon name="campaign" className="h-5 w-5" />
+            Publish results &amp; notify
+          </GlassButton>
           {scope.isAdmin && (
             <GlassButton onClick={() => setAddOpen(true)}>
-              <span className="material-symbols-outlined text-lg">add</span>
+              <Icon name="add" className="h-5 w-5" />
               Add Marks
             </GlassButton>
           )}
         </div>
       </header>
+
+      {notice && (
+        <p role="status" className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-sm text-teal-800 dark:border-teal-800 dark:bg-teal-950 dark:text-teal-200">
+          {notice}
+        </p>
+      )}
 
       <GlassCard className="p-4">
         {loading || !scope.ready ? (
@@ -181,7 +245,7 @@ export default function MarksPage() {
                 const totalMax = m.max_marks + (m.has_practical ? m.max_practical_marks ?? 0 : 0);
                 const totalGot =
                   m.marks_obtained + (m.has_practical ? m.practical_marks ?? 0 : 0);
-                const pct = totalMax > 0 ? Math.round((totalGot / totalMax) * 100) : 0;
+                const pct = totalMax > 0 ? (totalGot / totalMax) * 100 : 0;
                 return (
                   <tr key={m.id} className="border-t border-on-surface/10 hover:bg-slate-50">
                     <td className="py-3 pr-4 font-medium text-on-surface">
@@ -198,16 +262,16 @@ export default function MarksPage() {
                         ? `${m.marks_obtained}+${m.practical_marks ?? 0} / ${m.max_marks}+${m.max_practical_marks ?? 0}`
                         : `${m.marks_obtained} / ${m.max_marks}`}
                     </td>
-                    <td className="py-3 pr-4 text-center font-semibold text-on-surface">{pct}%</td>
+                    <td className="py-3 pr-4 text-center font-semibold text-on-surface">{Math.round(pct)}%</td>
                     <td className="py-3 text-center">
-                      <GradePill pct={pct} />
+                      <StatusPill tone="primary">{gradeFor(pct)}</StatusPill>
                     </td>
                     <td className="py-3 text-right">
                       <button
                         onClick={() => setConfirm(m.id)}
                         className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose"
                        aria-label="Delete">
-                        <span className="material-symbols-outlined text-lg">delete</span>
+                        <Icon name="delete" className="h-5 w-5" />
                       </button>
                     </td>
                   </tr>
@@ -360,6 +424,24 @@ export default function MarksPage() {
           </GlassButton>
           <GlassButton variant="danger" onClick={onDelete}>
             Delete
+          </GlassButton>
+        </div>
+      </Modal>
+
+      <Modal open={publishOpen} onClose={() => setPublishOpen(false)} title="Publish results & notify?">
+        <p className="text-sm text-on-surface/70">
+          This publishes {publishable.length} mark entr{publishable.length === 1 ? "y" : "ies"} for{" "}
+          <strong>{form.exam_term}</strong> and notifies each student&apos;s guardian
+          (in-app + push, and SMS where configured and not opted out).
+          Re-publishing does not re-notify students already notified for this term.
+        </p>
+        {error && (
+          <p role="alert" className="mt-3 text-sm font-medium text-rose-700 dark:text-rose-300">{error}</p>
+        )}
+        <div className="mt-5 flex justify-end gap-3">
+          <GlassButton variant="ghost" onClick={() => setPublishOpen(false)}>Cancel</GlassButton>
+          <GlassButton onClick={onPublish} disabled={saving}>
+            {saving ? "Publishing…" : "Publish & notify"}
           </GlassButton>
         </div>
       </Modal>

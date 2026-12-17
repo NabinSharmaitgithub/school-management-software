@@ -41,18 +41,27 @@ CLOUDINARY_API_SECRET=...
 
 ## Firestore security rules
 
-Deploy the rules from `firestore.rules` (role-based access):
+Deploy the rules and indexes from `firestore.rules` / `firestore.indexes.json`:
 
 ```
-firebase deploy --only firestore:rules --project <YOUR_PROJECT>
+firebase deploy --only firestore:rules,firestore:indexes --project <YOUR_PROJECT>
 ```
 
-The rules enforce:
-- Reads: any authenticated user
-- Writes: admin-only for staff, classes, subjects, fees, settings, etc.
-- Append-only audit logs (`fee_audit_logs`, `attendance_corrections`,
-  `mark_revisions`, `promotion_history`)
-- Students: admin-only create/update/delete (archive/restore via update)
+The rules are deny-by-default and role-based (see `FIREBASE_SETUP.md` for the
+full model):
+
+- Access requires a provisioned `users/{uid}` record created by an admin;
+  signing in alone grants nothing, and there is no self-provisioning.
+- Admins manage finance/payroll/settings/provisioning; teachers write only
+  their assigned classes' marks/attendance and cannot read finance or other
+  people's payroll; students/parents read only their linked records.
+- Audit/history collections are append-only for everyone, and writes are
+  field-validated (marks within range, positive amounts, size caps).
+
+**Before deploying rules to a live project:** bootstrap/provision
+`users/{uid}` records (FIREBASE_SETUP.md §1), rotate any demo accounts whose
+passwords were previously committed, and test the rules in the Firebase
+emulator. Deploying first and provisioning later locks everyone out.
 
 ## Option A — Firebase App Hosting (recommended for Firebase)
 
@@ -87,16 +96,13 @@ cp .env.example .env.local  # (create .env.local with real values)
 npm run dev            # http://localhost:3000
 ```
 
-## Seed data (optional)
+## Seed data (optional, demo projects only)
 
-To populate demo classes, students, staff, fees, etc., run:
-
-```
-node scripts/seed.mjs   # reads .env.local
-```
-
-Creates `admin@school.local` / `admin123!` and
-`teacher@school.local` / `teacher123!`.
+`scripts/seed.mjs` takes credentials from the environment (no defaults) and
+refuses to run against a production-looking project unless explicitly
+allowed. The seed admin must already exist in Firebase Auth with a
+provisioned Admin `users` record. See FIREBASE_SETUP.md §4 for the exact
+command and guards. Never seed demo data into a production project.
 
 ## Verification before deploy
 
@@ -109,10 +115,17 @@ npm test        # Vitest suite
 
 ## Security notes
 
-- The `/api/cloudinary/sign` route is rate-limited (30 req/min/IP) and CSRF
-  protected (double-submit cookie `csrf_token` + `X-CSRF-Token` header).
-- Security middleware adds `X-Content-Type-Options`, `X-Frame-Options: DENY`,
-  CSP, and HSTS (production).
+- The `/api/cloudinary/sign` route requires a Firebase ID token
+  (`Authorization: Bearer …`), verifies it with Google, and only signs
+  uploads for provisioned Admin/Teacher users into allowlisted folders.
+  It is rate-limited per IP and per user. There is no CSRF cookie: the
+  Authorization header is never attached cross-site by browsers.
+- Security middleware adds CSP (pinned Firebase/Cloudinary endpoints),
+  `X-Content-Type-Options`, `X-Frame-Options: DENY`, Referrer-Policy,
+  Permissions-Policy, COOP and HSTS (production).
+- Firestore rules are the real access control — UI hiding is not. See
+  FIREBASE_SETUP.md for provisioning, migration, App Check and the
+  credential-rotation checklist.
 - Do **not** hardcode credentials, API keys, or student data in the client
-  bundle. All secrets are server-side only (`CLOUDINARY_API_SECRET` is never
-  exposed to the browser).
+  bundle, and never store secrets (SMTP passwords, API secrets) in
+  Firestore. Server secrets (`CLOUDINARY_API_SECRET`) stay server-side only.

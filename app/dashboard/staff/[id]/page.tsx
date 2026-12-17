@@ -1,18 +1,19 @@
 "use client";
+import { Icon } from "@/components/ui/icon";
 
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { addLeave, deleteStaff, getStaff, listLeaves, updateStaff, uploadStaffPhoto } from "@/lib/data";
 import type { LeaveRequest, Staff } from "@/lib/data";
-import { useAuthEmail } from "@/components/dashboard/teacher-scope";
+import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 import { Field, GlassButton, GlassCard, Input, Modal, PhotoUpload, Select, StatusPill } from "@/components/ui";
 
 export default function StaffProfilePage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const email = useAuthEmail();
-  const isTeacher = email === "teacher@school.local";
+  const scope = useTeacherScope();
+  const isTeacher = scope.ready && scope.role === "Teacher";
   const [staff, setStaff] = useState<Staff | null>(null);
   const [leaves, setLeaves] = useState<LeaveRequest[]>([]);
   const [editing, setEditing] = useState(false);
@@ -112,7 +113,7 @@ export default function StaffProfilePage() {
     );
   }
 
-  const isOwn = isTeacher && staff.email === email;
+  const isOwn = isTeacher && staff.email?.toLowerCase() === scope.email?.toLowerCase();
 
   return (
     <div className="max-w-3xl space-y-6">
@@ -122,7 +123,7 @@ export default function StaffProfilePage() {
             href="/dashboard/staff"
             className="text-xs text-primary flex items-center gap-1 mb-1 hover:text-tertiary"
           >
-            <span className="material-symbols-outlined text-xs">arrow_back</span>
+            <Icon name="arrow_back" className="h-3.5 w-3.5" />
             Staff
           </Link>
           <div className="flex items-center gap-3">
@@ -149,19 +150,19 @@ export default function StaffProfilePage() {
         <div className="flex gap-2">
           {!editing && (isOwn || !isTeacher) && (
             <GlassButton variant="ghost" onClick={() => setLeaveModal(true)}>
-              <span className="material-symbols-outlined text-lg">event_busy</span>
+              <Icon name="event_busy" className="h-5 w-5" />
               Request Leave
             </GlassButton>
           )}
           {!editing && !isTeacher && (
             <GlassButton variant="ghost" onClick={() => setEditing(true)}>
-              <span className="material-symbols-outlined text-lg">edit</span>
+              <Icon name="edit" className="h-5 w-5" />
               Edit
             </GlassButton>
           )}
           {!isTeacher && (
             <GlassButton variant="danger" onClick={() => setConfirm(true)}>
-              <span className="material-symbols-outlined text-lg">delete</span>
+              <Icon name="delete" className="h-5 w-5" />
             </GlassButton>
           )}
         </div>
@@ -250,7 +251,7 @@ export default function StaffProfilePage() {
           </h2>
           {!editing && (isOwn || !isTeacher) && (
             <GlassButton variant="ghost" onClick={() => setLeaveModal(true)}>
-              <span className="material-symbols-outlined text-lg">add</span>
+              <Icon name="add" className="h-5 w-5" />
               Request Leave
             </GlassButton>
           )}
