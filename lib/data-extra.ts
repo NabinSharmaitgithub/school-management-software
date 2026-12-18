@@ -6,6 +6,7 @@ import { auth, db } from "@/lib/firebase";
 import { dispatchNotification, notifySafely } from "@/lib/notification-client";
 import type { DispatchSummary } from "@/lib/notification-client";
 import { normalizeAcademicYear, num, todayLocal } from "@/lib/utils";
+import type { LegalSettings } from "@/lib/legal";
 import { clean, col, getInvoice, getLateFee, hydrate, listStudents, listSubjects, occurrence, writeFeeAuditLog } from "./data-core";
 import type { Announcement, Assignment, AttendanceEntry, Book, Broadcast, BulkMarkEntry, Exam, ExamSession, FeeInvoice, FeeStructure, HostelFee, HostelRoom, LeaveRequest, Loan, Mark, MarkRevision, Payslip, Route, RouteAssignment, SchoolSettings, Staff, StaffAttendance, Student, Subject, TeacherRoles, Thread, ThreadMessage, TimetableEntry, UserRecord, UserRole, Vehicle, VehicleService } from "./data-core";
 
@@ -1126,6 +1127,24 @@ export async function getAdminSettings(): Promise<AdminSettingsConfig> {
 
 export async function saveAdminSettings(tab: string, data: Record<string, unknown>) {
   await setDoc(doc(db!, "settings", "admin_settings"), { [tab]: data }, { merge: true });
+}
+
+/**
+ * Legal-page details (settings/legal). Publicly readable so the public
+ * legal pages can show them signed-out; writes are admin-only in rules.
+ * Returns the raw stored values ({} when never saved) — merge over the
+ * bracketed fallbacks with mergeLegalSettings() from lib/legal.
+ */
+export async function getLegalSettings(): Promise<Partial<LegalSettings>> {
+  const snap = await getDoc(doc(db!, "settings", "legal"));
+  return snap.exists() ? (snap.data() as Partial<LegalSettings>) : {};
+}
+
+export async function saveLegalSettings(data: Partial<LegalSettings>) {
+  const lastUpdated = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kathmandu", day: "numeric", month: "long", year: "numeric",
+  }).format(new Date());
+  await setDoc(doc(db!, "settings", "legal"), { ...data, lastUpdated }, { merge: true });
 }
 
 /** List all books in the catalog, ordered by title. */
