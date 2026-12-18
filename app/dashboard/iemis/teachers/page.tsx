@@ -99,11 +99,11 @@ function Teachers() {
       </div>
 
       <Card className="space-y-3 p-5">
-        <h2 className="text-base font-bold text-on-surface">Validation</h2>
+        <h2 className="text-base font-bold tracking-tight text-on-surface">Validation</h2>
         <IssuesList issues={report.issues.filter((i) => i.section === "teachers")} />
       </Card>
       <Card className="space-y-3 p-5">
-        <h2 className="text-base font-bold text-on-surface">Missing fields</h2>
+        <h2 className="text-base font-bold tracking-tight text-on-surface">Missing fields</h2>
         <MissingList missing={teachers.missing} />
       </Card>
       <ImportPanel kind="staff" students={data.students} staff={data.staff} classes={data.classes}

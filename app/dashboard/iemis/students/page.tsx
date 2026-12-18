@@ -55,7 +55,7 @@ function Students() {
       </div>
 
       <Card className="space-y-3 p-5">
-        <h2 className="text-base font-bold text-on-surface">
+        <h2 className="text-base font-bold tracking-tight text-on-surface">
           Enrolment by grade, section and gender
         </h2>
         <DataTable
@@ -111,7 +111,7 @@ function Students() {
       </div>
 
       <Card className="space-y-3 p-5">
-        <h2 className="text-base font-bold text-on-surface">
+        <h2 className="text-base font-bold tracking-tight text-on-surface">
           Year-end status transitions (Flash II)
         </h2>
         <p className="text-sm text-muted">
@@ -146,7 +146,7 @@ function Students() {
       </Card>
 
       <Card className="space-y-3 p-5">
-        <h2 className="text-base font-bold text-on-surface">Missing fields</h2>
+        <h2 className="text-base font-bold tracking-tight text-on-surface">Missing fields</h2>
         <MissingList missing={enrolment.missing} />
       </Card>
 

@@ -254,7 +254,7 @@ export default function LibraryPage() {
     <div className="space-y-6">
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">Library</h1>
+          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Library</h1>
           <p className="text-sm text-on-surface/60">
             {loading ? "Loading…" : `${books.length} titles · ${activeLoanList.length} books on loan`}
           </p>
@@ -300,7 +300,7 @@ export default function LibraryPage() {
             <GlassCard className="p-4 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
-                  <h2 className="text-base font-semibold">Library Catalog</h2>
+                  <h2 className="text-base font-bold tracking-tight text-on-surface">Library Catalog</h2>
                   <p className="text-xs text-on-surface/60">
                     Manage and browse the school&apos;s collection.
                   </p>
