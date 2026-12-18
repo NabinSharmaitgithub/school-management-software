@@ -75,7 +75,7 @@ export default function NewStaffPage() {
             <Icon name="arrow_back" className="h-3.5 w-3.5" />
             Staff
           </Link>
-          <h1 className="text-xl font-semibold">Add Staff Member</h1>
+          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Add Staff Member</h1>
         </div>
       </header>
 
