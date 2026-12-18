@@ -13,6 +13,8 @@ import { listClasses, listStudents } from "@/lib/data";
 import type { Class, Student } from "@/lib/data";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 import { Alert, Button, Card, EmptyState, Input, PageHeader, Skeleton } from "@/components/ui";
+import { ExportCsvButton } from "@/components/export-csv-button";
+import { guardianCsv } from "@/lib/csv-export";
 
 type GuardianRow = {
   key: string;
@@ -125,6 +127,7 @@ export default function GuardiansPage() {
       <PageHeader
         title="Guardians"
         description="Guardian contacts from student records. Edit a student's record to correct a guardian name or phone number."
+        actions={<ExportCsvButton filename="guardians.csv" {...guardianCsv(rows.map((r) => ({ name: r.name, relation: r.relation, studentName: r.student.name, className: r.classLabel, phone: r.phone, email: r.email })))} />}
       />
       {error ? (
         <Card className="space-y-3 p-6">

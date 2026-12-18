@@ -28,6 +28,8 @@ import type { Class, Student, FeeInvoice, Discount, LateFee } from "@/lib/data";
 import { auth } from "@/lib/firebase";
 import { Field, GlassButton, GlassCard, Input, Modal, Select, Alert, Skeleton, Toast } from "@/components/ui";
 import PayrollSection from "@/components/payroll/PayrollSection";
+import { ExportCsvButton } from "@/components/export-csv-button";
+import { invoiceCsv, paymentCsv } from "@/lib/csv-export";
 import { invoiceTotals, monthLabel, monthOptions, pdfMoney, safeFilenamePart, todayLocal } from "@/lib/utils";
 
 type Payment = { id: string; student_id: string; description: string; amount: number; date: string; method: string };
@@ -331,10 +333,13 @@ export default function FinancePage() {
             </p>
           </div>
           {tab === "collections" && (
-            <GlassButton onClick={() => setAddOpen(true)}>
+            <div className="flex flex-wrap gap-2">
+              <ExportCsvButton filename="fee-collections.csv" {...paymentCsv(payments as unknown as Record<string, unknown>[], (pay) => students[String(pay.student_id)] ?? String(pay.student_id ?? ""))} />
+              <GlassButton onClick={() => setAddOpen(true)}>
               <Icon name="add" className="h-5 w-5" />
               Record Payment
-            </GlassButton>
+              </GlassButton>
+            </div>
           )}
           {tab === "fees" && (
             <div className="flex gap-2">
@@ -477,6 +482,10 @@ export default function FinancePage() {
                 No invoices for {monthLabel(invMonth)}. Click “Generate Invoices” to create them.
               </p>
             ) : (
+              <div>
+                <div className="mb-3 flex justify-end">
+                  <ExportCsvButton filename={`invoices-${invMonth}.csv`} {...invoiceCsv(rows as unknown as Record<string, unknown>[])} />
+                </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm min-w-[680px]">
                   <thead>
@@ -542,6 +551,7 @@ export default function FinancePage() {
                     </tr>
                   </tfoot>
                 </table>
+              </div>
               </div>
             );
           })()}
