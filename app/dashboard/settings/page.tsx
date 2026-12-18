@@ -375,7 +375,7 @@ export default function SettingsPage() {
             <Card className="p-4 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
-                  <h2 className="text-base font-semibold">Fee Structure Configuration</h2>
+                  <h2 className="text-base font-bold tracking-tight text-on-surface">Fee Structure Configuration</h2>
                   <p className="text-xs text-on-surface/60">
                     Manage and assign fee templates across academic grades.
                   </p>
@@ -462,7 +462,7 @@ export default function SettingsPage() {
 
             <Card className="p-4 sm:p-6">
               <div className="mb-4">
-                <h2 className="text-base font-semibold">Portal Access</h2>
+                <h2 className="text-base font-bold tracking-tight text-on-surface">Portal Access</h2>
                 <p className="text-xs text-on-surface/60">
                   Link a login (Student/Parent) to one or more children so they can view fee statements on &ldquo;My Fees&rdquo;. Use × on a chip to unlink.
                 </p>
