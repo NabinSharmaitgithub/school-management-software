@@ -14,6 +14,8 @@ import {
 import type { Class, Student, Staff, Payment, AttendanceEntry, Mark, FeeStructure } from "@/lib/data";
 import { Alert, GlassButton, GlassCard, Select, Skeleton } from "@/components/ui";
 import { attendancePct, cappedPct, gradeFor, GRADE_BANDS, num, parseAcademicYearStart, todayLocal } from "@/lib/utils";
+import { ExportCsvButton } from "@/components/export-csv-button";
+import { analyticsCsv } from "@/lib/csv-export";
 
 const CURR = (n: number) => `रु${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 
@@ -208,6 +210,7 @@ export default function AnalyticsPage() {
               <option key={y}>{y}</option>
             ))}
           </Select>
+          <ExportCsvButton filename={`analytics-${year}.csv`} {...analyticsCsv([["Year", year], ["Term", term], ["Total Students", stats.totalStudents], ["Total Staff", stats.totalStaff], ["Fee Collection %", stats.feeRate], ["Attendance %", stats.attRate ?? ""], ["Revenue (NPR)", stats.revenue], ["Budget (NPR)", stats.budget], ["Average Score %", excel], ...enrollment.map((e) => [`Enrolment ${e.label}`, e.count] as [string, unknown])], gradeDist.map((g) => ({ grade: g.band, count: g.count })))} />
           <Select className="!w-auto" value={term} onChange={(e) => setTerm(e.target.value)}>
             <option>All Terms</option>
             {terms.map((t) => (

@@ -115,7 +115,8 @@ export default function AdminSettingsPage() {
 
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get("tab");
-    if (t && (TABS as readonly string[]).includes(t)) setTab(t as Tab);
+    const match = t ? TABS.find((x) => x.toLowerCase() === t.toLowerCase()) : undefined;
+    if (match) setTab(match);
   }, []);
 
   const filteredUsers = useMemo(() => {
