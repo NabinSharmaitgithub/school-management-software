@@ -22,6 +22,7 @@ import {
   Skeleton,
   StatusPill,
   Tabs,
+  useHydrated,
 } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { todayLocal } from "@/lib/utils";
@@ -30,6 +31,7 @@ type Style = "Modern" | "Classic";
 type Mode = "single" | "sheet";
 
 export default function IdCardsPage() {
+  const hydrated = useHydrated();
   const [classes, setClasses] = useState<Class[]>([]);
   const [students, setStudents] = useState<Student[]>([]);
   const [settings, setSettings] = useState<SchoolSettings | null>(null);
@@ -102,7 +104,7 @@ export default function IdCardsPage() {
         title="ID Card Generator"
         description="Student identity cards at credit-card size (85.6 × 53.98 mm), single or as a printable class sheet."
         actions={
-          <Button onClick={() => window.print()} disabled={mode === "single" ? !student : sheetStudents.length === 0} title={mode === "single" && !student ? "Select a student first" : mode === "sheet" && sheetStudents.length === 0 ? "No students in this class" : undefined}>
+          <Button onClick={() => window.print()} disabled={!hydrated || (mode === "single" ? !student : sheetStudents.length === 0)} title={mode === "single" && !student ? "Select a student first" : mode === "sheet" && sheetStudents.length === 0 ? "No students in this class" : undefined}>
             <Printer className="h-4 w-4" aria-hidden="true" />
             {mode === "sheet" ? `Print sheet (${sheetStudents.length})` : "Print card"}
           </Button>

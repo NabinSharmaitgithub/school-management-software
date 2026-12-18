@@ -5,7 +5,9 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { getInvoiceHydrated, getSchoolSettings } from "@/lib/data";
-import { invoiceBalance } from "@/lib/utils";
+import { invoiceBalance, pdfMoney, safeFilenamePart } from "@/lib/utils";
+import { jsPDF } from "jspdf";
+import autoTable from "jspdf-autotable";
 import type { FeeInvoice, SchoolSettings } from "@/lib/data";
 import { GlassButton, Skeleton, StatusPill } from "@/components/ui";
 
@@ -52,6 +54,31 @@ export default function InvoicePage({ params }: { params: { id: string } }) {
 
   const cur = (n: number) => `रु${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 
+  function downloadPdf() {
+    if (!inv || !school) return;
+    const doc = new jsPDF();
+    doc.setFontSize(16);
+    doc.text(school.school_name || "School", 14, 18);
+    doc.setFontSize(11);
+    doc.text(`Fee Invoice / Receipt #${inv.id}`, 14, 27);
+    doc.text(`Student: ${inv.student_name}  Class: ${inv.class_name}`, 14, 34);
+    doc.text(`Period: ${monthLabel(inv.month)}  Due: ${inv.due_date}  Status: ${inv.status}`, 14, 41);
+    autoTable(doc, {
+      startY: 48,
+      head: [["Fee Item", "Amount"]],
+      body: [
+        ...inv.fee_items.map((f) => [f.name, pdfMoney(f.amount)]),
+        ["Sub-total", pdfMoney(inv.total)],
+        ...(inv.discount > 0 ? [["Discount", `-${pdfMoney(inv.discount)}`]] : []),
+        ...(inv.late_fee > 0 ? [["Late Fee", `+${pdfMoney(inv.late_fee)}`]] : []),
+        ["Payable", pdfMoney(inv.payable)],
+        ["Paid", pdfMoney(inv.paid)],
+        ["Balance Due", pdfMoney(invoiceBalance(inv))],
+      ],
+    });
+    doc.save(`invoice-${safeFilenamePart(inv.student_name, "student").toLowerCase()}-${safeFilenamePart(inv.month, "month")}.pdf`);
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between no-print">
@@ -59,10 +86,16 @@ export default function InvoicePage({ params }: { params: { id: string } }) {
           <Icon name="arrow_back" className="h-5 w-5" />
           Back
         </button>
-        <GlassButton onClick={() => window.print()} disabled={state !== "ready" || !inv} title={state !== "ready" || !inv ? "Invoice has not loaded yet" : undefined}>
-          <Icon name="print" className="h-5 w-5" />
-          Print Invoice
-        </GlassButton>
+        <div className="flex gap-2">
+          <GlassButton variant="ghost" onClick={downloadPdf} disabled={state !== "ready" || !inv} title={state !== "ready" || !inv ? "Invoice has not loaded yet" : undefined}>
+            <Icon name="download" className="h-5 w-5" />
+            Download PDF
+          </GlassButton>
+          <GlassButton onClick={() => window.print()} disabled={state !== "ready" || !inv} title={state !== "ready" || !inv ? "Invoice has not loaded yet" : undefined}>
+            <Icon name="print" className="h-5 w-5" />
+            Print Receipt
+          </GlassButton>
+        </div>
       </div>
 
       {state === "loading" ? (

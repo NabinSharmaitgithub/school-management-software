@@ -15,6 +15,8 @@ import {
   updateMarkWithRevision,
 } from "@/lib/data";
 import { auth } from "@/lib/firebase";
+import { ExportCsvButton } from "@/components/export-csv-button";
+import { marksCsv } from "@/lib/csv-export";
 import { Field, GlassButton, GlassCard, Input, Modal, Select, Skeleton, StatusPill, Alert } from "@/components/ui";
 import { gradeFor, num } from "@/lib/utils";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
@@ -233,7 +235,8 @@ export default function MarksPage() {
           <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Marks & Gradebook</h1>
           <p className="text-sm text-on-surface/60">{marks.length} entries recorded</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <ExportCsvButton filename="results-marks.csv" {...marksCsv(marks.map((m) => ({ ...m, student_name: students[m.student_id] ?? m.student_id, subject_name: subjects[m.subject_id] ?? m.subject_id, class_name: classes.find((c) => c.id === (m.class_id ?? studentClass[m.student_id])) ? `${classes.find((c) => c.id === (m.class_id ?? studentClass[m.student_id]))!.name} ${classes.find((c) => c.id === (m.class_id ?? studentClass[m.student_id]))!.section}` : "" })) as unknown as Record<string, unknown>[])} />
           <Link
             href="/dashboard/marks/bulk"
             className="glass-btn-ghost inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium"
