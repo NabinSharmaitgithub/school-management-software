@@ -895,6 +895,11 @@ export async function uploadStudentPhoto(file: File): Promise<string> {
 }
 
 /** Upload a staff profile photo and return its URL (caller stores it on the doc). */
+/** Upload a student document/photo (image or PDF) and return its URL. */
+export async function uploadStudentDocument(file: File): Promise<string> {
+  return uploadToCloudinary(file, "students");
+}
+
 export async function uploadStaffPhoto(file: File): Promise<string> {
   return uploadToCloudinary(file, "photos/staff");
 }
