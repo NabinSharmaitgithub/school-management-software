@@ -137,7 +137,7 @@ export default function StaffPage() {
     <div className="space-y-6">
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">Staff</h1>
+          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Staff</h1>
           <p className="text-sm text-on-surface/60">
             {loading ? "Loading…" : tab === "directory" ? `${filtered.length} staff members` : tab === "leaves" ? `${pending} pending leave requests` : "Mark staff attendance"}
           </p>
