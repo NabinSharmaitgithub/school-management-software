@@ -14,6 +14,8 @@ import {
   localDateString,
   monthOptions,
   normalizeAcademicYear,
+  pdfMoney,
+  safeFilenamePart,
   shiftMonth,
 } from "./utils";
 
@@ -209,5 +211,24 @@ describe("bulk marks switch logic", () => {
     expect(detectCsvColumns(["Roll No", "Name", "Marks Obtained", "Practical", "Remarks"]))
       .toEqual({ roll: 0, name: 1, marks: 2, practical: 3, remarks: 4 });
     expect(detectCsvColumns(["Student", "Score"]).marks).toBe(1);
+  });
+});
+
+describe("export filename + PDF money helpers", () => {
+  it("strips path separators and illegal filename chars", () => {
+    expect(safeFilenamePart("A/B\\C:D*E?F\"G<H>I|J")).toBe("A-B-C-D-E-F-G-H-I-J");
+    expect(safeFilenamePart("  Ram  Bahadur ")).toBe("Ram-Bahadur");
+    expect(safeFilenamePart("2083/84")).toBe("2083-84");
+  });
+  it("keeps Nepali unicode, falls back when empty", () => {
+    expect(safeFilenamePart("राम बहादुर")).toBe("राम-बहादुर");
+    expect(safeFilenamePart("", "student")).toBe("student");
+    expect(safeFilenamePart("///", "student")).toBe("student");
+    expect(safeFilenamePart(null)).toBe("file");
+  });
+  it("pdfMoney is ASCII-only (jsPDF helvetica has no Devanagari)", () => {
+    expect(pdfMoney(1500)).toBe("Rs. 1,500");
+    expect(pdfMoney(0)).toBe("Rs. 0");
+    expect(/^[\x00-\x7F]*$/.test(pdfMoney(123456))).toBe(true);
   });
 });

@@ -447,7 +447,7 @@ export default function PayrollSection() {
       </Modal>
 
       {preview && (
-        <div className="print-doc hidden print:block max-w-2xl mx-auto bg-white text-black p-8">
+        <div className="print-doc payslip-print hidden print:block max-w-2xl mx-auto bg-white text-black p-8">
           <h2 className="text-xl font-bold">{settings?.school_name || "School"}</h2>
           <p className="text-sm">Salary Statement · {monthLabel(preview.month)}</p>
           <table className="w-full text-sm mt-6">

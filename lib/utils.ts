@@ -370,3 +370,20 @@ export function gradeFromBands(pct: number, bands: { grade: string; min: number;
   const band = bands.find((b) => pct >= b.min) ?? bands[bands.length - 1];
   return { grade: band.grade, gpa: band.gpa };
 }
+
+/** Filename-safe fragment: strips path separators/illegal chars, collapses
+ *  whitespace to dashes. Keeps unicode letters (Nepali names stay readable). */
+export function safeFilenamePart(value: string | null | undefined, fallback = "file"): string {
+  const cleaned = (value ?? "")
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "-")
+    .replace(/\s+/g, "-")
+    .replace(/-{2,}/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return cleaned || fallback;
+}
+
+/** Money for jsPDF built-in fonts (helvetica has no Devanagari glyphs, so
+ *  the UI's रु renders as garbage in PDFs — use ASCII "Rs." there). */
+export function pdfMoney(n: number): string {
+  return `Rs. ${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+}
