@@ -437,10 +437,15 @@ export default function PayrollSection() {
                   </GlassButton>
                 )}
               </div>
-              <GlassButton variant="ghost" onClick={() => window.print()}>
-                <Icon name="print" className="h-5 w-5" />
-                Print
-              </GlassButton>
+              <div className="flex gap-2">
+                <GlassButton variant="ghost" onClick={() => window.print()}>
+                  <Icon name="print" className="h-5 w-5" />
+                  Print
+                </GlassButton>
+                <GlassButton variant="ghost" onClick={() => setPreview(null)}>
+                  Close
+                </GlassButton>
+              </div>
             </div>
           </div>
         )}
