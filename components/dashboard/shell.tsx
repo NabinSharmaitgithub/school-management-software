@@ -6,11 +6,12 @@ import { usePathname, useRouter } from "next/navigation";
 import { onAuthStateChanged, signOut } from "firebase/auth";
 import {
   ChevronDown,
+  ChevronRight,
   GraduationCap,
+  Headset,
+  Landmark,
   LogOut,
   Menu,
-  PanelLeftClose,
-  PanelLeftOpen,
   Search,
   ShieldAlert,
   X,
@@ -44,6 +45,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const [role, setRole] = useState<NavRole>(null);
   const [studentIds, setStudentIds] = useState<string[]>([]);
   const [schoolName, setSchoolName] = useState("Academix");
+  const [schoolAddress, setSchoolAddress] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
@@ -84,6 +86,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       getSchoolSettings()
         .then((s) => {
           if (s.school_name?.trim()) setSchoolName(s.school_name.trim());
+          if (s.school_address?.trim()) setSchoolAddress(s.school_address.trim());
         })
         .catch(() => {});
       getLegalSettings()
@@ -146,16 +149,26 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           collapsed && !mobile && "justify-center px-2"
         )}
       >
-        <span className="btn-gradient grid h-11 w-11 shrink-0 place-items-center rounded-2xl">
+        <span className="btn-gradient grid h-10 w-10 shrink-0 place-items-center rounded-[10px]">
           <GraduationCap className="h-6 w-6" aria-hidden="true" />
         </span>
         {(!collapsed || mobile) && (
-          <span className="min-w-0">
-            <span className="block truncate font-bold leading-tight text-on-surface">Academix</span>
-            <span className="block truncate text-xs text-muted" title={schoolName}>
-              {schoolName}
-            </span>
-          </span>
+          <span className="min-w-0 flex-1 truncate text-[17px] font-bold tracking-tight text-on-surface">Academix</span>
+        )}
+        {!mobile && (
+          <button
+            type="button"
+            onClick={() => {
+              const value = !collapsed;
+              setCollapsed(value);
+              localStorage.setItem(COLLAPSE_KEY, String(value));
+            }}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            aria-expanded={!collapsed}
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-muted hover:text-on-surface"
+          >
+            <ChevronRight className={cn("h-4 w-4 transition-transform", !collapsed && "rotate-180")} aria-hidden="true" />
+          </button>
         )}
         {mobile && (
           <button
@@ -170,11 +183,17 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       </div>
 
       {(!collapsed || mobile) && (
-        <div className="glass-inset mx-3 mb-2 px-3.5 py-2.5">
-          <p className="truncate text-sm font-semibold text-on-surface" title={schoolName}>
-            {schoolName}
-          </p>
-          <p className="text-xs text-muted">School workspace</p>
+        <div className="mx-3 mb-3 flex items-center gap-2.5 border-y border-border px-1 py-3">
+          <Landmark className="h-5 w-5 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden="true" />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[13px] font-semibold leading-snug text-on-surface" title={schoolName}>
+              {schoolName}
+            </span>
+            <span className="block truncate text-xs text-muted">
+              {schoolAddress || "School workspace"}
+            </span>
+          </span>
+          <ChevronRight className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
         </div>
       )}
 
@@ -199,7 +218,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                       return next;
                     })
                   }
-                  className="flex min-h-9 w-full items-center justify-between rounded-full px-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted hover:text-on-surface"
+                  className="flex min-h-8 w-full items-center justify-between rounded-lg px-2.5 pt-2 text-xs font-medium text-muted hover:text-on-surface"
                 >
                   {group}
                   <ChevronDown
@@ -221,14 +240,14 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                       aria-current={active ? "page" : undefined}
                       title={collapsed && !mobile ? item.label : undefined}
                       className={cn(
-                        "flex min-h-11 items-center gap-3 rounded-full px-3.5 py-2 text-sm transition-colors",
+                        "flex min-h-10 items-center gap-3 rounded-[10px] px-3 py-[9px] text-[14.5px] transition-colors",
                         collapsed && !mobile && "justify-center px-0",
                         active
                           ? "btn-gradient font-semibold"
-                          : "text-on-surface-v2 hover:bg-surface/70 hover:text-on-surface dark:hover:bg-white/10"
+                          : "text-on-surface-v2 hover:bg-surface-muted hover:text-on-surface"
                       )}
                     >
-                      <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
+                      <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
                       {(!collapsed || mobile) && <span className="truncate">{item.label}</span>}
                     </Link>
                   );
@@ -238,10 +257,23 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         })}
       </nav>
 
-      <div className="p-3 pt-1">
+      <div className="space-y-2 p-3 pt-1">
+        {(!collapsed || mobile) && (
+          <Link
+            href="/dashboard/help"
+            className="flex items-center gap-3 rounded-xl bg-teal-50 px-3.5 py-3 transition-colors hover:bg-teal-100 dark:bg-teal-950/60 dark:hover:bg-teal-950"
+          >
+            <Headset className="h-6 w-6 shrink-0 text-teal-800 dark:text-teal-300" aria-hidden="true" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold text-teal-900 dark:text-teal-100">Need help?</span>
+              <span className="block text-xs text-teal-800/80 dark:text-teal-200/80">Visit Help Center</span>
+            </span>
+            <ChevronRight className="h-4 w-4 shrink-0 text-teal-800 dark:text-teal-300" aria-hidden="true" />
+          </Link>
+        )}
         <div
           className={cn(
-            "glass-inset flex items-center gap-3 !rounded-full px-2.5 py-1.5",
+            "flex items-center gap-3 rounded-xl px-2 py-1.5",
             collapsed && !mobile && "flex-col justify-center px-0"
           )}
         >
@@ -251,7 +283,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               <span className="block truncate text-sm font-semibold capitalize text-on-surface">
                 {displayName}
               </span>
-              <span className="block truncate text-xs text-muted">{role ?? "No role"}</span>
+              <span className="block truncate text-xs text-muted">{role === "Admin" ? "Administrator" : role ?? "No role"}</span>
             </span>
           )}
           <button
@@ -273,11 +305,11 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       {/* Desktop sidebar */}
       <aside
         className={cn(
-          "no-print sticky top-0 hidden h-dvh shrink-0 py-4 pl-4 transition-[width] md:block",
-          collapsed ? "w-[104px]" : "w-[288px]"
+          "no-print sticky top-0 hidden h-dvh shrink-0 transition-[width] md:block",
+          collapsed ? "w-[88px]" : "w-[264px]"
         )}
       >
-        <div className="glass-card h-full overflow-hidden !rounded-[2rem]">
+        <div className="h-full overflow-hidden border-r border-border bg-surface">
           {sidebar(false)}
         </div>
       </aside>
@@ -290,7 +322,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
             onClick={() => setMobileOpen(false)}
             aria-hidden="true"
           />
-          <aside className="glass-card absolute inset-y-3 left-3 w-[84vw] max-w-xs overflow-hidden !rounded-[2rem] shadow-lg">
+          <aside className="absolute inset-y-0 left-0 w-[84vw] max-w-xs overflow-hidden bg-surface shadow-lg">
             {sidebar(true)}
           </aside>
         </div>
@@ -298,7 +330,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Topbar */}
-        <header className="glass-card no-print sticky top-3 z-40 mx-3 mt-3 flex min-h-16 items-center gap-2 !rounded-full px-3 py-2 sm:mx-5 sm:gap-3 sm:px-4">
+        <header className="no-print sticky top-0 z-40 flex min-h-16 items-center gap-2 border-b border-border bg-surface/95 px-3 py-2 backdrop-blur sm:gap-3 sm:px-6">
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
@@ -308,27 +340,22 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           >
             <Menu className="h-5 w-5" aria-hidden="true" />
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              const value = !collapsed;
-              setCollapsed(value);
-              localStorage.setItem(COLLAPSE_KEY, String(value));
-            }}
-            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            aria-expanded={!collapsed}
-            className="hidden h-11 w-11 shrink-0 place-items-center rounded-full text-on-surface-v2 hover:bg-surface-muted md:grid"
-          >
-            {collapsed ? (
-              <PanelLeftOpen className="h-5 w-5" aria-hidden="true" />
-            ) : (
-              <PanelLeftClose className="h-5 w-5" aria-hidden="true" />
-            )}
-          </button>
           <QuickSearch items={items} />
           <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
             <ThemeToggle />
             <NotificationBell canBroadcast={role === "Admin"} studentIds={studentIds} />
+            <Link
+              href="/dashboard/my-account"
+              className="flex min-h-11 items-center gap-2.5 rounded-xl px-1.5 py-1 transition-colors hover:bg-surface-muted"
+              aria-label="My account"
+            >
+              <Avatar name={displayName} className="h-10 w-10" />
+              <span className="hidden min-w-0 text-left lg:block">
+                <span className="block max-w-36 truncate text-sm font-semibold capitalize leading-tight text-on-surface">{displayName}</span>
+                <span className="block text-xs leading-tight text-muted">{role ?? "No role"}</span>
+              </span>
+              <ChevronDown className="hidden h-4 w-4 shrink-0 text-muted lg:block" aria-hidden="true" />
+            </Link>
           </div>
         </header>
 
@@ -427,7 +454,7 @@ function QuickSearch({ items }: { items: NavItem[] }) {
   }
 
   return (
-    <div ref={boxRef} className="relative min-w-0 flex-1 max-w-md">
+    <div ref={boxRef} className="relative min-w-0 flex-1 max-w-xl">
       <Search
         className="pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-muted"
         aria-hidden="true"
@@ -460,8 +487,8 @@ function QuickSearch({ items }: { items: NavItem[] }) {
             setOpen(false);
           }
         }}
-        placeholder="Search pages…"
-        className="glass-inset min-h-11 w-full !rounded-full py-2.5 pl-10 pr-14 text-sm text-on-surface placeholder:text-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/40"
+        placeholder="Search…"
+        className="min-h-11 w-full rounded-[10px] border border-border bg-surface-muted py-2.5 pl-10 pr-14 text-sm text-on-surface placeholder:text-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/40"
       />
       <kbd
         aria-hidden="true"

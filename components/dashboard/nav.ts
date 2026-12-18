@@ -61,20 +61,20 @@ export const NAV_ITEMS: NavItem[] = [
   { label: "My Attendance", icon: CalendarCheck, href: "/dashboard/my-attendance", group: "Overview", roles: TEACHER },
 
   { label: "Students", icon: GraduationCap, href: "/dashboard/students", group: "People", roles: ADMIN_TEACHER },
-  { label: "Staff", icon: ClipboardList, href: "/dashboard/staff", group: "People", roles: ADMIN_TEACHER },
+  { label: "Teachers & Staff", icon: ClipboardList, href: "/dashboard/staff", group: "People", roles: ADMIN_TEACHER },
   { label: "Guardians", icon: HeartHandshake, href: "/dashboard/guardians", group: "People", roles: ADMIN_TEACHER },
   { label: "Assign Teachers", icon: UserCog, href: "/dashboard/assignments", group: "People", roles: ADMIN },
 
-  { label: "Academics", icon: BookOpen, href: "/dashboard/academics", group: "Academics", roles: ADMIN },
-  { label: "Attendance", icon: CalendarCheck, href: "/dashboard/attendance", group: "Academics", roles: ADMIN_TEACHER },
-  { label: "Attendance Reports", icon: BarChart3, href: "/dashboard/attendance-reports", group: "Academics", roles: ADMIN_TEACHER },
-  { label: "Marks", icon: NotebookPen, href: "/dashboard/marks", group: "Academics", roles: ADMIN_TEACHER },
-  { label: "Exam Schedules", icon: CalendarClock, href: "/dashboard/exam-schedules", group: "Academics", roles: ADMIN },
+  { label: "Classes & Subjects", icon: BookOpen, href: "/dashboard/academics", group: "Academics", roles: ADMIN },
+  { label: "Attendance", icon: CalendarCheck, href: "/dashboard/attendance", group: "Operations", roles: ADMIN_TEACHER },
+  { label: "Attendance Reports", icon: BarChart3, href: "/dashboard/attendance-reports", group: "Operations", roles: ADMIN_TEACHER },
+  { label: "Results", icon: NotebookPen, href: "/dashboard/marks", group: "Academics", roles: ADMIN_TEACHER },
+  { label: "Exams", icon: CalendarClock, href: "/dashboard/exam-schedules", group: "Academics", roles: ADMIN },
   { label: "Timetable", icon: CalendarDays, href: "/dashboard/timetable", group: "Academics", roles: ADMIN },
   { label: "Report Cards", icon: FileText, href: "/dashboard/report-cards", group: "Academics", roles: ADMIN_TEACHER },
   { label: "Promotion", icon: TrendingUp, href: "/dashboard/promotion", group: "Academics", roles: ADMIN_TEACHER },
 
-  { label: "Finance", icon: Wallet, href: "/dashboard/finance", group: "Finance", roles: ADMIN },
+  { label: "Fee Management", icon: Wallet, href: "/dashboard/finance", group: "Finance", roles: ADMIN },
   { label: "My Fees", icon: ReceiptText, href: "/dashboard/my-fees", group: "Finance", roles: FAMILY },
 
   { label: "Communications", icon: Megaphone, href: "/dashboard/communications", group: "Operations", roles: ADMIN_TEACHER },
@@ -83,15 +83,15 @@ export const NAV_ITEMS: NavItem[] = [
   { label: "Transport", icon: Bus, href: "/dashboard/transport", group: "Operations", roles: ADMIN },
   { label: "Hostel", icon: Building2, href: "/dashboard/hostel", group: "Operations", roles: ADMIN },
 
-  { label: "Documents", icon: FolderOpen, href: "/dashboard/documents", group: "Documents", roles: ADMIN_TEACHER },
+  { label: "Reports & Files", icon: FolderOpen, href: "/dashboard/documents", group: "Documents", roles: ADMIN_TEACHER },
   { label: "ID Cards", icon: IdCard, href: "/dashboard/id-cards", group: "Documents", roles: ADMIN_TEACHER },
 
   { label: "Analytics", icon: ClipboardCheck, href: "/dashboard/analytics", group: "System", roles: ADMIN },
   { label: "IEMIS (CEHRD)", icon: Landmark, href: "/dashboard/iemis", group: "System", roles: ADMIN },
   { label: "Settings", icon: Settings, href: "/dashboard/settings", group: "System", roles: ADMIN },
-  { label: "Admin Settings", icon: ShieldCheck, href: "/dashboard/admin-settings", group: "System", roles: ADMIN },
+  { label: "Users & Roles", icon: ShieldCheck, href: "/dashboard/admin-settings", group: "System", roles: ADMIN },
   { label: "My Account", icon: User, href: "/dashboard/my-account", group: "System", roles: EVERYONE },
-  { label: "Help", icon: LifeBuoy, href: "/dashboard/help", group: "System", roles: EVERYONE },
+  { label: "Help & Support", icon: LifeBuoy, href: "/dashboard/help", group: "System", roles: EVERYONE },
 ];
 
 export const NAV_GROUP_ORDER = [

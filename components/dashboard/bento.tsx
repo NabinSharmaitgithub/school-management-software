@@ -70,7 +70,7 @@ export function CardHeading({
   return (
     <div className="flex items-start justify-between gap-3">
       <div className="min-w-0">
-        <h2 className="font-semibold tracking-tight text-on-surface">{title}</h2>
+        <h2 className="text-base font-semibold tracking-tight text-on-surface">{title}</h2>
         {sub && <p className="mt-0.5 text-xs text-muted">{sub}</p>}
       </div>
       {href && (
@@ -121,13 +121,13 @@ export function BentoStat({
   return (
     <BentoCard className={cn("flex flex-col overflow-hidden", className)}>
       <span
-        className={cn("grid h-11 w-11 place-items-center rounded-2xl", TONES[tone])}
+        className={cn("grid h-11 w-11 place-items-center rounded-xl border border-border/60", TONES[tone])}
         aria-hidden="true"
       >
         <Icon className="h-5 w-5" />
       </span>
-      <p className="mt-4 text-sm font-medium text-muted">{label}</p>
-      <p className="mt-1 break-words text-4xl font-bold leading-tight tracking-tight text-on-surface">{value}</p>
+      <p className="mt-4 text-sm font-semibold text-on-surface">{label}</p>
+      <p className="mt-1 break-words text-[32px] font-bold leading-tight tracking-tight text-on-surface">{value}</p>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {chip && (
           <span
@@ -290,6 +290,57 @@ export function AreaChart({
   );
 }
 
+/** Teal bar chart (fee collection, last 7 days) — reference redesign. */
+export function BarChart({
+  bars,
+  format,
+}: {
+  bars: { label: string; amount: number }[];
+  format: (n: number) => string;
+}) {
+  const W = 560;
+  const H = 220;
+  const plotH = H - 44;
+  const max = Math.max(...bars.map((b) => b.amount), 1);
+  const slot = W / bars.length;
+  const barW = Math.min(44, slot * 0.55);
+  const ticks = [0, 0.25, 0.5, 0.75, 1];
+  return (
+    <svg
+      viewBox={`0 0 ${W} ${H}`}
+      className="h-56 w-full"
+      role="img"
+      aria-label={`Fee collection, last 7 days: ${bars.map((b) => `${b.label} ${format(b.amount)}`).join(", ")}`}
+    >
+      {ticks.map((f) => (
+        <g key={f}>
+          <line x1="44" x2={W - 6} y1={plotH - f * (plotH - 24)} y2={plotH - f * (plotH - 24)} className="stroke-border" strokeDasharray={f === 0 ? undefined : "3 5"} />
+          <text x="38" y={plotH - f * (plotH - 24) + 4} textAnchor="end" className="fill-muted text-[11px]">
+            {f === 0 ? "0" : format(max * f).replace("NPR ", "")}
+          </text>
+        </g>
+      ))}
+      {bars.map((b, i) => {
+        const h = Math.max(2, (b.amount / max) * (plotH - 24));
+        const x = 44 + i * ((W - 50) / bars.length) + ((W - 50) / bars.length - barW) / 2;
+        return (
+          <g key={b.label + i}>
+            <rect x={x} y={plotH - h} width={barW} height={h} rx="5" fill={i === bars.length - 1 ? "#0f766e" : "#14919b"} opacity={b.amount ? 1 : 0.25} />
+            {b.amount > 0 && (
+              <text x={x + barW / 2} y={plotH - h - 6} textAnchor="middle" className="fill-on-surface text-[11px] font-semibold">
+                {format(b.amount).replace("NPR ", "")}
+              </text>
+            )}
+            <text x={x + barW / 2} y={H - 12} textAnchor="middle" className="fill-muted text-[12px]">
+              {b.label}
+            </text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
 export function Donut({
   present,
   late,
@@ -403,7 +454,7 @@ export function ScheduleCard({
   const bars = ["bg-teal-600", "bg-sky-500", "bg-violet-500", "bg-amber-500", "bg-rose-500"];
   return (
     <BentoCard className={className}>
-      <CardHeading title="Today's Schedule" sub="From the timetable" href={href} hrefLabel="View all" />
+      <CardHeading title="Today's Schedule" href={href} hrefLabel="View all" />
       {items.length === 0 ? (
         <p className="mt-5 flex items-start gap-2.5 text-sm text-muted">
           <CalendarClock className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
@@ -412,8 +463,8 @@ export function ScheduleCard({
       ) : (
         <ul className="mt-4 space-y-2">
           {items.map((item, i) => (
-            <li key={item.id} className="glass-inset flex items-center gap-3 px-3.5 py-2.5">
-              <span className={cn("h-9 w-1 shrink-0 rounded-full", bars[i % bars.length])} aria-hidden="true" />
+            <li key={item.id} className="flex items-center gap-3 rounded-lg border border-border/70 bg-surface px-3 py-2.5">
+              <span className={cn("h-10 w-[3px] shrink-0 rounded-full", bars[i % bars.length])} aria-hidden="true" />
               <span className="w-[4.6rem] shrink-0 text-xs font-semibold tabular-nums text-muted">
                 {item.time}
               </span>
@@ -450,7 +501,7 @@ export function ActivityCard({
 }) {
   return (
     <BentoCard className={className}>
-      <CardHeading title="Recent Activity" sub="Latest payments & announcements" />
+      <CardHeading title="Recent Activity" href="/dashboard/finance" hrefLabel="View all" />
       {items.length === 0 ? (
         <p className="mt-5 text-sm text-muted">
           Nothing yet — fee payments and announcements will appear here as they happen.
@@ -639,26 +690,9 @@ export function IemisCard({
               style={{ width: `${state.report.overallPct}%` }}
             />
           </div>
-          <ul className="mt-4 space-y-1.5">
-            {[...state.report.completeness]
-              .filter((s) => s.total > 0 && s.pct < 100)
-              .sort((a, b) => a.pct - b.pct)
-              .slice(0, 3)
-              .map((s) => (
-                <li key={s.id}>
-                  <Link
-                    href={s.href}
-                    className="flex min-h-9 items-center justify-between gap-3 rounded-xl px-2 text-sm hover:bg-surface-muted/70"
-                  >
-                    <span className="truncate text-on-surface-v2">{s.label}</span>
-                    <span className="shrink-0 font-semibold tabular-nums text-on-surface">{s.pct}%</span>
-                  </Link>
-                </li>
-              ))}
-          </ul>
           <Link
             href="/dashboard/iemis"
-            className="glass-inset mt-3 flex min-h-11 items-center justify-center gap-1.5 text-sm font-semibold text-primary hover:underline"
+            className="mt-4 flex min-h-11 items-center justify-center gap-1.5 rounded-[10px] border border-border bg-surface text-sm font-semibold text-primary transition-colors hover:bg-surface-muted"
           >
             View details <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
@@ -694,6 +728,13 @@ const STATUS_LABEL: Record<string, string> = {
  * shown: the analytics endpoint is not called from the dashboard, and
  * numbers are never invented.
  */
+
+const BRAND_ROWS = [
+  { platform: "facebook", label: "Facebook", bg: "#1877F2", path: "M13.5 21v-7h2.4l.4-3h-2.8V9.1c0-.9.3-1.5 1.6-1.5h1.3V4.9c-.3 0-1.1-.1-2-.1-2 0-3.4 1.2-3.4 3.5V11H8.5v3H11v7h2.5Z" },
+  { platform: "youtube", label: "YouTube", bg: "#FF0000", path: "M21.6 7.2a2.5 2.5 0 0 0-1.8-1.8C18.3 5 12 5 12 5s-6.3 0-7.8.4A2.5 2.5 0 0 0 2.4 7.2 26 26 0 0 0 2 12a26 26 0 0 0 .4 4.8 2.5 2.5 0 0 0 1.8 1.8c1.5.4 7.8.4 7.8.4s6.3 0 7.8-.4a2.5 2.5 0 0 0 1.8-1.8A26 26 0 0 0 22 12a26 26 0 0 0-.4-4.8ZM10 15.2V8.8L15.5 12 10 15.2Z" },
+  { platform: "instagram", label: "Instagram", bg: "linear-gradient(45deg,#f09433,#e6683c,#dc2743,#cc2366,#bc1888)", path: "M12 8.8A3.2 3.2 0 1 0 12 15.2 3.2 3.2 0 0 0 12 8.8Zm0-2.1a5.3 5.3 0 1 1 0 10.6 5.3 5.3 0 0 1 0-10.6Zm6.9-.3a1.2 1.2 0 1 1-2.4 0 1.2 1.2 0 0 1 2.4 0ZM12 4.2c2.5 0 2.8 0 3.8.1 2.6.1 3.8 1.3 3.9 3.9 0 1 .1 1.3.1 3.8s0 2.8-.1 3.8c-.1 2.6-1.3 3.8-3.9 3.9-1 .1-1.3.1-3.8.1s-2.8 0-3.8-.1c-2.6-.1-3.8-1.3-3.9-3.9C4.2 14.8 4.2 14.5 4.2 12s0-2.8.1-3.8c.1-2.6 1.3-3.8 3.9-3.9 1-.1 1.3-.1 3.8-.1M12 2.5c-2.6 0-2.9 0-3.9.1-3.4.2-5.2 2-5.4 5.4 0 1-.1 1.3-.1 4s0 3 .1 4c.2 3.4 2 5.2 5.4 5.4 1 .1 1.3.1 3.9.1s2.9 0 3.9-.1c3.4-.2 5.2-2 5.4-5.4.1-1 .1-1.3.1-4s0-3-.1-4c-.2-3.4-2-5.2-5.4-5.4-1-.1-1.3-.1-3.9-.1Z" },
+] as const;
+
 export function SocialCard({
   isAdmin,
   className,
@@ -736,7 +777,7 @@ export function SocialCard({
     state.kind === "ready" ? state.posts.filter((p) => p.status === "published").length : 0;
 
   return (
-    <div className={cn("gradient-teal rounded-3xl p-5 shadow-lg", className)}>
+    <div className={cn("gradient-teal overflow-hidden rounded-2xl p-5 shadow-card", className)}>
       <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 font-semibold tracking-tight">
@@ -764,39 +805,36 @@ export function SocialCard({
           check accounts and posts.
         </p>
       )}
-      {state.kind === "ready" && !state.accounts.module.serverConfigured && (
-        <p className="mt-5 text-sm leading-relaxed text-teal-50/95">
-          Not configured yet — the social module needs its server setup before
-          accounts can be connected. Drafts can still be prepared in Social Media.
-        </p>
-      )}
-      {state.kind === "ready" && state.accounts.module.serverConfigured && connected.length === 0 && (
-        <p className="mt-5 text-sm leading-relaxed text-teal-50/95">
-          No accounts connected yet. Connect the school&rsquo;s Facebook,
-          Instagram or YouTube account in Social Media to start posting.
-        </p>
-      )}
-      {state.kind === "ready" && connected.length > 0 && (
-        <ul className="mt-4 space-y-2">
-          {connected.map((a) => (
-            <li key={a.platform} className="glass-on-dark flex items-center gap-3 rounded-2xl px-3.5 py-2.5">
-              <span
-                className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/20 text-sm font-bold"
-                aria-hidden="true"
-              >
-                {a.label.slice(0, 1)}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-semibold">{a.label}</span>
-                <span className="block truncate text-xs text-teal-50/85">
-                  {a.displayName || a.username || "Connected"}
+      {state.kind === "ready" && (
+        <ul className="mt-4 space-y-3.5">
+          {BRAND_ROWS.map((brand) => {
+            const account = state.accounts.accounts.find((a) => a.platform === brand.platform);
+            const isConnected = Boolean(account?.connected);
+            return (
+              <li key={brand.platform} className="flex items-center gap-3">
+                <span
+                  className="grid h-10 w-10 shrink-0 place-items-center rounded-[10px] text-white"
+                  style={{ background: brand.bg }}
+                  aria-hidden="true"
+                >
+                  <svg viewBox="0 0 24 24" className="h-5 w-5" fill="currentColor"><path d={brand.path} /></svg>
                 </span>
-              </span>
-              <span className="shrink-0 rounded-full bg-white/20 px-2 py-0.5 text-xs font-semibold">
-                {a.tokenExpired ? "Reconnect needed" : "Connected"}
-              </span>
-            </li>
-          ))}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-semibold">{brand.label}</span>
+                  <span className="block truncate text-xs text-teal-50/85">
+                    {!state.accounts.module.serverConfigured
+                      ? "Server setup incomplete"
+                      : isConnected
+                        ? account?.displayName || account?.username || "Connected"
+                        : "Not connected yet"}
+                  </span>
+                </span>
+                <span className="shrink-0 text-xs font-semibold text-teal-100">
+                  {isConnected ? (account?.tokenExpired ? "Reconnect" : "Connected") : ""}
+                </span>
+              </li>
+            );
+          })}
         </ul>
       )}
 
