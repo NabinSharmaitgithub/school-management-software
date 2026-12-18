@@ -400,7 +400,7 @@ export default function ExamSchedulesPage() {
     <div className="space-y-6">
       <header className="glass-panel no-print p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">Exam Schedules</h1>
+          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Exam Schedules</h1>
           <p className="text-sm text-on-surface/60">Manage and organize official examination routines</p>
         </div>
         <div className="flex flex-wrap gap-2">
