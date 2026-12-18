@@ -318,7 +318,7 @@ csvRow([r.st.roll_number, r.st.name, ...r.cells, r.pct === null ? "" : r.total, 
     <div className="space-y-6 print:space-y-0">
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3 print:hidden">
         <div>
-          <h1 className="text-xl font-semibold">Report Card Studio</h1>
+          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Report Card Studio</h1>
           <p className="text-sm text-on-surface/60">School profile, and generate class reports</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
