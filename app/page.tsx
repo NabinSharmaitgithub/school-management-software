@@ -12,10 +12,17 @@
  * Split-screen aurora / liquid-glass layout from the approved mockup; the
  * brand panel is CSS-only (no imagery asset, no fabricated testimonial).
  */
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { signInWithEmailAndPassword, signOut } from "firebase/auth";
+import {
+  browserLocalPersistence,
+  browserSessionPersistence,
+  onAuthStateChanged,
+  setPersistence,
+  signInWithEmailAndPassword,
+  signOut,
+} from "firebase/auth";
 import {
   ArrowRight,
   BarChart3,
@@ -30,10 +37,11 @@ import {
   Users,
 } from "lucide-react";
 import { auth } from "@/lib/firebase";
+import { SESSION_ROLES, sessionDecision } from "@/lib/auth-session";
 import { getUserByEmail } from "@/lib/data";
 import { Alert, FormField, Input, ThemeToggle } from "@/components/ui";
 
-const ROLES = ["Admin", "Teacher", "Student", "Parent"];
+const ROLES: readonly string[] = SESSION_ROLES;
 
 function mapAuthError(code?: string): string {
   if (code === "auth/invalid-credential" || code === "auth/user-not-found" || code === "auth/wrong-password")
@@ -70,6 +78,52 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [rememberMe, setRememberMe] = useState(true);
+  // Session restore: Firebase persists sign-in locally, so on every
+  // visit first check for an existing session instead of always
+  // showing the login form. "checking" shows a loading state (no
+  // login flash); a provisioned user goes straight to the dashboard.
+  const [checkingSession, setCheckingSession] = useState(true);
+
+  useEffect(() => {
+    if (!auth) {
+      setCheckingSession(false);
+      return;
+    }
+    const authInstance = auth;
+    let cancelled = false;
+    const unsub = onAuthStateChanged(authInstance, async (user) => {
+      if (!user?.email) {
+        if (!cancelled) setCheckingSession(false);
+        return;
+      }
+      const profile = await getUserByEmail(user.email).catch(() => null);
+      if (cancelled) return;
+      const decision = sessionDecision({
+        authResolved: true,
+        hasUser: true,
+        profileChecked: true,
+        profileRole: profile?.role ?? null,
+      });
+      if (decision === "go-dashboard") {
+        router.replace("/dashboard");
+      } else {
+        // Signed in but not provisioned: clear the session (same rule
+        // as manual sign-in) and show the form with an explanation.
+        await signOut(authInstance).catch(() => {});
+        if (!cancelled) {
+          setError(
+            "This account has not been set up yet. Please contact your school administrator to activate your access."
+          );
+          setCheckingSession(false);
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [router]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -81,6 +135,12 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const trimmed = email.trim();
+      // Remember me (default): stay signed in across visits until
+      // explicit sign-out. Unchecked: session ends with the tab/browser.
+      await setPersistence(
+        auth,
+        rememberMe ? browserLocalPersistence : browserSessionPersistence
+      ).catch(() => {});
       await signInWithEmailAndPassword(auth, trimmed, password);
       // Provisioned accounts only: no profile / unknown role = no access,
       // and never auto-create one here.
@@ -179,6 +239,13 @@ export default function LoginPage() {
           </p>
 
           <div className="glass-card p-6 sm:p-8">
+            {checkingSession ? (
+              <div className="flex flex-col items-center gap-3 py-10 text-center" role="status" aria-label="Checking your session">
+                <LoaderCircle className="h-8 w-8 animate-spin text-primary" aria-hidden="true" />
+                <p className="text-sm text-muted">Checking your session…</p>
+              </div>
+            ) : (
+              <>
             <h1 className="text-3xl font-bold tracking-tight text-on-surface">Welcome back</h1>
             <p className="mt-2 text-sm text-muted">
               Sign in with the account your school administrator gave you.
@@ -238,7 +305,16 @@ export default function LoginPage() {
                 </div>
               </FormField>
 
-              <div className="flex justify-end">
+              <div className="flex items-center justify-between gap-3">
+                <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm font-medium text-on-surface">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => setRememberMe(e.target.checked)}
+                    className="h-5 w-5 shrink-0 accent-teal-700"
+                  />
+                  Remember me
+                </label>
                 <Link
                   href="/forgot-password"
                   className="py-1 text-sm font-medium text-primary hover:underline"
@@ -271,6 +347,8 @@ export default function LoginPage() {
               Don&rsquo;t have an account? Accounts are created by your school
               administrator — please contact the school office for access.
             </p>
+              </>
+            )}
           </div>
 
           <p className="mt-5 px-2 text-center text-xs leading-relaxed text-muted">
