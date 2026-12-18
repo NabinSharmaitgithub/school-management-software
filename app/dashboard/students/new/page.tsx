@@ -138,7 +138,7 @@ export default function NewStudentPage() {
             <Icon name="arrow_back" className="h-3.5 w-3.5" />
             Students
           </Link>
-          <h1 className="text-xl font-semibold text-slate-900">Add Student</h1>
+          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Add Student</h1>
         </div>
       </header>
 
