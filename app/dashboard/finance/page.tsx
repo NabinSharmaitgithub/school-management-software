@@ -28,7 +28,7 @@ import type { Class, Student, FeeInvoice, Discount, LateFee } from "@/lib/data";
 import { auth } from "@/lib/firebase";
 import { Field, GlassButton, GlassCard, Input, Modal, Select, Alert, Skeleton, Toast } from "@/components/ui";
 import PayrollSection from "@/components/payroll/PayrollSection";
-import { invoiceTotals, monthLabel, monthOptions, todayLocal } from "@/lib/utils";
+import { invoiceTotals, monthLabel, monthOptions, pdfMoney, safeFilenamePart, todayLocal } from "@/lib/utils";
 
 type Payment = { id: string; student_id: string; description: string; amount: number; date: string; method: string };
 
@@ -277,19 +277,20 @@ export default function FinancePage() {
     const table = autoTable(doc, {
       startY: 64,
       head: [["Item", "Amount"]],
-      body: r.inv.fee_items.map((f) => [f.name, CURR(f.amount)]),
+      // pdfMoney, not CURR: jsPDF helvetica cannot render रु (Devanagari).
+      body: r.inv.fee_items.map((f) => [f.name, pdfMoney(f.amount)]),
       foot: [
-        ["Total", CURR(r.inv.total)],
-        ["Discount", `-${CURR(r.inv.discount)}`],
-        ["Late fee", CURR(r.inv.late_fee)],
-        ["Payable", CURR(r.inv.payable)],
-        ["Amount Paid (this receipt)", CURR(r.paid)],
-        ["Paid in total", CURR(r.inv.paid)],
-        ["Remaining balance", CURR(Math.max(0, r.inv.payable - r.inv.paid))],
+        ["Total", pdfMoney(r.inv.total)],
+        ["Discount", `-${pdfMoney(r.inv.discount)}`],
+        ["Late fee", pdfMoney(r.inv.late_fee)],
+        ["Payable", pdfMoney(r.inv.payable)],
+        ["Amount Paid (this receipt)", pdfMoney(r.paid)],
+        ["Paid in total", pdfMoney(r.inv.paid)],
+        ["Remaining balance", pdfMoney(Math.max(0, r.inv.payable - r.inv.paid))],
       ],
     });
     doc.text(`Payment Method: ${r.method}`, 14, (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 10);
-    doc.save(`receipt-${r.inv.student_name.replace(/\s+/g, "-").toLowerCase()}-${r.inv.month}.pdf`);
+    doc.save(`receipt-${safeFilenamePart(r.inv.student_name, "student").toLowerCase()}-${safeFilenamePart(r.inv.month, "month")}.pdf`);
   }
 
   const classOptions = classes
