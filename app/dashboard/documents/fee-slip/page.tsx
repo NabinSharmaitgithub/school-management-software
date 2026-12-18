@@ -133,7 +133,7 @@ export default function FeeSlipPage() {
           Documents
         </Link>
         <div>
-          <h1 className="text-xl font-semibold text-on-surface">Fee Slip</h1>
+          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Fee Slip</h1>
           <p className="text-sm text-muted">
             Fee statement for {student.name} · {monthLabel(inv.month)}
           </p>

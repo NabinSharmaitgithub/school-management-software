@@ -115,7 +115,7 @@ export default function CharacterCertificatePage() {
           Documents
         </Link>
         <div>
-          <h1 className="text-xl font-semibold text-on-surface">Character Certificate</h1>
+          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Character Certificate</h1>
           <p className="text-sm text-muted">
             Character and conduct certificate for {student.name}
           </p>
