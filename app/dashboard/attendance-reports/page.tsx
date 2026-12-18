@@ -6,10 +6,18 @@ import type { Student, Class, AttendanceEntry, AttendanceCorrectionLog } from "@
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 import { Card, Button, Select, Skeleton, StatusPill, Alert, EmptyState } from "@/components/ui";
 import { attendancePct } from "@/lib/utils";
+import { ExportCsvButton } from "@/components/export-csv-button";
+import { attendanceCsv } from "@/lib/csv-export";
 
 function formatDate(iso: string) {
   const d = new Date(iso + "T00:00:00");
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+/** Legacy/seed class ids (class_1_a) with no matching class record. */
+function prettyClassId(id: string): string {
+  const m = /^class[_-](\d+)[_-]([a-zA-Z])$/.exec(id ?? "");
+  return m ? `Class ${m[1]} ${m[2].toUpperCase()}` : "Unknown class";
 }
 
 export default function AttendanceReportsPage() {
@@ -87,7 +95,7 @@ export default function AttendanceReportsPage() {
       const pct = Math.round(attendancePct(counts.present, counts.late, counts.total) ?? 0);
       return {
         classId: cid,
-        className: cls ? `${cls.name} ${cls.section}` : cid,
+        className: cls ? `${cls.name} ${cls.section}`.trim() : prettyClassId(cid),
         ...counts,
         pct,
       };
@@ -113,7 +121,7 @@ export default function AttendanceReportsPage() {
         studentName: st?.name ?? sid,
         rollNumber: st?.roll_number ?? "",
         classId: counts.class_id,
-        className: (() => { const c = classes.find((x) => x.id === counts.class_id); return c ? `${c.name} ${c.section}`.trim() : ""; })(),
+        className: (() => { const c = classes.find((x) => x.id === counts.class_id); return c ? `${c.name} ${c.section}`.trim() : prettyClassId(counts.class_id); })(),
         ...counts,
         pct,
       };
@@ -155,6 +163,7 @@ export default function AttendanceReportsPage() {
           <Button variant="ghost" onClick={() => setView("student")} className={view === "student" ? "bg-teal-50 text-teal-700" : ""}>
             Student Summary
           </Button>
+          <ExportCsvButton filename="attendance-report.csv" {...attendanceCsv((view === "class" ? classSummary.map((r) => ({ name: r.className, className: r.className, present: r.present, absent: r.absent, late: r.late, total: r.total, pct: `${r.pct}%` })) : studentSummary.map((r) => ({ name: r.studentName, className: r.className, present: r.present, absent: r.absent, late: r.late, total: r.total, pct: `${r.pct}%` }))))} />
         </div>
       </header>
 

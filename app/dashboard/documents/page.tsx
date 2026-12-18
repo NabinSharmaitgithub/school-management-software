@@ -70,6 +70,20 @@ const DOCUMENT_TYPES: {
     href: (sid) => `/dashboard/documents/tc?id=${sid}`,
   },
   {
+    key: "bonafide",
+    label: "Bonafide Certificate",
+    icon: ScrollText,
+    description: "Proof that the student is currently enrolled.",
+    href: (sid) => `/dashboard/documents/bonafide?id=${sid}`,
+  },
+  {
+    key: "id-application",
+    label: "ID Application Letter",
+    icon: FileText,
+    description: "Application letter requesting a student identity card.",
+    href: (sid) => `/dashboard/documents/id-application?id=${sid}`,
+  },
+  {
     key: "character",
     label: "Character Certificate",
     icon: Award,
@@ -162,12 +176,12 @@ export default function DocumentsPage() {
             <option value="">Select a student…</option>
             {students
               .filter((s) => !s.archived)
-              .sort((a, b) => a.name.localeCompare(b.name))
+              .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
               .map((s) => {
                 const cls = classes.find((c) => c.id === s.class_id);
                 return (
                   <option key={s.id} value={s.id}>
-                    {s.name} ({s.roll_number})
+                    {s.name} (Roll {s.roll_number}{s.admission_number ? ` · Adm ${s.admission_number}` : ""})
                     {cls ? ` · ${cls.name} ${cls.section}` : ""}
                   </option>
                 );
@@ -175,6 +189,14 @@ export default function DocumentsPage() {
           </Select>
         </FormField>
       </Card>
+
+      {student && (
+        <p className="text-sm text-muted" role="status">
+          Selected: <span className="font-semibold text-on-surface">{student.name}</span>
+          {" · Roll "}{student.roll_number}
+          {(() => { const c = classes.find((x) => x.id === student.class_id); return c ? ` · ${c.name} ${c.section}` : ""; })()}
+        </p>
+      )}
 
       {!student && (
         <EmptyState

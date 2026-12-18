@@ -102,7 +102,7 @@ export default function ExamSchedulesPage() {
       setSubjects(s);
       setExams(e);
       setSessions(se);
-      if (!examId && e.length) setExamId(e[0].id);
+      if (e.length) setExamId((prev) => (prev && e.some((x) => x.id === prev) ? prev : e[0].id));
       setError("");
     } catch (err) {
       setError((err as Error).message);
