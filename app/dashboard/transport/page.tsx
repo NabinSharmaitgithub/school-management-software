@@ -399,7 +399,7 @@ export default function TransportPage() {
     <div className="space-y-6">
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">Transport</h1>
+          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Transport</h1>
           <p className="text-sm text-on-surface/60">
             {loading ? "Loading…" : `${routes.length} routes · ${vehicles.length} vehicles · ${assignments.filter((a) => a.status === "assigned").length} riders assigned. Assigned monthly fees are billed on fee invoices as Transport Fee.`}
           </p>
@@ -434,7 +434,7 @@ export default function TransportPage() {
             <GlassCard className="p-4 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
-                  <h2 className="text-base font-semibold">Route Management</h2>
+                  <h2 className="text-base font-bold tracking-tight text-on-surface">Route Management</h2>
                   <p className="text-xs text-on-surface/60">
                     Overview of active school bus routes for the current term.
                   </p>
@@ -512,7 +512,7 @@ export default function TransportPage() {
             <GlassCard className="p-4 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
-                  <h2 className="text-base font-semibold">Assign Routes</h2>
+                  <h2 className="text-base font-bold tracking-tight text-on-surface">Assign Routes</h2>
                   <p className="text-xs text-on-surface/60">
                     Manage transportation assignments for students.
                   </p>
@@ -681,7 +681,7 @@ export default function TransportPage() {
             <GlassCard className="p-4 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
-                  <h2 className="text-base font-semibold">Vehicle Fleet</h2>
+                  <h2 className="text-base font-bold tracking-tight text-on-surface">Vehicle Fleet</h2>
                   <p className="text-xs text-on-surface/60">
                     Monitor all school transport vehicles, drivers, and maintenance.
                   </p>
