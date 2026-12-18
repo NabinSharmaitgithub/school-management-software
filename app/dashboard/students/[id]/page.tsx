@@ -15,6 +15,8 @@ import {
 } from "@/lib/data";
 import { Field, Button, Card, Input, Modal, PhotoUpload, Select, Skeleton, StatusPill, Alert } from "@/components/ui";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
+import { StudentDocumentsFields, StudentDocumentsView } from "@/components/dashboard/student-documents";
+import { emptyStudentDocumentForm, studentDocumentForm } from "@/lib/student-documents";
 
 export default function StudentProfilePage() {
   const { id } = useParams<{ id: string }>();
@@ -43,6 +45,7 @@ export default function StudentProfilePage() {
     dob: "",
     address: "",
     photo_url: "",
+    ...emptyStudentDocumentForm(),
   });
 
   useEffect(() => {
@@ -70,6 +73,7 @@ export default function StudentProfilePage() {
           dob: s.dob ?? "",
           address: s.address ?? "",
           photo_url: s.photo_url ?? "",
+          ...studentDocumentForm(s as unknown as Record<string, unknown>),
         });
         setClassName(names[s.class_id] ?? s.class_id);
         setLoadState("ready");
@@ -280,6 +284,8 @@ export default function StudentProfilePage() {
               </Field>
             </div>
 
+            <StudentDocumentsFields form={form} set={set} />
+
             {error && (
               <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
                 {error}
@@ -320,6 +326,7 @@ export default function StudentProfilePage() {
             <InfoRow label="Phone" value={student.phone || "—"} />
             <InfoRow label="Email" value={student.email || "—"} />
           </Card>
+          <StudentDocumentsView student={student as unknown as Record<string, unknown>} />
         </div>
       )}
 

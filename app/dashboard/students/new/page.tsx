@@ -12,6 +12,8 @@ import {
 } from "@/lib/data";
 import { Field, Button, Card, Input, PhotoUpload, Select, Alert } from "@/components/ui";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
+import { StudentDocumentsFields } from "@/components/dashboard/student-documents";
+import { emptyStudentDocumentForm } from "@/lib/student-documents";
 
 export default function NewStudentPage() {
   const router = useRouter();
@@ -38,6 +40,7 @@ export default function NewStudentPage() {
     dob: "",
     address: "",
     photo_url: "",
+    ...emptyStudentDocumentForm(),
   });
 
   useEffect(() => {
@@ -97,6 +100,24 @@ export default function NewStudentPage() {
         dob: form.dob,
         address: form.address.trim(),
         photo_url: form.photo_url,
+        birth_certificate_url: form.birth_certificate_url || undefined,
+        transfer_certificate_url: form.transfer_certificate_url || undefined,
+        character_certificate_url: form.character_certificate_url || undefined,
+        migration_certificate_url: form.migration_certificate_url || undefined,
+        student_citizenship_url: form.student_citizenship_url || undefined,
+        guardian_citizenship_url: form.guardian_citizenship_url || undefined,
+        previous_report_card_url: form.previous_report_card_url || undefined,
+        disability_card_url: form.disability_card_url || undefined,
+        father_photo_url: form.father_photo_url || undefined,
+        mother_photo_url: form.mother_photo_url || undefined,
+        guardian_photo_url: form.guardian_photo_url || undefined,
+        birth_certificate_number: form.birth_certificate_number.trim() || undefined,
+        citizenship_number: form.citizenship_number.trim() || undefined,
+        citizenship_issue_place: form.citizenship_issue_place.trim() || undefined,
+        citizenship_issue_date: form.citizenship_issue_date || undefined,
+        guardian_citizenship_number: form.guardian_citizenship_number.trim() || undefined,
+        guardian_citizenship_issue_place: form.guardian_citizenship_issue_place.trim() || undefined,
+        guardian_citizenship_issue_date: form.guardian_citizenship_issue_date || undefined,
         archived: false,
       });
       router.push(`/dashboard/students/${id}`);
@@ -247,6 +268,8 @@ export default function NewStudentPage() {
               />
             </Field>
           </div>
+
+          <StudentDocumentsFields form={form} set={set} />
 
           <div className="flex items-start gap-2">
             <input

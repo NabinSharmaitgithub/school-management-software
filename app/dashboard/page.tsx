@@ -68,6 +68,7 @@ import {
   addDaysToDateString, greetingForHour, invoiceTotals, monthLabel,
   nepalDateLabel, nepalHour, nepalWeekday, shiftMonth, todayLocal,
 } from "@/lib/utils";
+import { formatNepaliDate, formatNepaliDateDevanagari } from "@/lib/nepali-date";
 import { cn } from "@/lib/cn";
 
 const CURR = (n: number) =>
@@ -374,6 +375,8 @@ export default function DashboardPage() {
     ? scope.email.split("@")[0].replace(/[._-]+/g, " ").split(" ")[0]
     : "";
   const todayLabel = nepalDateLabel();
+  const nepaliDate = formatNepaliDate();
+  const nepaliDateDevanagari = formatNepaliDateDevanagari();
 
   if (error)
     return (
@@ -421,7 +424,16 @@ export default function DashboardPage() {
             )}
           </h1>
           <p className="mt-2 text-[15px] text-on-surface-v2">
-            {todayLabel} ·{" "}
+            {todayLabel}
+            {nepaliDate && (
+              <>
+                {" · "}
+                <span className="font-medium text-on-surface">
+                  {nepaliDateDevanagari} ({nepaliDate})
+                </span>
+              </>
+            )}{" "}
+            ·{" "}
             {view.kind === "admin"
               ? "Here's what's happening across the school today."
               : view.kind === "teacher"
