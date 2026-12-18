@@ -187,7 +187,7 @@ export default function StaffProfilePage() {
             )}
             <div>
               <div className="flex items-center gap-3">
-                <h1 className="text-xl font-semibold">{staff.name}</h1>
+                <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">{staff.name}</h1>
                 <StatusPill tone={staff.status === "active" ? "success" : staff.status === "on_leave" ? "warning" : "neutral"}>
                   {staff.status.replace("_", " ")}
                 </StatusPill>
