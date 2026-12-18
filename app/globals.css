@@ -421,3 +421,62 @@ main table { max-width: none; }
   .no-print, button.no-print { display: none !important; }
   main { padding: 0 !important; }
 }
+
+/*
+ * Scroll-reveal + page transition (ScrollReveal adds .reveal from JS only,
+ * so no-JS / reduced-motion / print always show content). Transform and
+ * opacity only — no layout shift, cheap on low-end devices.
+ */
+.reveal {
+  opacity: 0;
+  transform: translateY(14px);
+}
+.reveal.is-visible {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 0.55s ease var(--reveal-delay, 0ms),
+    transform 0.55s cubic-bezier(0.22, 0.61, 0.36, 1) var(--reveal-delay, 0ms);
+}
+@keyframes page-enter {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+.page-enter { animation: page-enter 0.35s ease both; }
+@media (prefers-reduced-motion: reduce) {
+  .reveal { opacity: 1 !important; transform: none !important; }
+  .page-enter { animation: none !important; }
+}
+@media print {
+  .reveal, .page-enter {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/*
+ * Raw-element polish for older tabs that don't use components/ui yet:
+ * tables and form controls inside the dashboard match the design system.
+ * Print documents (.print-doc) are excluded — paper keeps its own styles.
+ */
+.app-shell main table:not(.print-doc table) thead th {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgb(var(--muted));
+  background: rgb(var(--surface-muted));
+}
+.app-shell main table:not(.print-doc table) tbody tr {
+  transition: background-color 0.15s ease;
+}
+.app-shell main table:not(.print-doc table) tbody tr:hover {
+  background: rgb(var(--surface-muted) / 0.65);
+}
+.app-shell main :where(input, select, textarea):not(.print-doc *):focus-visible {
+  outline: none;
+  border-color: rgb(var(--primary));
+  box-shadow: 0 0 0 3px rgb(var(--primary) / 0.22);
+}
