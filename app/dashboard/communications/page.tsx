@@ -408,7 +408,7 @@ export default function CommunicationsPage() {
     <div className="space-y-6">
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">Communications</h1>
+          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Communications</h1>
           <p className="text-sm text-on-surface/60">
             Announcements, broadcasts, and instant messaging
           </p>
@@ -454,7 +454,7 @@ export default function CommunicationsPage() {
             <GlassCard className="p-4 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
-                  <h2 className="text-base font-semibold">Notice Board</h2>
+                  <h2 className="text-base font-bold tracking-tight text-on-surface">Notice Board</h2>
                   <p className="text-xs text-on-surface/60">
                     Publish and manage campus-wide announcements.
                   </p>
@@ -573,7 +573,7 @@ export default function CommunicationsPage() {
               <GlassCard className="p-4 sm:p-6">
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
                   <div>
-                    <h2 className="text-base font-semibold">Broadcast Center</h2>
+                    <h2 className="text-base font-bold tracking-tight text-on-surface">Broadcast Center</h2>
                     <p className="text-xs text-on-surface/60">
                       Sends in-app alerts to the targeted groups, plus push and
                       (optionally) SMS when providers are configured in
@@ -669,7 +669,7 @@ export default function CommunicationsPage() {
                 {/* Conversations */}
                 <div className="border-b md:border-b-0 md:border-r border-slate-200">
                   <div className="p-4 flex items-center justify-between">
-                    <h2 className="text-base font-semibold">Messenger</h2>
+                    <h2 className="text-base font-bold tracking-tight text-on-surface">Messenger</h2>
                   </div>
                   <div className="max-h-[520px] overflow-y-auto">
                     {threads.length === 0 && (

@@ -131,7 +131,7 @@ export default function AdmitCardPage() {
           Documents
         </Link>
         <div>
-          <h1 className="text-xl font-semibold text-on-surface">Admit Card</h1>
+          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Admit Card</h1>
           <p className="text-sm text-muted">
             Examination hall ticket for {student.name}
           </p>
