@@ -439,8 +439,12 @@ export function downloadText(filename: string, text: string, type = "text/csv") 
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+  a.remove();
+  // Revoking immediately can cancel the download (seen live on the
+  // 0-row missing-fields CSV); give the browser time to start it.
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function downloadTable(table: ExportTable) {

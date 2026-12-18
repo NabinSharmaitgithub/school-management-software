@@ -15,13 +15,14 @@ import {
   TIMETABLE_DEFAULTS,
 } from "@/lib/data";
 import type { Class, Subject, Staff, TimetableEntry, TimetableConfig, TimetableSlot } from "@/lib/data";
-import { Alert, Field, GlassButton, GlassCard, Input, Modal, Select, Skeleton, StatusPill } from "@/components/ui";
+import { Alert, Field, GlassButton, GlassCard, Input, Modal, Select, Skeleton, StatusPill, useHydrated } from "@/components/ui";
 
 const ALL_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 type Tab = "class" | "staff";
 
 export default function TimetablePage() {
+  const hydrated = useHydrated();
   const [classes, setClasses] = useState<Class[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [staff, setStaff] = useState<Staff[]>([]);
@@ -349,7 +350,7 @@ export default function TimetablePage() {
         )}
 
         <div className="no-print flex justify-end mt-4">
-          <GlassButton variant="ghost" onClick={() => window.print()}>
+          <GlassButton variant="ghost" onClick={() => window.print()} disabled={!hydrated} title={!hydrated ? "Loading…" : undefined}>
             <Icon name="print" className="h-5 w-5" />
             Print Timetable
           </GlassButton>
