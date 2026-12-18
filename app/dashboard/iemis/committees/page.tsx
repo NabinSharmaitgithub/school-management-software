@@ -27,7 +27,7 @@ function MemberEditor({
   return (
     <Card className="space-y-4 p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base font-bold text-on-surface">{title}</h2>
+        <h2 className="text-base font-bold tracking-tight text-on-surface">{title}</h2>
         <Button variant="ghost" size="sm"
           onClick={() => onChange([...members, emptyMember()])}>
           <Plus className="h-4 w-4" aria-hidden="true" /> Add member

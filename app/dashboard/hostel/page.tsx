@@ -335,7 +335,7 @@ export default function HostelPage() {
     <div className="space-y-6">
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">Hostel</h1>
+          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Hostel</h1>
           <p className="text-sm text-on-surface/60">
             {loading ? "Loading…" : `${totalOccupants} of ${totalCapacity} beds occupied · ${occupiedRooms} rooms in use`}
           </p>
@@ -376,7 +376,7 @@ export default function HostelPage() {
                 <GlassCard className="p-4 sm:p-6">
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                     <div>
-                      <h2 className="text-base font-semibold">Room Allocation</h2>
+                      <h2 className="text-base font-bold tracking-tight text-on-surface">Room Allocation</h2>
                       <p className="text-xs text-on-surface/60">
                         Assign beds across hostel blocks and floors.
                       </p>
@@ -616,7 +616,7 @@ export default function HostelPage() {
               <GlassCard className="p-4 sm:p-6">
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                   <div>
-                    <h2 className="text-base font-semibold">Resident Roster &amp; Dues</h2>
+                    <h2 className="text-base font-bold tracking-tight text-on-surface">Resident Roster &amp; Dues</h2>
                     <p className="text-xs text-on-surface/60">
                       Review hostel charges and collect outstanding payments.
                     </p>
