@@ -14,6 +14,8 @@ import {
   setStaffAttendance,
 } from "@/lib/data";
 import { todayLocal } from "@/lib/utils";
+import { ExportCsvButton } from "@/components/export-csv-button";
+import { staffCsv } from "@/lib/csv-export";
 import type { LeaveRequest, Staff } from "@/lib/data";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 import { Field, GlassButton, GlassCard, Input, Modal, Skeleton, StatusPill, Alert } from "@/components/ui";
@@ -148,6 +150,9 @@ export default function StaffPage() {
               <Icon name="event_busy" className="h-5 w-5" />
               Request Leave
             </GlassButton>
+          )}
+          {tab === "directory" && (
+            <ExportCsvButton filename="teachers-staff.csv" {...staffCsv(filtered as unknown as Record<string, unknown>[])} />
           )}
           {tab === "directory" && !isTeacher && (
             <Link href="/dashboard/staff/new">

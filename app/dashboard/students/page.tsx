@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { ExportCsvButton } from "@/components/export-csv-button";
+import { studentCsv } from "@/lib/csv-export";
 import Link from "next/link";
 import {
   Archive,
@@ -143,12 +145,15 @@ export default function StudentsPage() {
         title="Students"
         description={loading ? "Manage and view enrolled students · Loading…" : `Manage and view enrolled students · ${countLabel}` }
         actions={
-          tab === "active" && scope.isAdmin ? (
+          <div className="flex flex-wrap gap-2">
+            <ExportCsvButton filename="students.csv" {...studentCsv(filtered as unknown as Record<string, unknown>[], (s) => names[String(s.class_id)] ?? String(s.class_id ?? ""))} />
+            {tab === "active" && scope.isAdmin && (
             <Link href="/dashboard/students/new" className={buttonClasses("primary")}>
               <Plus className="h-4 w-4" aria-hidden="true" />
               Add Student
             </Link>
-          ) : undefined
+            )}
+          </div>
         }
       />
 
