@@ -927,9 +927,12 @@ service cloud.firestore {
     // ---------- settings ----------
 
     match /settings/{settingId} {
-      // School branding + timetable layout are readable by provisioned
-      // users; admin_settings (and anything else) is admin-only.
-      allow get: if isAdmin()
+      // Legal-page details are public (the legal pages are public);
+      // writes stay admin-only below. School branding + timetable
+      // layout are readable by provisioned users; admin_settings
+      // (and anything else) is admin-only.
+      allow get: if settingId == 'legal'
+        || isAdmin()
         || (provisioned() && settingId in ['school', 'timetable', 'notifications']);
       allow list: if isAdmin();
       allow create, update: if isAdmin()
