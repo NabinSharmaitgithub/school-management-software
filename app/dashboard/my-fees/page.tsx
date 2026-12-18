@@ -8,7 +8,7 @@ import { getStudent, getUserByEmail, listInvoicesForStudent } from "@/lib/data";
 import { useAuthState } from "@/components/dashboard/teacher-scope";
 import type { FeeInvoice } from "@/lib/data";
 import { Alert, GlassCard, GlassButton, Select, Skeleton } from "@/components/ui";
-import { invoiceBalance, invoiceTotals } from "@/lib/utils";
+import { invoiceBalance, invoiceTotals, pdfMoney, safeFilenamePart } from "@/lib/utils";
 
 const CURR = (n: number) => `रु${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 
@@ -83,18 +83,19 @@ export default function MyFeesPage() {
     autoTable(doc, {
       startY: 50,
       head: [["Item", "Amount"]],
-      body: inv.fee_items.map((f) => [f.name, CURR(f.amount)]),
+      // pdfMoney, not CURR: jsPDF helvetica cannot render रु (Devanagari).
+      body: inv.fee_items.map((f) => [f.name, pdfMoney(f.amount)]),
       foot: [
-        ["Total", CURR(inv.total)],
-        ["Discount", `-${CURR(inv.discount)}`],
-        ["Late fee", CURR(inv.late_fee)],
-        ["Payable", CURR(inv.payable)],
-        ["Paid", CURR(inv.paid)],
-        ["Balance due", CURR(invoiceBalance(inv))],
+        ["Total", pdfMoney(inv.total)],
+        ["Discount", `-${pdfMoney(inv.discount)}`],
+        ["Late fee", pdfMoney(inv.late_fee)],
+        ["Payable", pdfMoney(inv.payable)],
+        ["Paid", pdfMoney(inv.paid)],
+        ["Balance due", pdfMoney(invoiceBalance(inv))],
       ],
     });
     doc.text(`Status: ${inv.status}`, 14, (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 10);
-    doc.save(`fees-${inv.student_name.replace(/\s+/g, "-").toLowerCase()}-${inv.month}.pdf`);
+    doc.save(`fees-${safeFilenamePart(inv.student_name, "student").toLowerCase()}-${safeFilenamePart(inv.month, "month")}.pdf`);
   }
 
   return (

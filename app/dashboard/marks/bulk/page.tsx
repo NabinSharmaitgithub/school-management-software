@@ -11,7 +11,7 @@ import {
   listExams,
   studentsInClass,
 } from "@/lib/data";
-import { academicYearsEqual, buildBulkRows, canonicalAcademicYear, currentAcademicYear, detectCsvColumns, gradeFor, parseAcademicYearStart } from "@/lib/utils";
+import { academicYearsEqual, buildBulkRows, canonicalAcademicYear, currentAcademicYear, detectCsvColumns, gradeFor, parseAcademicYearStart, safeFilenamePart } from "@/lib/utils";
 import type { BulkMarkStatus, Class, Subject, Student } from "@/lib/data";
 import { Alert, Field, GlassButton, GlassCard, Input, Select, Skeleton, StatusPill } from "@/components/ui";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
@@ -261,11 +261,11 @@ export default function BulkMarksPage() {
       lines.push(
 csvRow([r.student.roll_number, r.marks, ...(hasPractical ? [r.practical] : []), r.remarks])
       );
-    const blob = new Blob([lines.join("\n")], { type: "text/csv" });
+    const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `bulk-marks-${grade}-${section}.csv`;
+    a.download = `bulk-marks-${safeFilenamePart(grade, "class")}-${safeFilenamePart(section, "section")}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }
