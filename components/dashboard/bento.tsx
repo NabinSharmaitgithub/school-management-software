@@ -27,6 +27,7 @@ import { db } from "@/lib/firebase";
 import { listAttendance, listMarks } from "@/lib/data";
 import type { AttendanceEntry, Class, Staff, Student } from "@/lib/data";
 import { computeIemisReport, currentBsYear } from "@/lib/iemis";
+import { chartTicks } from "@/lib/dashboard-stats";
 import type {
   IemisCommittees,
   IemisInfrastructure,
@@ -301,10 +302,11 @@ export function BarChart({
   const W = 560;
   const H = 220;
   const plotH = H - 44;
-  const max = Math.max(...bars.map((b) => b.amount), 1);
+  const ticks = chartTicks(Math.max(...bars.map((b) => b.amount), 0));
+  const max = ticks[ticks.length - 1];
+  const allZero = bars.every((b) => !b.amount);
   const slot = W / bars.length;
   const barW = Math.min(44, slot * 0.55);
-  const ticks = [0, 0.25, 0.5, 0.75, 1];
   return (
     <svg
       viewBox={`0 0 ${W} ${H}`}
@@ -312,14 +314,22 @@ export function BarChart({
       role="img"
       aria-label={`Fee collection, last 7 days: ${bars.map((b) => `${b.label} ${format(b.amount)}`).join(", ")}`}
     >
-      {ticks.map((f) => (
-        <g key={f}>
-          <line x1="44" x2={W - 6} y1={plotH - f * (plotH - 24)} y2={plotH - f * (plotH - 24)} className="stroke-border" strokeDasharray={f === 0 ? undefined : "3 5"} />
-          <text x="38" y={plotH - f * (plotH - 24) + 4} textAnchor="end" className="fill-muted text-[11px]">
-            {f === 0 ? "0" : format(max * f).replace("NPR ", "")}
-          </text>
-        </g>
-      ))}
+      {ticks.map((t) => {
+        const f = t / max;
+        return (
+          <g key={t}>
+            <line x1="44" x2={W - 6} y1={plotH - f * (plotH - 24)} y2={plotH - f * (plotH - 24)} className="stroke-border" strokeDasharray={t === 0 ? undefined : "3 5"} />
+            <text x="38" y={plotH - f * (plotH - 24) + 4} textAnchor="end" className="fill-muted text-[11px]">
+              {t === 0 ? "0" : format(t).replace("NPR ", "")}
+            </text>
+          </g>
+        );
+      })}
+      {allZero && (
+        <text x={(W + 44) / 2} y={plotH / 2} textAnchor="middle" className="fill-muted text-[13px]">
+          No fee payments in the last 7 days
+        </text>
+      )}
       {bars.map((b, i) => {
         const h = Math.max(2, (b.amount / max) * (plotH - 24));
         const x = 44 + i * ((W - 50) / bars.length) + ((W - 50) / bars.length - barW) / 2;
@@ -346,11 +356,13 @@ export function Donut({
   late,
   absent,
   pct,
+  empty = false,
 }: {
   present: number;
   late: number;
   absent: number;
   pct: number;
+  empty?: boolean;
 }) {
   const total = Math.max(1, present + late + absent);
   const r = 54;
@@ -365,7 +377,7 @@ export function Donut({
     <div
       className="relative h-36 w-36 shrink-0"
       role="img"
-      aria-label={`${pct}% present or late today (${present} present, ${late} late, ${absent} absent)`}
+      aria-label={empty ? "Attendance not marked yet today" : `${pct}% present or late today (${present} present, ${late} late, ${absent} absent)`}
     >
       <svg viewBox="0 0 132 132" className="h-full w-full -rotate-90">
         <circle cx="66" cy="66" r={r} fill="none" strokeWidth="17" className="stroke-surface-muted" />
@@ -391,7 +403,7 @@ export function Donut({
       </svg>
       <div className="absolute inset-0 grid place-items-center text-center">
         <span>
-          <span className="block text-2xl font-bold tracking-tight text-on-surface">{pct}%</span>
+          <span className="block text-2xl font-bold tracking-tight text-on-surface">{empty ? "—" : `${pct}%`}</span>
           <span className="block text-[11px] font-medium text-muted">Present</span>
         </span>
       </div>

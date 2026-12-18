@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   attendancePct,
+  chartTicks,
   countJoinedSince,
+  countNewTeachers,
   countTeachers,
   feeLast7Days,
   formatNPR,
@@ -63,5 +65,37 @@ describe("teachers", () => {
   });
   it("counts active joiners since a date", () => {
     expect(countJoinedSince(staff, "2026-04-01")).toBe(2);
+  });
+  it("new-teacher chip uses the same pool as the total (new ≤ total)", () => {
+    // Accountant joined recently but is not a teacher: not in either count.
+    expect(countNewTeachers(staff, "2026-04-01")).toBe(1);
+    expect(countNewTeachers(staff, "2026-04-01")).toBeLessThanOrEqual(countTeachers(staff));
+  });
+  it("falls back to active staff when no teaching designations are set", () => {
+    const noDesignations = [
+      { role: "", status: "active", joined: "2026-05-01" },
+      { role: "Staff", status: "active", joined: "2026-06-01" },
+      { role: "", status: "inactive", joined: "2026-06-01" },
+    ];
+    expect(countTeachers(noDesignations)).toBe(2);
+    expect(countNewTeachers(noDesignations, "2026-04-01")).toBe(2);
+  });
+});
+
+describe("chartTicks", () => {
+  it("gives a sensible 0–1,000 axis for all-zero data", () => {
+    expect(chartTicks(0)).toEqual([0, 250, 500, 750, 1000]);
+  });
+  it("uses nice steps at/above the max", () => {
+    expect(chartTicks(6800)).toEqual([0, 2000, 4000, 6000, 8000]);
+    expect(chartTicks(400)).toEqual([0, 100, 200, 300, 400]);
+    expect(chartTicks(1840000)).toEqual([0, 500000, 1000000, 1500000, 2000000]);
+    for (const max of [1, 7, 999, 12345, 999999]) {
+      const t = chartTicks(max);
+      expect(t).toHaveLength(5);
+      expect(t[0]).toBe(0);
+      expect(t[4]).toBeGreaterThanOrEqual(max);
+      expect(new Set(t).size).toBe(5);
+    }
   });
 });
