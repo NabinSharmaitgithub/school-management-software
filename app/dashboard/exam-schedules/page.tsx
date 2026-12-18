@@ -20,7 +20,7 @@ import {
 } from "@/lib/data";
 import type { Exam, ExamSession, Subject, Class } from "@/lib/data";
 import { Alert, Field, GlassButton, GlassCard, Input, Modal, Select, Skeleton, StatusPill } from "@/components/ui";
-import { currentAcademicYear, normalizeAcademicYear, todayLocal } from "@/lib/utils";
+import { currentAcademicYear, normalizeAcademicYear, safeFilenamePart, todayLocal } from "@/lib/utils";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -289,7 +289,7 @@ export default function ExamSchedulesPage() {
     let y = 18;
 
     // Header: logo (image if set, else school initial in a colored circle) + name, horizontally
-    const nameX = M + (settings.logo_url ? 34 : 0);
+    let nameX = M + (settings.logo_url ? 34 : 0);
     if (settings.logo_url) {
       const logoY = y - 14;
       const logoH = 12;
@@ -308,6 +308,7 @@ export default function ExamSchedulesPage() {
         y = Math.max(y, logoY + 12);
       } catch {
         settings.logo_url = "";
+        nameX = M; // logo failed: don't leave a 34mm gap before the name
       }
     }
     // No logo set: print no logo rather than an invented initial badge.
@@ -349,8 +350,11 @@ export default function ExamSchedulesPage() {
       doc.setFont("helvetica", "bold");
       doc.text(k, M, y);
       doc.setFont("helvetica", "normal");
-      doc.text(doc.splitTextToSize(v, W - M * 2 - labelW) as string[], M + labelW, y);
-      y += Math.max(5, doc.getTextDimensions(v).h + 1);
+      const valueLines = doc.splitTextToSize(v, W - M * 2 - labelW) as string[];
+      doc.text(valueLines, M + labelW, y);
+      // Advance by the WRAPPED height, not one line, or long class lists
+      // overlap the next detail row.
+      y += Math.max(5, valueLines.length * 5 + 1);
     }
     y += 6;
 
@@ -393,7 +397,7 @@ export default function ExamSchedulesPage() {
     doc.text(doc.splitTextToSize(feeNote, W - M * 2) as string[], M, pageH - 22);
 
     const gradePart = gradeFilter === "All" ? "all" : `grade-${gradeFilter}`;
-    doc.save(`exam-schedule-${gradePart}-${exam.academic_year.replace(/\s+/g, "-")}.pdf`);
+    doc.save(`exam-schedule-${safeFilenamePart(gradePart, "all")}-${safeFilenamePart(exam.academic_year, "year")}.pdf`);
   }
 
   return (
