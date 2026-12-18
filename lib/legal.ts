@@ -20,6 +20,7 @@ export const LEGAL = {
   rightsResponseTime: "[Response Time for Data-Rights Requests, e.g. 30 days]",
   refundTimeline: "[Refund Review and Processing Timeline]",
   retentionSchedule: "[Retention Periods by Record Type]",
+  smsProvider: "[SMS Provider Name, e.g. Sparrow SMS / Aakash SMS]",
   lastUpdated: "17 December 2026",
   version: "2.1",
 } as const;
@@ -38,6 +39,7 @@ export const LEGAL_EDITABLE_FIELDS = [
   "rightsResponseTime",
   "refundTimeline",
   "retentionSchedule",
+  "smsProvider",
 ] as const satisfies readonly (keyof LegalSettings)[];
 
 export type LegalEditableField = (typeof LEGAL_EDITABLE_FIELDS)[number];
