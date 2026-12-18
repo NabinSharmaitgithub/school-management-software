@@ -16,17 +16,23 @@ import {
   listMarks, listPayments, listRooms, listRouteAssignments, listRoutes,
   listStaff, listStudents, listSubjects, listTimetable, listUsers,
   listVehicles, saveAdminSettings, updateSchoolSettings, updateUserRole,
+  getLegalSettings, saveLegalSettings,
 } from "@/lib/data";
+import {
+  LEGAL, LEGAL_EDITABLE_FIELDS, legalPlaceholderFields, mergeLegalSettings,
+  type LegalEditableField,
+} from "@/lib/legal";
+import { invalidateLegalCache } from "@/components/legal-page";
 import type { Class, SchoolSettings, Subject, UserRecord, UserRole } from "@/lib/data";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 import { AdminNotifications } from "@/components/dashboard/admin-notifications";
 import {
   Alert, Button, Card, Field, Input, Modal, PageHeader, Select, Skeleton,
-  StatusPill, Tabs, Toast,
+  StatusPill, Tabs, Textarea, Toast,
 } from "@/components/ui";
 import { GRADE_BANDS, currentAcademicYear, todayLocal } from "@/lib/utils";
 
-const TABS = ["General", "Users & Roles", "Academic", "Notifications", "Security", "Backup"] as const;
+const TABS = ["General", "Users & Roles", "Academic", "Notifications", "Legal", "Security", "Backup"] as const;
 type Tab = (typeof TABS)[number];
 type GradeRow = { grade: string; range: string; gpa: string; description: string };
 
@@ -37,6 +43,21 @@ const defaultGrades = (): GradeRow[] =>
     gpa: String(b.gpa),
     description: "",
   }));
+
+const LEGAL_FIELD_META: Record<LegalEditableField, {
+  label: string; hint: string; placeholder: string; multiline?: boolean; type?: string;
+}> = {
+  schoolName: { label: "School name", hint: "Legal name of the school as it should appear on the legal pages.", placeholder: "e.g. Shree Example Secondary School" },
+  schoolAddress: { label: "School address", hint: "Postal address shown in the contact block on every legal page.", placeholder: "e.g. Ward 5, Example Municipality, District, Nepal", multiline: true },
+  privacyEmail: { label: "Privacy / grievance email", hint: "Where privacy and grievance messages should be sent.", placeholder: "e.g. privacy@school.edu.np", type: "email" },
+  schoolPhone: { label: "School phone", hint: "Phone number shown on the legal pages.", placeholder: "e.g. +977-1-4XXXXXX", type: "tel" },
+  dataContact: { label: "Data protection contact", hint: "Name and role of the person responsible for data protection.", placeholder: "e.g. Jane Sharma, Principal" },
+  accessibilityEmail: { label: "Accessibility contact email", hint: "Where accessibility barrier reports should be sent. Can match the privacy email.", placeholder: "e.g. accessibility@school.edu.np", type: "email" },
+  governingLaw: { label: "Governing law", hint: "Law and jurisdiction governing the Terms of Service.", placeholder: "e.g. the laws of Nepal" },
+  rightsResponseTime: { label: "Data-rights response time", hint: "How quickly you aim to respond to data-rights and grievance requests.", placeholder: "e.g. 30 days" },
+  refundTimeline: { label: "Refund timeline", hint: "How long approved fee refunds take to review and process.", placeholder: "e.g. 14 working days from approval", multiline: true },
+  retentionSchedule: { label: "Record retention periods", hint: "How long each record type is kept (student, finance, staff, logs…).", placeholder: "e.g. Student academic records: permanently archived; fee records: 7 years; …", multiline: true },
+};
 
 export default function AdminSettingsPage() {
   const scope = useTeacherScope();
@@ -54,14 +75,24 @@ export default function AdminSettingsPage() {
   const [confirmDeleteUser, setConfirmDeleteUser] = useState<UserRecord | null>(null);
   const [exporting, setExporting] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [legalForm, setLegalForm] = useState<Record<LegalEditableField, string>>(
+    () => Object.fromEntries(LEGAL_EDITABLE_FIELDS.map((f) => [f, ""])) as Record<LegalEditableField, string>,
+  );
+  const [legalLastUpdated, setLegalLastUpdated] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const [s, stored, u, c, sub] = await Promise.all([
+      const [s, stored, u, c, sub, legal] = await Promise.all([
         getSchoolSettings(), getAdminSettings(), listUsers(), listClasses(), listSubjects(),
+        getLegalSettings().catch((): Partial<Record<LegalEditableField | "lastUpdated", string>> => ({})),
       ]);
+      setLegalForm(Object.fromEntries(LEGAL_EDITABLE_FIELDS.map((f) => {
+        const v = legal[f];
+        return [f, typeof v === "string" && !/^\[.*\]$/.test(v.trim()) ? v : ""];
+      })) as Record<LegalEditableField, string>);
+      setLegalLastUpdated(typeof legal.lastUpdated === "string" ? legal.lastUpdated : "");
       setSchool(s);
       setPassMark(String(s.pass_mark ?? 35));
       const storedGrades = (stored.academic as { grades?: GradeRow[] } | undefined)?.grades;
@@ -79,6 +110,11 @@ export default function AdminSettingsPage() {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get("tab");
+    if (t && (TABS as readonly string[]).includes(t)) setTab(t as Tab);
+  }, []);
 
   const filteredUsers = useMemo(() => {
     const t = q.trim().toLowerCase();
@@ -103,6 +139,31 @@ export default function AdminSettingsPage() {
         grades: grades.map((g) => ({ ...g, gpa: Number(g.gpa) || 0 })),
       });
       setSaved("Grade bands saved. Report cards use these bands.");
+      setError("");
+    } catch (e) { setError((e as Error).message); } finally { setSaving(false); }
+  }
+
+  const legalMissing = legalPlaceholderFields(mergeLegalSettings(legalForm));
+
+  async function saveLegal() {
+    const data = Object.fromEntries(
+      LEGAL_EDITABLE_FIELDS.map((f) => [f, legalForm[f].trim()]),
+    ) as Record<LegalEditableField, string>;
+    for (const f of ["privacyEmail", "accessibilityEmail"] as const) {
+      if (data[f] && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data[f])) {
+        setError(`${LEGAL_FIELD_META[f].label} does not look like a valid email address.`);
+        return;
+      }
+    }
+    setSaving(true);
+    try {
+      await saveLegalSettings(data);
+      invalidateLegalCache();
+      setLegalForm(data);
+      setLegalLastUpdated(new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Kathmandu", day: "numeric", month: "long", year: "numeric",
+      }).format(new Date()));
+      setSaved("Legal details saved. The public legal pages now show them.");
       setError("");
     } catch (e) { setError((e as Error).message); } finally { setSaving(false); }
   }
@@ -349,6 +410,71 @@ export default function AdminSettingsPage() {
       )}
 
       {tab === "Notifications" && <AdminNotifications />}
+
+      {tab === "Legal" && (
+        <Card className="space-y-4 p-5">
+          <div>
+            <h2 className="text-base font-semibold text-on-surface">Legal page details</h2>
+            <p className="text-sm text-muted">
+              These values appear immediately on the public legal pages (Privacy Policy,
+              Terms, Children&rsquo;s Privacy, Cookie Policy, Fees &amp; Refunds,
+              Accessibility, Contact). Fields left empty keep showing bracketed
+              placeholders. Only admins can edit them. Have the pages reviewed by a
+              qualified lawyer in Nepal before relying on them.
+            </p>
+            <p className="mt-1 text-sm text-muted">
+              Version {LEGAL.version}
+              {legalLastUpdated ? ` · Last updated ${legalLastUpdated}` : " · Not saved yet"}
+            </p>
+          </div>
+          {legalMissing.length > 0 ? (
+            <Alert
+              type="warning"
+              message={`${legalMissing.length} of ${LEGAL_EDITABLE_FIELDS.length} fields are still empty: ${legalMissing.map((f) => LEGAL_FIELD_META[f].label).join(", ")}.`}
+            />
+          ) : (
+            <Alert type="success" message="All legal fields are filled in." />
+          )}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {LEGAL_EDITABLE_FIELDS.map((f) => {
+              const meta = LEGAL_FIELD_META[f];
+              const empty = !legalForm[f].trim();
+              return (
+                <Field
+                  key={f}
+                  label={`${meta.label}${empty ? " — not filled yet" : ""}`}
+                  hint={meta.hint}
+                  className={meta.multiline ? "lg:col-span-2" : undefined}
+                >
+                  {meta.multiline ? (
+                    <Textarea
+                      rows={3}
+                      value={legalForm[f]}
+                      placeholder={meta.placeholder}
+                      onChange={(e) => setLegalForm((v) => ({ ...v, [f]: e.target.value }))}
+                    />
+                  ) : (
+                    <Input
+                      type={meta.type ?? "text"}
+                      value={legalForm[f]}
+                      placeholder={meta.placeholder}
+                      onChange={(e) => setLegalForm((v) => ({ ...v, [f]: e.target.value }))}
+                    />
+                  )}
+                </Field>
+              );
+            })}
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button onClick={() => void saveLegal()} disabled={saving} title={saving ? "Saving…" : undefined}>
+              {saving ? "Saving…" : "Save legal details"}
+            </Button>
+            <Link href="/privacy-policy" target="_blank" className="text-sm font-medium text-primary hover:underline">
+              View public legal pages
+            </Link>
+          </div>
+        </Card>
+      )}
 
       {tab === "Security" && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
