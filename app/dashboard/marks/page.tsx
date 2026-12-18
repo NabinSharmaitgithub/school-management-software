@@ -230,7 +230,7 @@ export default function MarksPage() {
     <div className="space-y-6">
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">Marks & Gradebook</h1>
+          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Marks & Gradebook</h1>
           <p className="text-sm text-on-surface/60">{marks.length} entries recorded</p>
         </div>
         <div className="flex gap-2">

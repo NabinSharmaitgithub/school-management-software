@@ -349,7 +349,7 @@ csvRow([r.student.roll_number, r.marks, ...(hasPractical ? [r.practical] : []), 
     return (
       <div className="space-y-6">
         <header className="glass-panel p-4">
-          <h1 className="text-xl font-semibold">Bulk Marks Entry</h1>
+          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Bulk Marks Entry</h1>
         </header>
         <GlassCard className="p-6">
           <p className="text-sm text-on-surface/60">
@@ -365,7 +365,7 @@ csvRow([r.student.roll_number, r.marks, ...(hasPractical ? [r.practical] : []), 
     <div className="space-y-6">
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">Bulk Marks Entry</h1>
+          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Bulk Marks Entry</h1>
           <p className="text-sm text-on-surface/60">
             {rows.length} enrolled students · {invalidCount > 0 && `${invalidCount} row${invalidCount > 1 ? "s" : ""} invalid · `}
             {invalidCount === 0 ? "Ready to save" : "Fix highlighted cells to save"}

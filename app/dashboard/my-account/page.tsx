@@ -116,7 +116,7 @@ export default function MyAccountPage() {
     <div className="space-y-6">
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">My Account</h1>
+          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">My Account</h1>
           <p className="text-sm text-on-surface/60">Your profile and sign-in settings</p>
         </div>
         {scope.isAdmin && (
