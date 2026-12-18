@@ -27,6 +27,7 @@ import {
 } from "@/components/dashboard/nav";
 import { getLegalSettings, getSchoolSettings, getUserByEmail } from "@/lib/data";
 import { NotificationBell } from "@/components/dashboard/notification-bell";
+import { ScrollReveal } from "@/components/dashboard/scroll-reveal";
 import { disablePushOnThisDevice } from "@/lib/notification-client";
 import { Avatar, Button, Skeleton, ThemeToggle } from "@/components/ui";
 import { cn } from "@/lib/cn";
@@ -379,7 +380,9 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               <p className="text-sm text-muted">This page is not available for your role. Redirecting…</p>
             </div>
           ) : isKnownRole(role) ? (
-            children
+            <div key={pathname} className="page-enter">
+              {children}
+            </div>
           ) : (
             <div className="glass-card mx-auto mt-10 max-w-md p-8 text-center">
               <span className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200">
@@ -397,6 +400,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               </Button>
             </div>
           )}
+          <ScrollReveal />
         </main>
         <footer className="no-print px-4 py-4 sm:px-6">
           <nav
