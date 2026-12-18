@@ -47,7 +47,7 @@ function applyTheme(pref: ThemePreference) {
 }
 
 /** System → Light → Dark cycle; persisted in localStorage, no-flash via layout script. */
-export function ThemeToggle({ className }: { className?: string }) {
+export function ThemeToggle({ className, variant }: { className?: string; variant?: "pill" }) {
   const [pref, setPref] = useState<ThemePreference>("system");
 
   useEffect(() => {
@@ -61,6 +61,54 @@ export function ThemeToggle({ className }: { className?: string }) {
     return () => mq.removeEventListener("change", onChange);
   }, []);
 
+  if (variant === "pill") {
+    const dark =
+      pref === "dark" ||
+      (pref === "system" &&
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-color-scheme: dark)").matches);
+    const choose = (value: ThemePreference) => {
+      setPref(value);
+      localStorage.setItem(THEME_STORAGE_KEY, value);
+      applyTheme(value);
+    };
+    return (
+      <div
+        role="group"
+        aria-label="Colour theme"
+        className={cn(
+          "flex items-center gap-1 rounded-full border border-border bg-surface-muted p-1",
+          className
+        )}
+      >
+        {(
+          [
+            { value: "light" as const, label: "Light", Icon: Sun },
+            { value: "dark" as const, label: "Dark", Icon: Moon },
+          ]
+        ).map(({ value, label, Icon }) => {
+          const active = dark === (value === "dark");
+          return (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={active}
+              onClick={() => choose(value)}
+              className={cn(
+                "inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors",
+                active
+                  ? "bg-primary text-primary-foreground"
+                  : "text-on-surface-v2 hover:text-on-surface"
+              )}
+            >
+              <Icon className="h-4 w-4" aria-hidden="true" />
+              {label}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
   const next: Record<ThemePreference, ThemePreference> = {
     system: "light",
     light: "dark",
