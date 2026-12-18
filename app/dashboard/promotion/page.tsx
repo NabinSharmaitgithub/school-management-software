@@ -221,7 +221,7 @@ export default function PromotionPage() {
     <div className="space-y-6">
       <header className="card p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-slate-900">Student Promotion</h1>
+          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Student Promotion</h1>
           <p className="text-sm text-slate-500">
             Promote students to the next class and academic session.
           </p>

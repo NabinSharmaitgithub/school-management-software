@@ -100,7 +100,7 @@ export default function MyFeesPage() {
   return (
     <div className="space-y-6">
       <header className="glass-panel p-4">
-        <h1 className="text-xl font-semibold">My Fees</h1>
+        <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">My Fees</h1>
         <p className="text-sm text-on-surface/60">
           {children.length > 0
             ? `Fee statement for ${children.map((c) => c.name).join(", ")}`

@@ -204,7 +204,7 @@ export default function MyClassPage() {
     <div className="space-y-6">
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">My Class</h1>
+          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">My Class</h1>
           <p className="text-sm text-on-surface/60">
             Manage your class — students, attendance and results.
           </p>
