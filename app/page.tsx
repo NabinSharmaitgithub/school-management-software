@@ -62,7 +62,7 @@ const FEATURES = [
   {
     icon: BarChart3,
     title: "Fees, Attendance & Exams",
-    sub: "One secure record for everyone",
+    sub: "Invoices, receipts and report cards in one place",
   },
   {
     icon: Landmark,

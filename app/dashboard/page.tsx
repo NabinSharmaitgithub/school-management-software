@@ -76,7 +76,7 @@ import { formatNepaliDate, formatNepaliDateDevanagari } from "@/lib/nepali-date"
 import { cn } from "@/lib/cn";
 import {
   attendancePct,
-  countJoinedSince,
+  countNewTeachers,
   countTeachers,
   feeLast7Days,
   formatNPR,
@@ -317,7 +317,7 @@ export default function DashboardPage() {
             feesWeek,
             feesPrevWeek,
             teachers: countTeachers(staff),
-            teachersNew: countJoinedSince(staff, academicStart),
+            teachersNew: countNewTeachers(staff, academicStart),
             attPrevPct,
             schedule: todaysSchedule(
               timetable,
@@ -605,24 +605,29 @@ function AdminView({ view }: { view: Extract<View, { kind: "admin" }> }) {
 
         <BentoCard className="xl:col-span-4">
           <CardHeading title="Attendance Today" href="/dashboard/attendance" hrefLabel="Open" />
-          {att && attTotal ? (
-            <>
-              <div className="mt-4 flex flex-wrap items-center gap-5">
-                <Donut present={att.present} late={att.late} absent={att.absent} pct={attPct ?? 0} />
-                <ul className="min-w-32 flex-1 space-y-2.5 text-sm">
-                  <LegendDot className="bg-teal-700" label="Present" value={att.present} total={attTotal} />
-                  <LegendDot className="bg-rose-500" label="Absent" value={att.absent} total={attTotal} />
-                  <LegendDot className="bg-amber-500" label="Late" value={att.late} total={attTotal} />
-                </ul>
-              </div>
-              <p className="mt-5 rounded-lg bg-surface-muted px-3 py-2.5 text-center text-sm font-medium text-on-surface-v2">
-                {(att.present + att.late).toLocaleString("en-IN")} of{" "}
-                {attTotal.toLocaleString("en-IN")} students marked present
-              </p>
-            </>
-          ) : (
-            <p className="mt-6 text-sm text-muted">
-              Attendance hasn&rsquo;t been marked yet today.{" "}
+          {/* Donut always renders (reference layout); unmarked = muted
+              empty ring, zero legend, and the mark prompt below. */}
+          <div className="mt-4 flex flex-wrap items-center gap-5">
+            <Donut
+              present={att?.present ?? 0}
+              late={att?.late ?? 0}
+              absent={att?.absent ?? 0}
+              pct={attPct ?? 0}
+              empty={!attTotal}
+            />
+            <ul className="min-w-32 flex-1 space-y-2.5 text-sm">
+              <LegendDot className="bg-teal-700" label="Present" value={att?.present ?? 0} total={attTotal} />
+              <LegendDot className="bg-rose-500" label="Absent" value={att?.absent ?? 0} total={attTotal} />
+              <LegendDot className="bg-amber-500" label="Late" value={att?.late ?? 0} total={attTotal} />
+            </ul>
+          </div>
+          <p className="mt-5 rounded-lg bg-surface-muted px-3 py-2.5 text-center text-sm font-medium text-on-surface-v2">
+            {attTotal
+              ? `${((att?.present ?? 0) + (att?.late ?? 0)).toLocaleString("en-IN")} of ${attTotal.toLocaleString("en-IN")} students marked present`
+              : "Attendance hasn't been marked yet today"}
+          </p>
+          {!attTotal && (
+            <p className="mt-3 text-center text-sm text-muted">
               <Link href="/dashboard/attendance" className="font-semibold text-primary hover:underline">
                 Mark attendance
               </Link>
