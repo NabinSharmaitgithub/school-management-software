@@ -76,7 +76,7 @@ export default function HelpPage() {
       <PageHeader title="Help" description="How to use this portal, for your role." />
       {sections.map((s) => (
         <Card key={s.title} className="space-y-3 p-5">
-          <h2 className="text-base font-semibold text-on-surface">{s.title}</h2>
+          <h2 className="text-base font-bold tracking-tight text-on-surface">{s.title}</h2>
           <ul className="list-disc space-y-2 pl-5 text-sm text-on-surface-v2">
             {s.items.map((item, i) => (
               <li key={i}>
@@ -92,7 +92,7 @@ export default function HelpPage() {
         </Card>
       ))}
       <Card className="space-y-3 p-5">
-        <h2 className="text-base font-semibold text-on-surface">Legal</h2>
+        <h2 className="text-base font-bold tracking-tight text-on-surface">Legal</h2>
         <nav aria-label="Legal pages" className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
           {LEGAL_LINKS.map((l) => (
             <Link key={l.href} href={l.href} className="py-1 text-primary hover:underline">

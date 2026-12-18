@@ -320,7 +320,7 @@ export default function FinancePage() {
       <header className="glass-panel p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-xl font-semibold">Finance</h1>
+            <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Finance</h1>
             <p className="text-sm text-on-surface/60">
               {tab === "payroll"
                 ? "Staff salaries, payslips and payment tracking"
