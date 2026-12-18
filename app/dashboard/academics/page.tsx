@@ -36,7 +36,7 @@ export default function AcademicsPage() {
     <div className="space-y-6">
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">Academics</h1>
+          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Academics</h1>
           <p className="text-sm text-on-surface/60">Classes, sections and subjects</p>
         </div>
         <div className="flex gap-1 bg-slate-50 border border-slate-200 rounded-lg p-1">

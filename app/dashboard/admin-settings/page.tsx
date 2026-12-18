@@ -235,7 +235,7 @@ export default function AdminSettingsPage() {
       {tab === "General" && school && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <Card className="space-y-3 p-5">
-            <h2 className="text-base font-semibold text-on-surface">School identity (from Settings)</h2>
+            <h2 className="text-base font-bold tracking-tight text-on-surface">School identity (from Settings)</h2>
             <p className="text-sm text-muted">
               Settings is the single source of truth. This page only reads it, so the two
               can never disagree.
@@ -258,7 +258,7 @@ export default function AdminSettingsPage() {
             </Link>
           </Card>
           <Card className="space-y-3 p-5">
-            <h2 className="text-base font-semibold text-on-surface">Passing percentage</h2>
+            <h2 className="text-base font-bold tracking-tight text-on-surface">Passing percentage</h2>
             <p className="text-sm text-muted">Used by report cards for PASS/FAIL. Stored in the same school settings.</p>
             <Field label="Pass mark %">
               <Input type="number" min="0" max="100" value={passMark} onChange={(e) => setPassMark(e.target.value)} />
@@ -277,7 +277,7 @@ export default function AdminSettingsPage() {
         <Card className="space-y-4 p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-semibold text-on-surface">Provisioned users</h2>
+              <h2 className="text-base font-bold tracking-tight text-on-surface">Provisioned users</h2>
               <p className="text-sm text-muted">
                 A login only works with a provisioned record here. Creating the sign-in
                 account itself is done in Firebase Authentication; link children in
@@ -352,7 +352,7 @@ export default function AdminSettingsPage() {
       {tab === "Academic" && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <Card className="space-y-3 p-5">
-            <h2 className="text-base font-semibold text-on-surface">Classes &amp; subjects</h2>
+            <h2 className="text-base font-bold tracking-tight text-on-surface">Classes &amp; subjects</h2>
             <p className="text-sm text-muted">
               {classes.length} class{classes.length === 1 ? "" : "es"} · {subjects.length} subject{subjects.length === 1 ? "" : "s"}.
               Current academic year: {currentAcademicYear()}.
@@ -366,7 +366,7 @@ export default function AdminSettingsPage() {
           </Card>
           <Card className="space-y-3 p-5">
             <div className="flex items-center justify-between gap-3">
-              <h2 className="text-base font-semibold text-on-surface">Grade bands</h2>
+              <h2 className="text-base font-bold tracking-tight text-on-surface">Grade bands</h2>
               <Button variant="ghost" onClick={() => setGrades((g) => [...g, { grade: "", range: "", gpa: "", description: "" }])}>
                 Add grade
               </Button>
@@ -414,7 +414,7 @@ export default function AdminSettingsPage() {
       {tab === "Legal" && (
         <Card className="space-y-4 p-5">
           <div>
-            <h2 className="text-base font-semibold text-on-surface">Legal page details</h2>
+            <h2 className="text-base font-bold tracking-tight text-on-surface">Legal page details</h2>
             <p className="text-sm text-muted">
               These values appear immediately on the public legal pages (Privacy Policy,
               Terms, Children&rsquo;s Privacy, Cookie Policy, Fees &amp; Refunds,
@@ -479,7 +479,7 @@ export default function AdminSettingsPage() {
       {tab === "Security" && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <Card className="space-y-3 p-5">
-            <h2 className="text-base font-semibold text-on-surface">Access control</h2>
+            <h2 className="text-base font-bold tracking-tight text-on-surface">Access control</h2>
             <p className="text-sm text-muted">Enforced by Firestore security rules, not by toggles here.</p>
             <ul className="list-disc space-y-2 pl-5 text-sm text-on-surface-v2">
               <li>Only provisioned users (a users record created by an admin) can access data; signing in alone grants nothing.</li>
@@ -490,7 +490,7 @@ export default function AdminSettingsPage() {
             </ul>
           </Card>
           <Card className="space-y-3 p-5">
-            <h2 className="text-base font-semibold text-on-surface">Authentication</h2>
+            <h2 className="text-base font-bold tracking-tight text-on-surface">Authentication</h2>
             <p className="text-sm text-muted">Managed in Firebase Authentication.</p>
             <ul className="list-disc space-y-2 pl-5 text-sm text-on-surface-v2">
               <li>Passwords, sign-in providers and account disabling live in the Firebase Console.</li>
@@ -508,7 +508,7 @@ export default function AdminSettingsPage() {
       {tab === "Backup" && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <Card className="space-y-3 p-5">
-            <h2 className="text-base font-semibold text-on-surface">Export school data (JSON)</h2>
+            <h2 className="text-base font-bold tracking-tight text-on-surface">Export school data (JSON)</h2>
             <p className="text-sm text-muted">
               Downloads students, staff, classes, subjects, invoices, payments, marks,
               attendance, fee structures, exams, timetable, hostel and transport records
@@ -520,7 +520,7 @@ export default function AdminSettingsPage() {
             </Button>
           </Card>
           <Card className="space-y-3 p-5">
-            <h2 className="text-base font-semibold text-on-surface">Restore &amp; automatic backups</h2>
+            <h2 className="text-base font-bold tracking-tight text-on-surface">Restore &amp; automatic backups</h2>
             <p className="text-sm text-muted">
               Restore and scheduled backups are not available in this app. Use the Firebase
               Console&rsquo;s managed Firestore export/import (and scheduled backups on
