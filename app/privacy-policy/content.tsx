@@ -101,7 +101,7 @@ export default function PrivacyPolicyContent() {
         <Ul
           items={[
             "Google Firebase (authentication, Firestore database hosting and Firebase Cloud Messaging) — account sign-in, Portal records, and delivery of push notifications to devices that opted in.",
-            "An SMS provider chosen by the School — [SMS Provider Name, e.g. Sparrow SMS / Aakash SMS] — which receives the recipient phone number and message text solely to deliver school alerts by SMS.",
+            `An SMS provider chosen by the School — ${LEGAL.smsProvider} — which receives the recipient phone number and message text solely to deliver school alerts by SMS.`,
             "Cloudinary — storage of uploaded profile photos and the school logo, where the School enables uploads.",
             "Vercel — hosting and delivery of the Portal web application.",
             "Google Fonts — font files loaded by your browser, which involves your browser contacting Google servers.",
