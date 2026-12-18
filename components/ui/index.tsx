@@ -140,9 +140,9 @@ export function ThemeToggle({ className, variant }: { className?: string; varian
 
 /* ------------------------------------------------------------------ basics */
 
-const CARD = "bg-surface border border-border rounded-lg shadow-card text-on-surface";
+const CARD = "bg-surface border border-border rounded-lg shadow-card text-on-surface transition-shadow duration-200 hover:shadow-md";
 const INPUT =
-  "w-full min-h-11 bg-surface border border-border rounded-md px-3 py-2.5 text-sm text-on-surface placeholder:text-muted transition-colors focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary disabled:opacity-60 aria-[invalid=true]:border-rose-500 aria-[invalid=true]:ring-rose-500/30";
+  "w-full min-h-11 bg-surface border border-border rounded-md px-3 py-2.5 text-sm text-on-surface shadow-sm placeholder:text-muted transition-[border-color,box-shadow] duration-150 hover:border-border-hover focus:outline-none focus:ring-[3px] focus:ring-primary/25 focus:border-primary disabled:opacity-60 aria-[invalid=true]:border-rose-500 aria-[invalid=true]:ring-rose-500/25";
 
 export function Card({ className, children, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
@@ -174,7 +174,7 @@ export function buttonClasses(
     lg: "min-h-12 px-5 py-3 text-[15px]",
   };
   return cn(
-    "inline-flex items-center justify-center gap-2 rounded-md transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 disabled:cursor-not-allowed disabled:opacity-60",
+    "inline-flex items-center justify-center gap-2 rounded-md transition-[background-color,color,transform,box-shadow] duration-150 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 disabled:cursor-not-allowed disabled:opacity-60",
     variants[variant],
     sizes[size],
     className
@@ -306,8 +306,8 @@ export function PageHeader({
       className={cn("no-print flex flex-wrap items-start justify-between gap-3", className)}
     >
       <div className="min-w-0">
-        <h1 className="text-2xl font-bold tracking-tight text-on-surface">{title}</h1>
-        {description && <p className="mt-1 text-sm text-muted">{description}</p>}
+        <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">{title}</h1>
+        {description && <p className="mt-1 max-w-2xl text-sm text-muted">{description}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </header>
@@ -343,7 +343,7 @@ export function Tabs<T extends string>({
       role="tablist"
       aria-label={label}
       className={cn(
-        "inline-flex max-w-full flex-wrap gap-1 rounded-lg border border-border bg-surface-muted p-1",
+        "inline-flex max-w-full flex-wrap gap-1 rounded-lg border border-border bg-surface p-1 shadow-card",
         className
       )}
     >
@@ -363,7 +363,7 @@ export function Tabs<T extends string>({
             onClick={() => onChange(item.value)}
             onKeyDown={(e) => onKeyDown(e, i)}
             className={cn(
-              "inline-flex min-h-11 items-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition-colors",
+              "inline-flex min-h-11 items-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition-[background-color,color,transform] duration-150 active:scale-[0.98]",
               selected
                 ? "bg-primary text-primary-foreground shadow-sm"
                 : "text-on-surface-v2 hover:bg-surface hover:text-on-surface"
@@ -523,13 +523,13 @@ export function Modal({
         aria-modal="true"
         aria-label={title}
         className={cn(
-          "relative z-10 max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl border border-border bg-surface p-5 shadow-lg outline-none sm:rounded-xl sm:p-6",
+          "page-enter relative z-10 max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl border border-border bg-surface p-5 shadow-lg outline-none sm:rounded-xl sm:p-6",
           wide ? "max-w-2xl" : "max-w-md"
         )}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="text-base font-semibold text-on-surface">{title}</h2>
+          <h2 className="text-base font-bold tracking-tight text-on-surface">{title}</h2>
           <button
             type="button"
             onClick={onClose}
@@ -685,7 +685,7 @@ export function StatCard({
   };
   return (
     <div className={cn(CARD, "flex flex-col gap-3 p-5", className)}>
-      <div className={cn("grid h-11 w-11 place-items-center rounded-md", toneCls[tone])}>
+      <div className={cn("grid h-11 w-11 place-items-center rounded-xl", toneCls[tone])}>
         {resolveIcon(icon)}
       </div>
       <div className="min-w-0">
@@ -733,7 +733,7 @@ export function EmptyState({
         className
       )}
     >
-      <span className="grid h-14 w-14 place-items-center rounded-full bg-surface-muted text-muted [&>svg]:h-7 [&>svg]:w-7">
+      <span className="grid h-14 w-14 place-items-center rounded-full bg-primary-light text-primary [&>svg]:h-7 [&>svg]:w-7">
         {resolveIcon(icon ?? Inbox)}
       </span>
       <p className="mt-1 font-semibold text-on-surface">{title}</p>
@@ -811,7 +811,7 @@ export function DataTable({
   const align = (a?: string) =>
     a === "right" ? "text-right" : a === "center" ? "text-center" : "text-left";
   return (
-    <div className={cn("overflow-x-auto rounded-lg border border-border bg-surface", className)}>
+    <div className={cn("overflow-x-auto rounded-lg border border-border bg-surface shadow-card", className)}>
       <table className="data-table w-full text-sm">
         {caption && <caption className="sr-only">{caption}</caption>}
         <thead className="sticky top-0 z-10 bg-surface-muted">
@@ -836,7 +836,7 @@ export function DataTable({
             <tr
               key={row.key}
               className={cn(
-                "border-t border-border transition-colors hover:bg-surface-muted/60",
+                "border-t border-border transition-colors even:bg-surface-muted/40 hover:bg-primary-light/30",
                 row.className
               )}
             >
