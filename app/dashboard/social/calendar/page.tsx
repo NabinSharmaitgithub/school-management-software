@@ -93,7 +93,7 @@ function Calendar({ isAdmin }: { isAdmin: boolean }) {
 
       <Card className="p-4">
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="font-semibold text-on-surface">
+          <h2 className="text-base font-bold tracking-tight text-on-surface">
             {cursor.toLocaleString([], { month: "long", year: "numeric" })}
           </h2>
           <div className="flex gap-1">
