@@ -1,0 +1,390 @@
+#!/usr/bin/env python3
+"""Firestore security-rules tests against the local Firebase emulators.
+
+Emulator only: uses a demo-* project id, which can never reach production.
+Start emulators first (firebase-tools >= 16 needs JDK 25; the IPv4 flag
+works around emulator netty failures on some VMs), e.g.:
+  JAVA_TOOL_OPTIONS=-Djava.net.preferIPv4Stack=true \
+    firebase emulators:start --only auth,firestore --project demo-school-rules-test
+Then:
+  python3 scripts/firestore-rules-test.py
+
+Seeds via the emulator "owner" bypass token, creates Auth-emulator users,
+and asserts allow/deny per REST request. Exit code 1 on any failure.
+"""
+import json
+import sys
+import urllib.error
+import urllib.request
+
+PROJECT = "demo-school-rules-test"
+AUTH = "http://127.0.0.1:9099"
+FS = f"http://127.0.0.1:8080/v1/projects/{PROJECT}/databases/(default)/documents"
+
+results = []
+
+
+def req(method, url, body=None, token=None):
+    data = json.dumps(body).encode() if body is not None else None
+    r = urllib.request.Request(url, data=data, method=method)
+    r.add_header("Content-Type", "application/json")
+    if token:
+        r.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(r) as resp:
+            return resp.status, resp.read().decode()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode()
+
+
+def fields(d):
+    out = {}
+    for k, v in d.items():
+        if isinstance(v, bool):
+            out[k] = {"booleanValue": v}
+        elif isinstance(v, int):
+            out[k] = {"integerValue": str(v)}
+        elif isinstance(v, float):
+            out[k] = {"doubleValue": v}
+        elif isinstance(v, str):
+            out[k] = {"stringValue": v}
+        elif v is None:
+            out[k] = {"nullValue": None}
+        elif isinstance(v, list):
+            out[k] = {"arrayValue": {"values": [fields({"x": i})["x"] for i in v]}}
+        elif isinstance(v, dict):
+            out[k] = {"mapValue": {"fields": fields(v)}}
+    return out
+
+
+def doc(d):
+    return {"fields": fields(d)}
+
+
+def check(name, expect_allow, status, detail=""):
+    ok = (status in (200, 201)) if expect_allow else (status in (401, 403))
+    results.append((ok, name, status))
+    print(f"{'PASS' if ok else 'FAIL'}  {name}  -> HTTP {status}"
+          + ("" if ok else f"  (expected {'allow' if expect_allow else 'deny'}) {detail[:300]}"))
+
+
+def sign_up(email, verified=False):
+    """Mint an unsigned emulator JWT (alg=none), as rules-unit-testing does.
+    The Firestore emulator trusts these claims; production never sees them."""
+    import base64, time
+    uid = email.split("@")[0].replace(".", "_") + "_uid"
+    def b64(o):
+        return base64.urlsafe_b64encode(json.dumps(o).encode()).rstrip(b"=").decode()
+    now = int(time.time())
+    token = b64({"alg": "none", "typ": "JWT"}) + "." + b64({
+        "user_id": uid, "sub": uid, "email": email,
+        "email_verified": verified, "aud": PROJECT,
+        "iss": f"https://securetoken.google.com/{PROJECT}",
+        "iat": now, "exp": now + 3600,
+        "firebase": {"identities": {"email": [email]},
+                     "sign_in_provider": "password"},
+    }) + "."
+    return uid, token
+
+
+def seed(path, data):
+    s, b = req("PATCH", f"{FS}/{path}", doc(data), token="owner")
+    assert s == 200, (path, s, b)
+
+
+def get(path, token=None):
+    return req("GET", f"{FS}/{path}", token=token)
+
+
+def patch(path, data, token=None):
+    return req("PATCH", f"{FS}/{path}", doc(data), token=token)
+
+
+def create(coll, doc_id, data, token=None):
+    return req("POST", f"{FS}/{coll}?documentId={doc_id}", doc(data), token=token)
+
+
+def delete(path, token=None):
+    return req("DELETE", f"{FS}/{path}", token=token)
+
+
+def list_coll(coll, token=None):
+    return req("GET", f"{FS}/{coll}?pageSize=10", token=token)
+
+
+def main():
+    # ---- users ----
+    admin_uid, admin = sign_up("admin@test.school", verified=True)
+    teacher_uid, teacher = sign_up("teacher@test.school", verified=True)
+    teacher2_uid, teacher2 = sign_up("teacher2@test.school", verified=True)
+    parent_uid, parent = sign_up("parent@test.school", verified=True)
+    student_uid, student = sign_up("student@test.school", verified=True)
+    unprov_uid, unprov = sign_up("unprov@test.school", verified=True)
+    legacy_uid, legacy = sign_up("legacy@test.school", verified=True)
+    unver_uid, unver = sign_up("unverified@test.school", verified=False)
+
+    seed(f"users/{admin_uid}", {"email": "admin@test.school", "role": "Admin"})
+    seed(f"users/{teacher_uid}", {"email": "teacher@test.school", "role": "Teacher",
+                                  "staff_id": "staff1"})
+    seed(f"users/{teacher2_uid}", {"email": "teacher2@test.school", "role": "Teacher",
+                                   "staff_id": "staff2"})
+    seed(f"users/{parent_uid}", {"email": "parent@test.school", "role": "Parent",
+                                 "student_ids": ["s1"]})
+    seed(f"users/{student_uid}", {"email": "student@test.school", "role": "Student",
+                                  "student_id": "s1"})
+    # legacy email-keyed records (no uid doc)
+    seed("users/legacy@test.school", {"email": "legacy@test.school", "role": "Teacher",
+                                      "staff_id": "staff9"})
+    seed("users/unverified@test.school", {"email": "unverified@test.school", "role": "Admin"})
+
+    # ---- seed data ----
+    seed("assignments/ct_class1", {"type": "class_teacher", "class_id": "class1",
+                                   "email": "teacher@test.school"})
+    seed("assignments/st_class1_sub1", {"type": "subject_teacher", "class_id": "class1",
+                                        "subject_id": "sub1", "email": "teacher@test.school"})
+    seed("students/s1", {"name": "Student One", "class_id": "class1"})
+    seed("students/s2", {"name": "Student Two", "class_id": "class2"})
+    seed("classes/class1", {"name": "Grade 5", "section": "A"})
+    seed("settings/school", {"name": "Test School"})
+    seed("settings/admin_settings", {"secretish": "x"})
+    seed("fee_invoices/inv1", {"student_id": "s1", "total": 100, "discount": 0,
+                               "late_fee": 0, "payable": 100, "paid": 0, "status": "PENDING"})
+    seed("payments/pay1", {"student_id": "s1", "amount": 50, "date": "2026-12-01"})
+    seed("payslips/ps1", {"staff_id": "staff1", "basic": 100, "allowances": 0,
+                          "deductions": 0, "status": "pending"})
+    seed("payslips/ps2", {"staff_id": "staff2", "basic": 100, "allowances": 0,
+                          "deductions": 0, "status": "pending"})
+    seed("staff/staff1", {"name": "Teacher One", "email": "teacher@test.school"})
+    seed("marks/m1", {"student_id": "s1", "subject_id": "sub1", "class_id": "class1",
+                      "exam_term": "first", "max_marks": 100, "marks_obtained": 80,
+                      "published": True})
+    seed("marks/m2", {"student_id": "s1", "subject_id": "sub1", "class_id": "class1",
+                      "exam_term": "first", "max_marks": 100, "marks_obtained": 70,
+                      "published": False})
+    seed("threads/t1", {"name": "Chat", "participant_keys": ["teacher@test.school",
+                        "admin@test.school"], "messages": []})
+    seed("notifications/n1", {"recipient_uid": parent_uid, "title": "Hi", "read": False})
+    seed("notifications/n2", {"recipient_uid": teacher_uid, "title": "Hi2", "read": False})
+    seed("device_tokens/tok1", {"uid": parent_uid, "email": "parent@test.school",
+                                "token": "x" * 30, "platform": "web"})
+    seed("notification_preferences/" + parent_uid,
+         {"uid": parent_uid, "email": "parent@test.school"})
+    seed("iemis_profile/main", {"school_name": "Test", "updatedBy": "admin@test.school"})
+    seed("social_accounts/acc1", {"token_encrypted": "secret"})
+    seed("social_posts/post1", {"text": "hello", "status": "draft", "platforms": ["facebook"],
+                                "media": [], "consent": {},
+                                "created_by_uid": teacher_uid,
+                                "created_by_email": "teacher@test.school",
+                                "created_at": "2026-12-18"})
+    seed("unknown_collection/u1", {"x": 1})
+
+    # ---- unauthenticated ----
+    for path in ["students/s1", "settings/school", "notifications/n1", "classes/class1"]:
+        s, b = get(path)
+        check(f"unauth GET {path} denied", False, s, b)
+    s, b = patch("students/s3", {"name": "X", "class_id": "class1"})
+    check("unauth write students denied", False, s, b)
+    s, b = list_coll("students")
+    check("unauth list students denied", False, s, b)
+
+    # ---- unprovisioned ----
+    for path in ["students/s1", "settings/school", "classes/class1"]:
+        s, b = get(path, unprov)
+        check(f"unprovisioned GET {path} denied", False, s, b)
+    s, b = patch("settings/school", {"name": "Hacked"}, unprov)
+    check("unprovisioned write settings denied", False, s, b)
+    # cannot self-provision
+    s, b = patch(f"users/{unprov_uid}", {"email": "unprov@test.school", "role": "Admin"}, unprov)
+    check("unprovisioned self-provision Admin denied", False, s, b)
+
+    # ---- admin ----
+    s, b = get("students/s1", admin); check("admin read student", True, s, b)
+    s, b = patch("students/s3", {"name": "New", "class_id": "class1"}, admin)
+    check("admin write student", True, s, b)
+    s, b = patch("settings/school", {"name": "Test School 2"}, admin)
+    check("admin write settings", True, s, b)
+    s, b = get("settings/admin_settings", admin); check("admin read admin_settings", True, s, b)
+    s, b = get("iemis_profile/main", admin); check("admin read iemis", True, s, b)
+    s, b = patch("iemis_profile/main", {"school_name": "Test", "updatedBy": "admin@test.school"}, admin)
+    check("admin write iemis", True, s, b)
+    s, b = patch("iemis_profile/main", {"school_name": "Test", "updatedBy": "admin@test.school",
+                                        "password": "nope"}, admin)
+    check("admin iemis password field denied", False, s, b)
+    s, b = get("social_posts/post1", admin); check("admin read social_posts", True, s, b)
+    s, b = get("social_accounts/acc1", admin)
+    check("admin read social_accounts tokens denied (server-only)", False, s, b)
+    s, b = patch("social_accounts/acc2", {"token_encrypted": "x"}, admin)
+    check("admin write social_accounts denied", False, s, b)
+    s, b = get("unknown_collection/u1", admin)
+    check("admin unknown collection denied (deny-by-default)", False, s, b)
+
+    # ---- teacher ----
+    s, b = get("students/s1", teacher); check("teacher read student (staff roster)", True, s, b)
+    s, b = get("classes/class1", teacher); check("teacher read class", True, s, b)
+    s, b = patch("fee_invoices/invT", {"student_id": "s1", "total": 1, "discount": 0,
+                                       "late_fee": 0, "payable": 1, "paid": 0,
+                                       "status": "PENDING"}, teacher)
+    check("teacher write fee_invoices denied", False, s, b)
+    s, b = get("fee_invoices/inv1", teacher); check("teacher read fee_invoices denied", False, s, b)
+    s, b = patch("payments/payT", {"student_id": "s1", "amount": 1, "date": "2026-12-01"}, teacher)
+    check("teacher write payments denied", False, s, b)
+    s, b = get("payslips/ps1", teacher); check("teacher read own payslip", True, s, b)
+    s, b = get("payslips/ps2", teacher); check("teacher read other's payslip denied", False, s, b)
+    # marks scoped: own subject/class allowed, other class denied
+    s, b = create("marks", "mT1", {"student_id": "s1", "subject_id": "sub1",
+                                   "class_id": "class1", "exam_term": "first",
+                                   "max_marks": 100, "marks_obtained": 55}, teacher)
+    check("teacher create mark own subject/class", True, s, b)
+    s, b = create("marks", "mT2", {"student_id": "s2", "subject_id": "sub1",
+                                   "class_id": "class2", "exam_term": "first",
+                                   "max_marks": 100, "marks_obtained": 55}, teacher)
+    check("teacher create mark other class denied", False, s, b)
+    # notice create: class audience own class allowed; all-audience denied
+    s, b = create("announcements", "aT1",
+                  {"title": "Class notice", "audience": "class", "class_id": "class1",
+                   "draft": False, "created_by_uid": teacher_uid,
+                   "created_by_email": "teacher@test.school"}, teacher)
+    check("teacher create class notice (own class)", True, s, b)
+    s, b = create("announcements", "aT2",
+                  {"title": "School notice", "audience": "all", "draft": False,
+                   "created_by_uid": teacher_uid,
+                   "created_by_email": "teacher@test.school"}, teacher)
+    check("teacher create all-audience notice denied", False, s, b)
+    # promotion: non-class-teacher denied; class teacher class_id-only allowed by design
+    s, b = patch("students/s2", {"name": "Student Two", "class_id": "class3"}, teacher)
+    check("teacher promote student of other class denied", False, s, b)
+    s, b = patch("students/s1", {"name": "Student One", "class_id": "class9"}, teacher)
+    check("class teacher promote own student (class_id only, by design)", True, s, b)
+    seed("students/s1", {"name": "Student One", "class_id": "class1"})  # restore
+    s, b = delete("students/s1", teacher); check("teacher hard-delete student denied", False, s, b)
+    s, b = get("settings/admin_settings", teacher)
+    check("teacher read admin_settings denied", False, s, b)
+    s, b = get("iemis_profile/main", teacher); check("teacher read iemis denied", False, s, b)
+
+    # ---- parent ----
+    s, b = get("students/s1", parent); check("parent read linked student", True, s, b)
+    s, b = get("students/s2", parent); check("parent read other student denied", False, s, b)
+    s, b = list_coll("students", parent); check("parent list students denied", False, s, b)
+    s, b = get("staff/staff1", parent); check("parent read staff denied", False, s, b)
+    s, b = get("payslips/ps1", parent); check("parent read payslips denied", False, s, b)
+    s, b = get("fee_invoices/inv1", parent); check("parent read linked invoice", True, s, b)
+    s, b = get("marks/m1", parent); check("parent read published mark linked", True, s, b)
+    s, b = get("marks/m2", parent); check("parent read unpublished mark denied", False, s, b)
+    s, b = patch("students/s1", {"name": "Hacked", "class_id": "class1"}, parent)
+    check("parent write student denied", False, s, b)
+
+    # ---- student ----
+    s, b = get("students/s1", student); check("student read own record", True, s, b)
+    s, b = get("students/s2", student); check("student read other student denied", False, s, b)
+    s, b = get("staff/staff1", student); check("student read staff denied", False, s, b)
+
+    # ---- messenger ----
+    s, b = get("threads/t1", teacher); check("thread participant read", True, s, b)
+    s, b = get("threads/t1", teacher2); check("thread non-participant staff denied", False, s, b)
+    s, b = get("threads/t1", parent); check("thread parent denied", False, s, b)
+    # existence check: staff may probe a not-yet-created thread (404),
+    # unauthenticated/parent callers get no existence oracle (403)
+    s, b = get("threads/not_created_yet", teacher)
+    check("thread existence probe staff (404=allowed)", True, 200 if s == 404 else s, b)
+    s, b = get("threads/not_created_yet")
+    check("thread existence probe unauth denied", False, s, b)
+    s, b = get("threads/not_created_yet", parent)
+    check("thread existence probe parent denied", False, s, b)
+    s, b = list_coll("threads", teacher2)
+    check("thread list non-participant denied/filtered", False, s, b)
+
+    # ---- notification outbox ----
+    def outbox(doc_id, category, kind, audience, token, email, uid):
+        return create("notification_outbox", doc_id,
+                      {"category": category, "status": "queued",
+                       "created_by_uid": uid, "created_by_email": email,
+                       "event": {"kind": kind, "audience": audience}}, token)
+    s, b = outbox("o1", "broadcast", "broadcast", {"class_ids": ["class1"]},
+                  teacher, "teacher@test.school", teacher_uid)
+    check("teacher outbox class broadcast allowed", True, s, b)
+    s, b = outbox("o2", "broadcast", "broadcast", {"roles": ["Parent"]},
+                  teacher, "teacher@test.school", teacher_uid)
+    check("teacher outbox role broadcast denied", False, s, b)
+    s, b = outbox("o3", "broadcast", "fee_invoice", {"class_ids": ["class1"]},
+                  teacher, "teacher@test.school", teacher_uid)
+    check("outbox category/kind mismatch denied", False, s, b)
+    s, b = outbox("o4", "fee", "fee_invoice", {"student_ids": ["s1"]},
+                  teacher, "teacher@test.school", teacher_uid)
+    check("teacher outbox fee event denied", False, s, b)
+    s, b = create("notification_outbox", "o5",
+                  {"category": "broadcast", "status": "queued",
+                   "created_by_uid": teacher_uid,
+                   "created_by_email": "teacher@test.school",
+                   "event": "not-a-map"}, teacher)
+    check("outbox malformed event denied", False, s, b)
+    s, b = create("notification_outbox", "o6",
+                  {"category": "broadcast", "status": "sent",
+                   "created_by_uid": admin_uid,
+                   "created_by_email": "admin@test.school",
+                   "event": {"kind": "broadcast", "audience": {"roles": ["Parent"]}}}, admin)
+    check("outbox pre-set sent status denied", False, s, b)
+    s, b = outbox("o7", "broadcast", "broadcast", {"roles": ["Parent"]},
+                  admin, "admin@test.school", admin_uid)
+    check("admin outbox role broadcast allowed", True, s, b)
+    s, b = outbox("o8", "attendance", "attendance_absent", {"student_ids": ["s1"]},
+                  parent, "parent@test.school", parent_uid)
+    check("parent outbox create denied", False, s, b)
+
+    # ---- notifications inbox ----
+    s, b = get("notifications/n1", parent); check("inbox read own", True, s, b)
+    s, b = get("notifications/n2", parent); check("inbox read other's denied", False, s, b)
+    s, b = patch("notifications/n1", {"recipient_uid": parent_uid, "title": "Hi",
+                                      "read": True}, parent)
+    check("inbox flip read own", True, s, b)
+    s, b = patch("notifications/n1", {"recipient_uid": parent_uid, "title": "Forged",
+                                      "read": True}, parent)
+    check("inbox edit title denied", False, s, b)
+    s, b = create("notifications", "nForged",
+                  {"recipient_uid": parent_uid, "title": "Forged", "read": False}, parent)
+    check("inbox create forgery denied (parent)", False, s, b)
+    s, b = create("notifications", "nForged2",
+                  {"recipient_uid": parent_uid, "title": "Forged", "read": False}, admin)
+    check("inbox create forgery denied (admin client)", False, s, b)
+    s, b = patch("notification_deliveries/d1", {"status": "sent"}, admin)
+    check("delivery log forge denied", False, s, b)
+
+    # ---- device tokens / preferences ----
+    s, b = get("device_tokens/tok1", parent); check("device token read own", True, s, b)
+    s, b = get("device_tokens/tok1", teacher); check("device token read other's denied", False, s, b)
+    s, b = create("device_tokens", "tokForged",
+                  {"uid": parent_uid, "email": "parent@test.school",
+                   "token": "y" * 30, "platform": "web"}, teacher)
+    check("device token claim other's denied", False, s, b)
+    s, b = get(f"notification_preferences/{parent_uid}", parent)
+    check("preferences read own", True, s, b)
+    s, b = get(f"notification_preferences/{parent_uid}", teacher)
+    check("preferences read other's denied", False, s, b)
+
+    # ---- legacy email-keyed ----
+    s, b = get("students/s1", legacy)
+    check("legacy email-keyed verified teacher read student", True, s, b)
+    s, b = get("payslips/ps1", legacy)
+    check("legacy teacher read other's payslip denied (staff9)", False, s, b)
+    s, b = get("students/s1", unver)
+    check("legacy email-keyed UNVERIFIED admin denied", False, s, b)
+    s, b = get("settings/admin_settings", unver)
+    check("unverified legacy admin_settings denied", False, s, b)
+
+    # ---- deny by default, all roles ----
+    for label, tok in [("teacher", teacher), ("parent", parent), ("student", student)]:
+        s, b = get("unknown_collection/u1", tok)
+        check(f"{label} unknown collection denied", False, s, b)
+        s, b = patch("unknown_collection/u2", {"x": 1}, tok)
+        check(f"{label} unknown collection write denied", False, s, b)
+
+    failed = [r for r in results if not r[0]]
+    print(f"\n{len(results) - len(failed)}/{len(results)} passed")
+    if failed:
+        print("FAILURES:")
+        for _, name, status in failed:
+            print(f"  - {name} (HTTP {status})")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

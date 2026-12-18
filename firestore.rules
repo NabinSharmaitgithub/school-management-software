@@ -775,9 +775,10 @@ service cloud.firestore {
         && tokenEmail().lower() in resource.data.get('participant_keys', []);
     }
     match /threads/{threadId} {
-      // resource == null: existence check before creating the
-      // deterministic thread doc (reveals nothing about content).
-      allow get: if resource == null || threadParticipant();
+      // resource == null: staff existence check before creating the
+      // deterministic thread doc (reveals nothing about content, and
+      // unauthenticated/non-staff callers get no existence oracle).
+      allow get: if (isStaffRole() && resource == null) || threadParticipant();
       allow list: if threadParticipant();
       allow create: if isStaffRole() && saneDoc(request.resource.data)
         && isStr(request.resource.data.get('name', ''), 200)
