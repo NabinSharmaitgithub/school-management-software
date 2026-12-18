@@ -318,7 +318,7 @@ function Composer({ isAdmin }: { isAdmin: boolean }) {
       <div className="grid gap-6 lg:grid-cols-2">
         <div className="space-y-4">
           <Card className="space-y-4 p-4">
-            <h2 className="font-semibold text-on-surface">Template</h2>
+            <h2 className="text-base font-bold tracking-tight text-on-surface">Template</h2>
             <div className="flex flex-wrap items-end gap-2">
               <FormField label="Start from a template" className="min-w-56 flex-1">
                 <Select
@@ -357,7 +357,7 @@ function Composer({ isAdmin }: { isAdmin: boolean }) {
           </Card>
 
           <Card className="space-y-4 p-4">
-            <h2 className="font-semibold text-on-surface">Post</h2>
+            <h2 className="text-base font-bold tracking-tight text-on-surface">Post</h2>
             <FormField
               label="Title (YouTube/TikTok/LinkedIn article)"
               hint="Optional for most platforms; YouTube falls back to the first line."
@@ -471,7 +471,7 @@ function Composer({ isAdmin }: { isAdmin: boolean }) {
           </Card>
 
           <Card className="space-y-3 p-4">
-            <h2 className="font-semibold text-on-surface">
+            <h2 className="text-base font-bold tracking-tight text-on-surface">
               Guardian-consent checklist
               {media.length > 0 && (
                 <span className="ml-2 align-middle">
@@ -564,7 +564,7 @@ function Composer({ isAdmin }: { isAdmin: boolean }) {
 
         <div className="space-y-4">
           <Card className="space-y-3 p-4">
-            <h2 className="font-semibold text-on-surface">Platforms</h2>
+            <h2 className="text-base font-bold tracking-tight text-on-surface">Platforms</h2>
             <ul className="space-y-2">
               {PLATFORM_IDS.map((p) => {
                 const account = accountFor(p);
@@ -604,7 +604,7 @@ function Composer({ isAdmin }: { isAdmin: boolean }) {
           </Card>
 
           <section aria-label="Per-platform preview" className="space-y-3">
-            <h2 className="font-semibold text-on-surface">Preview & validation</h2>
+            <h2 className="text-base font-bold tracking-tight text-on-surface">Preview & validation</h2>
             {validations.length === 0 && (
               <p className="text-sm text-muted">Select at least one platform.</p>
             )}
@@ -646,7 +646,7 @@ function Composer({ isAdmin }: { isAdmin: boolean }) {
 
           {platforms.includes("whatsapp") && (
             <Card className="space-y-2 p-4">
-              <h2 className="font-semibold text-on-surface">WhatsApp (manual)</h2>
+              <h2 className="text-base font-bold tracking-tight text-on-surface">WhatsApp (manual)</h2>
               <p className="text-sm text-muted">
                 WhatsApp has no Channel publishing API, so this cannot be posted
                 automatically. Copy the text or open WhatsApp share, then paste it
@@ -671,7 +671,7 @@ function Composer({ isAdmin }: { isAdmin: boolean }) {
           )}
 
           <Card className="space-y-3 p-4">
-            <h2 className="font-semibold text-on-surface">Actions</h2>
+            <h2 className="text-base font-bold tracking-tight text-on-surface">Actions</h2>
             {isAdmin && (
               <FormField
                 label="Schedule for (admin)"
