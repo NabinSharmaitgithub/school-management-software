@@ -219,7 +219,7 @@ export default function TimetablePage() {
     <div className="space-y-6">
       <header className="glass-panel no-print p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">Timetable</h1>
+          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Timetable</h1>
           <p className="text-sm text-on-surface/60">Weekly schedule builder with conflict detection</p>
         </div>
         <div className="flex gap-1 rounded-lg bg-on-surface/5 p-1">
