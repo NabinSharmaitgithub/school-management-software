@@ -36,6 +36,25 @@ export type Student = {
   iemis_mother_tongue?: string;
   iemis_status?: string;
   iemis_new_admission?: boolean;
+  // Admission documents & identity (all optional, see lib/student-documents.ts).
+  birth_certificate_url?: string;
+  transfer_certificate_url?: string;
+  character_certificate_url?: string;
+  migration_certificate_url?: string;
+  student_citizenship_url?: string;
+  guardian_citizenship_url?: string;
+  previous_report_card_url?: string;
+  disability_card_url?: string;
+  father_photo_url?: string;
+  mother_photo_url?: string;
+  guardian_photo_url?: string;
+  birth_certificate_number?: string;
+  citizenship_number?: string;
+  citizenship_issue_place?: string;
+  citizenship_issue_date?: string;
+  guardian_citizenship_number?: string;
+  guardian_citizenship_issue_place?: string;
+  guardian_citizenship_issue_date?: string;
 };
 
 export type Class = {
