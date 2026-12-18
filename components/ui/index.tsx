@@ -52,7 +52,11 @@ export function ThemeToggle({ className, variant }: { className?: string; varian
 
   useEffect(() => {
     const stored = localStorage.getItem(THEME_STORAGE_KEY);
-    if (stored === "light" || stored === "dark" || stored === "system") setPref(stored);
+    const pref = stored === "light" || stored === "dark" || stored === "system" ? stored : "system";
+    setPref(pref);
+    // Keep the document in sync with the stored preference (e.g. after
+    // sign-out navigation) so the pill never disagrees with the page.
+    applyTheme(pref);
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const onChange = () => {
       if ((localStorage.getItem(THEME_STORAGE_KEY) || "system") === "system") applyTheme("system");
@@ -174,7 +178,7 @@ export function buttonClasses(
     lg: "min-h-12 px-5 py-3 text-[15px]",
   };
   return cn(
-    "inline-flex items-center justify-center gap-2 rounded-md transition-[background-color,color,transform,box-shadow] duration-150 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 disabled:cursor-not-allowed disabled:opacity-60",
+    "inline-flex items-center justify-center gap-2 rounded-md transition-[background-color,color,transform,box-shadow] duration-150 active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 disabled:cursor-not-allowed disabled:opacity-40 disabled:saturate-50 disabled:shadow-none",
     variants[variant],
     sizes[size],
     className
@@ -543,6 +547,13 @@ export function Modal({
       </div>
     </div>
   );
+}
+
+/** True only after client hydration; use to disable actions that would be dead pre-hydration. */
+export function useHydrated() {
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => { setHydrated(true); }, []);
+  return hydrated;
 }
 
 /* ------------------------------------------------------- alerts and toasts */
