@@ -221,7 +221,12 @@ export default function AdminSettingsPage() {
       <Tabs<Tab>
         label="Admin settings sections"
         value={tab}
-        onChange={setTab}
+        onChange={(t) => {
+          setTab(t);
+          const url = new URL(window.location.href);
+          url.searchParams.set("tab", t);
+          window.history.replaceState(null, "", url);
+        }}
         items={TABS.map((t) => ({ value: t, label: t }))}
         className="flex-wrap"
       />

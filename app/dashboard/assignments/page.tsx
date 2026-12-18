@@ -202,7 +202,7 @@ export default function AssignmentsPage() {
                   ))}
                 </Select>
               </Field>
-              <GlassButton type="submit" disabled={busy}>
+              <GlassButton type="submit" disabled={busy || !ctForm.class_id || !ctForm.email} title={!ctForm.class_id ? "Select a class first" : !ctForm.email ? "Select a teacher first" : undefined}>
                 Assign
               </GlassButton>
             </form>
@@ -304,7 +304,7 @@ export default function AssignmentsPage() {
                   ))}
                 </Select>
               </Field>
-              <GlassButton type="submit" disabled={busy}>
+              <GlassButton type="submit" disabled={busy || !stForm.class_id || !stForm.subject_id || !stForm.email} title={!stForm.class_id ? "Select a class first" : !stForm.subject_id ? "Select a subject first" : !stForm.email ? "Select a teacher first" : undefined}>
                 Assign
               </GlassButton>
             </form>
