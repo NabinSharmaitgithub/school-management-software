@@ -266,6 +266,20 @@ def main():
     check("class teacher promote own student (class_id only, by design)", True, s, b)
     seed("students/s1", {"name": "Student One", "class_id": "class1"})  # restore
     s, b = delete("students/s1", teacher); check("teacher hard-delete student denied", False, s, b)
+    # student documents & identity fields
+    docs = {"name": "Student One", "class_id": "class1",
+            "birth_certificate_url": "https://example.com/bc.jpg",
+            "guardian_citizenship_number": "12-34-56-78901",
+            "guardian_citizenship_issue_place": "Kathmandu",
+            "guardian_citizenship_issue_date": "2015-01-02",
+            "guardian_photo_url": "https://example.com/g.jpg"}
+    s, b = patch("students/s1", docs, teacher)
+    check("class teacher save student documents", True, s, b)
+    s, b = patch("students/s2", {**docs, "name": "Student Two", "class_id": "class2"}, teacher)
+    check("teacher save documents for other class denied", False, s, b)
+    s, b = patch("students/s1", {**docs, "citizenship_issue_date": "not-a-date"}, admin)
+    check("admin invalid citizenship issue date denied", False, s, b)
+    seed("students/s1", {"name": "Student One", "class_id": "class1"})  # restore
     s, b = get("settings/admin_settings", teacher)
     check("teacher read admin_settings denied", False, s, b)
     s, b = get("settings/legal", teacher)
@@ -279,6 +293,9 @@ def main():
     # ---- parent ----
     s, b = get("students/s1", parent); check("parent read linked student", True, s, b)
     s, b = get("students/s2", parent); check("parent read other student denied", False, s, b)
+    s, b = patch("students/s1", {"name": "Student One", "class_id": "class1",
+                                  "birth_certificate_url": "https://example.com/x.jpg"}, parent)
+    check("parent write student documents denied", False, s, b)
     s, b = list_coll("students", parent); check("parent list students denied", False, s, b)
     s, b = get("staff/staff1", parent); check("parent read staff denied", False, s, b)
     s, b = get("payslips/ps1", parent); check("parent read payslips denied", False, s, b)
