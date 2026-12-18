@@ -57,6 +57,7 @@ const LEGAL_FIELD_META: Record<LegalEditableField, {
   rightsResponseTime: { label: "Data-rights response time", hint: "How quickly you aim to respond to data-rights and grievance requests.", placeholder: "e.g. 30 days" },
   refundTimeline: { label: "Refund timeline", hint: "How long approved fee refunds take to review and process.", placeholder: "e.g. 14 working days from approval", multiline: true },
   retentionSchedule: { label: "Record retention periods", hint: "How long each record type is kept (student, finance, staff, logs…).", placeholder: "e.g. Student academic records: permanently archived; fee records: 7 years; …", multiline: true },
+  smsProvider: { label: "SMS provider", hint: "Company that delivers school SMS alerts, named in the Privacy Policy. Write \"None\" if SMS is not used.", placeholder: "e.g. Sparrow SMS" },
 };
 
 export default function AdminSettingsPage() {
