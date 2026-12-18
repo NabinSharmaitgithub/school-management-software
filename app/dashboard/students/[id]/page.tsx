@@ -171,7 +171,7 @@ export default function StudentProfilePage() {
             )}
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-xl font-semibold text-slate-900">{student.name}</h1>
+                <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">{student.name}</h1>
                 {student.archived && <StatusPill tone="neutral">Archived</StatusPill>}
               </div>
               <p className="text-sm text-slate-500">
