@@ -221,7 +221,7 @@ function ProfileForm({ email }: { email: string }) {
       {error && <Alert message={error} />}
 
       <Card className="space-y-5 p-5">
-        <h2 className="text-base font-bold text-on-surface">Identity &amp; location</h2>
+        <h2 className="text-base font-bold tracking-tight text-on-surface">Identity &amp; location</h2>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {field("iemisCode", "IEMIS school code (9 digits)", { inputMode: "numeric", autoComplete: "off" })}
           {field("schoolName", "School name")}
@@ -290,7 +290,7 @@ function ProfileForm({ email }: { email: string }) {
       </Card>
 
       <Card className="space-y-5 p-5">
-        <h2 className="text-base font-bold text-on-surface">ECED &amp; management</h2>
+        <h2 className="text-base font-bold tracking-tight text-on-surface">ECED &amp; management</h2>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <FormField label="School runs ECED / pre-primary" htmlFor="profile-flag-hasEced">
             <Select id="profile-flag-hasEced" value={flags.hasEced ?? ""}
@@ -335,7 +335,7 @@ function ProfileForm({ email }: { email: string }) {
       </Card>
 
       <Card className="space-y-4 p-5">
-        <h2 className="text-base font-bold text-on-surface">
+        <h2 className="text-base font-bold tracking-tight text-on-surface">
           Teacher positions (approved / filled)
         </h2>
         <div className="space-y-3">

@@ -117,7 +117,7 @@ function IemisDashboard({ email }: { email: string }) {
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card className="space-y-3 p-5">
-          <h2 className="text-base font-bold text-on-surface">Completeness by section</h2>
+          <h2 className="text-base font-bold tracking-tight text-on-surface">Completeness by section</h2>
           {report.completeness.map((c) => (
             <CompletenessBar key={c.id} label={c.label} pct={c.pct} href={c.href}
               detail={`${c.filled}/${c.total} filled${c.missingCount ? ` · ${c.missingCount} missing` : ""}`} />
@@ -126,7 +126,7 @@ function IemisDashboard({ email }: { email: string }) {
 
         <Card className="space-y-4 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-bold text-on-surface">Submission checklist</h2>
+            <h2 className="text-base font-bold tracking-tight text-on-surface">Submission checklist</h2>
             <StatusPill tone={progress.pct === 100 ? "success" : "warning"}>
               {progress.done}/{progress.total} done
             </StatusPill>
@@ -190,7 +190,7 @@ function IemisDashboard({ email }: { email: string }) {
 
       <Card className="space-y-4 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-bold text-on-surface">
+          <h2 className="text-base font-bold tracking-tight text-on-surface">
             Validation ({errors.length} errors, {warnings.length} warnings)
           </h2>
           <div className="flex flex-wrap gap-2">

@@ -146,7 +146,7 @@ function InfrastructureForm({ email }: { email: string }) {
       {error && <Alert message={error} />}
 
       <Card className="space-y-5 p-5">
-        <h2 className="text-base font-bold text-on-surface">Counts</h2>
+        <h2 className="text-base font-bold tracking-tight text-on-surface">Counts</h2>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {NUM_FIELDS.map(([key, label]) => (
             <FormField key={key} label={label} htmlFor={`infra-${key}`}>
@@ -190,7 +190,7 @@ function InfrastructureForm({ email }: { email: string }) {
       </Card>
 
       <Card className="space-y-4 p-5">
-        <h2 className="text-base font-bold text-on-surface">Facilities available</h2>
+        <h2 className="text-base font-bold tracking-tight text-on-surface">Facilities available</h2>
         <p className="text-sm text-muted">
           Answer Yes or No for each facility; leave &ldquo;Not recorded&rdquo;
           only when it has not been checked yet.
