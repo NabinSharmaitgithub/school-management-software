@@ -210,7 +210,8 @@ service cloud.firestore {
     }
 
     function validStudent(data) {
-      return saneDoc(data)
+      // Higher field cap than saneDoc: roster + IEMIS + documents/identity.
+      return data.keys().size() <= 60
         && isStr(data.get('name', ''), 200)
         && isStr(data.get('class_id', ''), 128)
         && optStr(data, 'roll_number', 64)
@@ -222,7 +223,17 @@ service cloud.firestore {
         && optStr(data, 'mother_name', 200)
         && optStr(data, 'address', 500)
         && optStr(data, 'photo_url', 2048)
-        && optDate(data, 'dob');
+        && optDate(data, 'dob')
+        // Admission identity fields. Document/photo URLs are not
+        // length-checked individually (rules expression budget);
+        // field-count cap above still applies.
+        && optStr(data, 'birth_certificate_number', 64)
+        && optStr(data, 'citizenship_number', 64)
+        && optStr(data, 'citizenship_issue_place', 200)
+        && optDate(data, 'citizenship_issue_date')
+        && optStr(data, 'guardian_citizenship_number', 64)
+        && optStr(data, 'guardian_citizenship_issue_place', 200)
+        && optDate(data, 'guardian_citizenship_issue_date');
     }
 
     function validMark(data) {
@@ -447,7 +458,23 @@ service cloud.firestore {
                     .hasOnly(['name', 'roll_number', 'admission_number',
                               'gender', 'email', 'phone', 'guardian',
                               'father_name', 'mother_name', 'dob', 'address',
-                              'photo_url', 'archived', 'archivedAt']))
+                              'photo_url', 'archived', 'archivedAt',
+                              'birth_certificate_url',
+                              'transfer_certificate_url',
+                              'character_certificate_url',
+                              'migration_certificate_url',
+                              'student_citizenship_url',
+                              'guardian_citizenship_url',
+                              'previous_report_card_url',
+                              'disability_card_url', 'father_photo_url',
+                              'mother_photo_url', 'guardian_photo_url',
+                              'birth_certificate_number',
+                              'citizenship_number',
+                              'citizenship_issue_place',
+                              'citizenship_issue_date',
+                              'guardian_citizenship_number',
+                              'guardian_citizenship_issue_place',
+                              'guardian_citizenship_issue_date']))
               // Promotion out of own class.
               || request.resource.data.diff(resource.data).affectedKeys()
                    .hasOnly(['class_id'])
