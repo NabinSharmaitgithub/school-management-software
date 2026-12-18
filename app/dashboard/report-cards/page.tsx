@@ -18,7 +18,7 @@ import {
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 import type { Class, Subject, Mark, AttendanceEntry, SchoolSettings, Exam } from "@/lib/data";
 import { Alert, Field, GlassButton, GlassCard, Select, Skeleton } from "@/components/ui";
-import { academicYearsEqual, gradeFor, gradeFromBands, gpaFor, num, parseAcademicYearStart, parseGradeBands, rankFor, resultLabel } from "@/lib/utils";
+import { academicYearsEqual, gradeFor, gradeFromBands, gpaFor, num, parseAcademicYearStart, parseGradeBands, rankFor, resultLabel, safeFilenamePart } from "@/lib/utils";
 
 function grade(pct: number) {
   return gradeFor(pct);
@@ -251,10 +251,6 @@ export default function ReportCardsPage() {
   function exportCsv() {
     const { columns, rows } = tabulation;
     if (!rows.length) return;
-    const esc = (v: string | number | null) => {
-      const s = v === null ? "" : String(v);
-      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
     const head = ["Roll No.", "Student Name", ...columns, "Total Marks", "Percentage", "Grade", "GPA", "Rank", "Result"];
     const lines = [csvRow(head)];
     for (const r of rows)
@@ -265,7 +261,7 @@ csvRow([r.st.roll_number, r.st.name, ...r.cells, r.pct === null ? "" : r.total, 
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `tabulation-${`${className}${section}`.trim().replace(/\s+/g, "_") || "class"}-${term.replace(/\s+/g, "_")}.csv`;
+    a.download = `tabulation-${safeFilenamePart(`${className} ${section}`, "class")}-${safeFilenamePart(term, "term")}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -306,7 +302,7 @@ csvRow([r.st.roll_number, r.st.name, ...r.cells, r.pct === null ? "" : r.total, 
         `content height=${imgH.toFixed(1)}pt, page height=${pageH}pt, pages=${pdf.getNumberOfPages()}`
       );
 
-      pdf.save(`report-card-${student?.name?.replace(/\s+/g, "_") ?? "student"}.pdf`);
+      pdf.save(`report-card-${safeFilenamePart(student?.name, "student")}.pdf`);
     } catch (err) {
       setError((err as Error).message);
     } finally {

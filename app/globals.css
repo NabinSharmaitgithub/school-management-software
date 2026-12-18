@@ -298,6 +298,11 @@ body:has(> .app-shell) > footer { display: none; }
     margin: 0 !important;
     overflow: visible !important;
   }
+  /* Payslip print: the print doc sits inside the Finance page, so hide its
+     page-level siblings or the whole finance screen prints with it. */
+  main:has(.payslip-print) > div > *:not(.payslip-print) {
+    display: none !important;
+  }
   .print-doc {
     box-shadow: none !important;
     border: 1.5px solid #0f172a !important;
@@ -427,6 +432,7 @@ main table { max-width: none; }
  * so no-JS / reduced-motion / print always show content). Transform and
  * opacity only — no layout shift, cheap on low-end devices.
  */
+button:disabled { cursor: not-allowed; }
 .reveal {
   opacity: 0;
   transform: translateY(14px);
