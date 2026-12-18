@@ -111,6 +111,28 @@ async function fetchUserRecord(
   }
 }
 
+/** Doc ids to try for a provisioned record, in order. Email-keyed ids
+ *  are only trusted for verified emails, and both the exact-case and
+ *  lowercase forms are tried (provisioning often lowercases). */
+export function provisionedDocIds(
+  uid: string,
+  email: string,
+  emailVerified: boolean
+): string[] {
+  const ids = [uid];
+  if (email && emailVerified) {
+    ids.push(email);
+    if (email.toLowerCase() !== email) ids.push(email.toLowerCase());
+  }
+  return ids;
+}
+
+export function hasUsableRole(fields: FsFields | null | undefined): boolean {
+  return ["Admin", "Teacher", "Student", "Parent"].includes(
+    fsString(fields ?? undefined, "role") ?? ""
+  );
+}
+
 /** Verify the bearer token and resolve the provisioned identity, or null. */
 export async function verifyCaller(
   authHeader: string | null
@@ -124,9 +146,17 @@ export async function verifyCaller(
   const user = await lookupUser(idToken, apiKey, projectId);
   if (!user) return null;
 
-  let fields = await fetchUserRecord(idToken, projectId, user.uid);
-  if (!fields && user.email && user.emailVerified) {
-    fields = await fetchUserRecord(idToken, projectId, user.email);
+  // Provisioned record resolution, identical to the client
+  // (getUserByEmail) and firestore.rules me(): users/{uid} first, then
+  // legacy email-keyed docs — exact case, then lowercase (admins often
+  // provision lowercase ids while the auth email keeps its case). A uid
+  // doc without a usable role falls through to the email record instead
+  // of shadowing it.
+  let fields: FsFields | null = null;
+  for (const docId of provisionedDocIds(user.uid, user.email, user.emailVerified)) {
+    const found = await fetchUserRecord(idToken, projectId, docId);
+    if (found) fields = { ...(fields ?? {}), ...found };
+    if (hasUsableRole(fields)) break;
   }
   const studentIdsRaw = fields?.student_ids?.arrayValue as
     | { values?: Array<{ stringValue?: string }> }

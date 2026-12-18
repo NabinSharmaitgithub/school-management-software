@@ -10,8 +10,8 @@ import {
   addStudent,
   deleteStudent,
 } from "@/lib/data";
-import { Field, GlassButton, GlassCard, Input, Modal, Select, StatusPill } from "@/components/ui";
-import { gradeFor } from "@/lib/utils";
+import { Alert, Field, GlassButton, GlassCard, Input, Modal, Select, Skeleton, StatusPill } from "@/components/ui";
+import { gradeFor, num } from "@/lib/utils";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 import { ClassAttendance } from "@/components/dashboard/class-attendance";
 
@@ -22,8 +22,13 @@ type Mark = {
   student_id: string;
   subject_id: string;
   exam_term: string;
-  marks_obtained: number;
+  academic_year?: string;
+  marks_obtained?: number;
   max_marks: number;
+  has_practical?: boolean;
+  max_practical_marks?: number;
+  practical_marks?: number;
+  status?: string;
 };
 type Tab = "students" | "attendance" | "results";
 
@@ -52,6 +57,9 @@ export default function MyClassPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [form, setForm] = useState(BLANK);
+  const [term, setTerm] = useState("");
+  const [year, setYear] = useState("");
+  const [reload, setReload] = useState(0);
 
   const allowedClasses = useMemo(() => {
     if (scope.isAdmin) return classes;
@@ -66,8 +74,9 @@ export default function MyClassPage() {
         setClasses(all);
         if (mine.length === 1) setClassId(mine[0].id);
       })
-      .catch(() => {});
-  }, [scope]);
+      .catch((e: Error) => setError(e.message || "Could not load classes."))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scope.ready, scope.isAdmin, scope.classIds.join(","), reload]);
 
   useEffect(() => {
     if (!classId) return;
@@ -87,11 +96,15 @@ export default function MyClassPage() {
         setSubjectList(subs.map((s) => ({ id: s.id })));
         const allowed = scope.isAdmin ? null : scope.subjectByClass[classId];
         setMarks(ms.filter((m) => !allowed || allowed.includes(m.subject_id)));
+        setError("");
+      } catch (e) {
+        setError((e as Error).message || "Could not load class data.");
       } finally {
         setLoading(false);
       }
     })();
-  }, [classId, scope]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [classId, scope.isAdmin, reload]);
 
   function set<K extends keyof typeof BLANK>(key: K, value: string) {
     setForm((f) => ({ ...f, [key]: value }));
@@ -131,13 +144,17 @@ export default function MyClassPage() {
   async function onRemove() {
     if (!confirmDelete || saving) return;
     setSaving(true);
+    setError("");
     try {
       await deleteStudent(confirmDelete);
+      setConfirmDelete(null);
+      reloadStudents();
+    } catch (err) {
+      // Keep the dialog open with the error — closing it read as success.
+      setError((err as Error).message || "Could not remove this student.");
     } finally {
       setSaving(false);
     }
-    setConfirmDelete(null);
-    reloadStudents();
   }
 
   async function reloadStudents() {
@@ -146,16 +163,24 @@ export default function MyClassPage() {
     setStudents(studs);
   }
 
+  const terms = useMemo(() => [...new Set(marks.map((m) => m.exam_term).filter(Boolean))], [marks]);
+  const years = useMemo(() => [...new Set(marks.map((m) => m.academic_year).filter(Boolean) as string[])].sort().reverse(), [marks]);
+  useEffect(() => { if (!term && terms.length) setTerm(terms[terms.length - 1]); }, [terms, term]);
+  useEffect(() => { if (!year && years.length) setYear(years[0]); }, [years, year]);
   const rows = useMemo(() => {
     const byStudent: Record<string, Record<string, { obtained: number; max: number }>> = {};
-    for (const m of marks) {
+    for (const m of marks.filter((x) =>
+      (!term || x.exam_term === term) &&
+      (!year || !x.academic_year || x.academic_year === year) &&
+      x.status !== "exempt"
+    )) {
       byStudent[m.student_id] = byStudent[m.student_id] || {};
       byStudent[m.student_id][m.subject_id] = byStudent[m.student_id][m.subject_id] || {
         obtained: 0,
         max: 0,
       };
-      byStudent[m.student_id][m.subject_id].obtained += m.marks_obtained;
-      byStudent[m.student_id][m.subject_id].max += m.max_marks;
+      byStudent[m.student_id][m.subject_id].obtained += num(m.marks_obtained) + (m.has_practical ? num(m.practical_marks) : 0);
+      byStudent[m.student_id][m.subject_id].max += num(m.max_marks) + (m.has_practical ? num(m.max_practical_marks) : 0);
     }
     return students.map((st) => {
       const sub = byStudent[st.id] ?? {};
@@ -171,7 +196,7 @@ export default function MyClassPage() {
       const overall = max > 0 ? (obtained / max) * 100 : null;
       return { student: st, sub, overall, obtained, max };
     });
-  }, [students, marks, subjectList]);
+  }, [students, marks, subjectList, term, year]);
 
   const classObj = classId ? classes.find((c) => c.id === classId) : null;
 
@@ -196,8 +221,14 @@ export default function MyClassPage() {
         )}
       </header>
 
+      {error && (
+        <div className="space-y-2">
+          <Alert message={error} type="error" />
+          <GlassButton variant="ghost" onClick={() => setReload((r) => r + 1)}>Retry</GlassButton>
+        </div>
+      )}
       {!scope.ready ? (
-        <p className="text-sm text-on-surface/60 py-8 text-center">Loading…</p>
+        <div className="space-y-3" role="status" aria-label="Loading my class"><Skeleton className="h-64 w-full" /></div>
       ) : !scope.isAdmin && scope.classIds.length === 0 ? (
         <GlassCard className="p-8 text-center">
           <p className="text-sm text-on-surface/60">
@@ -249,7 +280,7 @@ export default function MyClassPage() {
               </div>
 
               {loading ? (
-                <p className="text-sm text-on-surface/60 py-8 text-center">Loading students…</p>
+                <div className="space-y-2" role="status" aria-label="Loading students"><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /></div>
               ) : students.length === 0 ? (
                 <p className="text-sm text-on-surface/60 py-8 text-center">
                   No students in this class yet. Click “Add Student” to add the first one.
@@ -276,13 +307,16 @@ export default function MyClassPage() {
                           {s.guardian ? ` · ${s.guardian}` : ""}
                         </p>
                       </div>
+                      {scope.isAdmin && (
                       <button
                         onClick={() => setConfirmDelete(s.id)}
                         className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose"
-                        title="Remove student"
+                        title={`Remove ${s.name}`}
+                        aria-label={`Remove ${s.name}`}
                       >
                         <Icon name="person_remove" className="h-5 w-5" />
                       </button>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -298,8 +332,22 @@ export default function MyClassPage() {
 
           {tab === "results" && (
             <GlassCard className="p-4 sm:p-6 overflow-x-auto">
+              <div className="mb-4 flex flex-wrap gap-3">
+                <Field label="Exam term">
+                  <Select value={term} onChange={(e) => setTerm(e.target.value)} className="!w-auto">
+                    {terms.length === 0 && <option value="">No terms yet</option>}
+                    {terms.map((t) => <option key={t} value={t}>{t}</option>)}
+                  </Select>
+                </Field>
+                <Field label="Academic year">
+                  <Select value={year} onChange={(e) => setYear(e.target.value)} className="!w-auto">
+                    {years.length === 0 && <option value="">—</option>}
+                    {years.map((y) => <option key={y} value={y}>{y}</option>)}
+                  </Select>
+                </Field>
+              </div>
               {loading ? (
-                <p className="text-sm text-on-surface/60 py-8 text-center">Loading results…</p>
+                <div className="space-y-2" role="status" aria-label="Loading results"><Skeleton className="h-40 w-full" /></div>
               ) : rows.length === 0 ? (
                 <p className="text-sm text-on-surface/60 py-8 text-center">
                   No students in this class yet.
@@ -409,6 +457,11 @@ export default function MyClassPage() {
         <p className="text-sm text-on-surface/70 mb-6">
           This will permanently remove the student and their records from this class. This action cannot be undone.
         </p>
+        {error && (
+          <p role="alert" className="text-xs text-error bg-rose/10 border border-rose/20 rounded-lg px-3 py-2 mb-4">
+            {error}
+          </p>
+        )}
         <div className="flex justify-end gap-3">
           <GlassButton variant="ghost" onClick={() => setConfirmDelete(null)}>
             Cancel

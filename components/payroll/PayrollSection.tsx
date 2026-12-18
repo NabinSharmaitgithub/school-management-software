@@ -3,24 +3,13 @@ import { Icon } from "@/components/ui/icon";
 
 import { useEffect, useMemo, useState } from "react";
 import { listStaff, getPayslips, generatePayroll, updatePayslipStatus, updatePayslipAmounts, getSchoolSettings, updateStaff, FALLBACK_BASIC_SALARY } from "@/lib/data";
-import { monthOptions } from "@/lib/utils";
+import { monthLabel, monthOptions } from "@/lib/utils";
 import type { Staff, Payslip, SchoolSettings } from "@/lib/data";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
-import { Field, GlassButton, GlassCard, Input, Modal, Select, StatusPill, Alert } from "@/components/ui";
-
-function currencySymbol(currency?: string) {
-  return currency?.match(/\((.+)\)/)?.[1] ?? "रु";
-}
+import { Field, GlassButton, GlassCard, Input, Modal, Select, StatusPill, Alert, Skeleton } from "@/components/ui";
 
 function net(p: Payslip) {
   return p.basic + p.allowances - p.deductions;
-}
-
-function monthLabel(month: string) {
-  const [y, m] = month.split("-");
-  if (!m) return month;
-  const d = new Date(Number(y), Number(m) - 1, 1);
-  return d.toLocaleDateString("en-US", { month: "long", year: "numeric" });
 }
 
 // Integer month arithmetic: on Jan 31 this still yields Feb, not March.
@@ -35,9 +24,7 @@ export default function PayrollSection() {
   const [error, setError] = useState("");
 
   const [settings, setSettings] = useState<SchoolSettings | null>(null);
-  const symbol = currencySymbol(settings?.currency);
-  const CURR = (n: number) =>
-    `${symbol}${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+  const CURR = (n: number) => `रु${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 
   const [month, setMonth] = useState(MONTHS[0]);
   const [dept, setDept] = useState("All");
@@ -45,7 +32,7 @@ export default function PayrollSection() {
   const [preview, setPreview] = useState<Payslip | null>(null);
   const [toast, setToast] = useState("");
   const [editing, setEditing] = useState<Payslip | null>(null);
-  const [salaryDrafts, setSalaryDrafts] = useState<Record<string, string>>({});
+  const [salaryDrafts, setSalaryDrafts] = useState<Record<string, { basic: string; allowances: string; deductions: string }>>({});
   const [savingSalary, setSavingSalary] = useState<string>("");
   const [basic, setBasic] = useState("");
   const [allowances, setAllowances] = useState("");
@@ -66,8 +53,12 @@ export default function PayrollSection() {
   };
 
   useEffect(() => {
-    load();
-  }, []);
+    // Never fetch payroll data before the admin gate resolves: a teacher
+    // reaching this component must not trigger (denied) payslip reads.
+    if (scope.ready && isAdmin) load();
+    else if (scope.ready) setLoading(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scope.ready, isAdmin]);
 
   const depts = useMemo(() => Array.from(new Set(staff.map((s) => s.department || "General"))).sort(), [staff]);
 
@@ -84,7 +75,7 @@ export default function PayrollSection() {
   const totalNet = rows.reduce((s, r) => s + net(r), 0);
   const paidCount = rows.filter((r) => r.status === "paid").length;
 
-  const activeStaff = staff.filter((s) => s.status === "active");
+  const activeStaff = staff.filter((s) => s.status !== "inactive");
   const covered = useMemo(
     () => new Set(payslips.filter((p) => p.month === month).map((p) => p.staff_id)),
     [payslips, month]
@@ -157,17 +148,24 @@ export default function PayrollSection() {
   );
 
   async function saveSalary(st: Staff) {
-    const value = Number(salaryDrafts[st.id]);
-    if (!Number.isFinite(value) || value <= 0) {
+    const draft = salaryDrafts[st.id] ?? { basic: "", allowances: "", deductions: "" };
+    const basic = draft.basic.trim() ? Number(draft.basic) : st.basic_salary;
+    const allow = draft.allowances.trim() ? Number(draft.allowances) : (st.allowances ?? 0);
+    const ded = draft.deductions.trim() ? Number(draft.deductions) : (st.deductions ?? 0);
+    if (!Number.isFinite(basic) || (basic ?? 0) <= 0) {
       setError(`Enter a positive basic salary for ${st.name}.`);
+      return;
+    }
+    if (!Number.isFinite(allow) || allow < 0 || !Number.isFinite(ded) || ded < 0) {
+      setError("Allowances and deductions must be zero or more (blank = 0, never invented).");
       return;
     }
     setSavingSalary(st.id);
     setError("");
     try {
-      await updateStaff(st.id, { basic_salary: value });
-      setStaff((prev) => prev.map((x) => (x.id === st.id ? { ...x, basic_salary: value } : x)));
-      setToast(`Basic salary saved for ${st.name}.`);
+      await updateStaff(st.id, { basic_salary: basic, allowances: allow, deductions: ded });
+      setStaff((prev) => prev.map((x) => (x.id === st.id ? { ...x, basic_salary: basic, allowances: allow, deductions: ded } : x)));
+      setToast(`Salary saved for ${st.name}.`);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -177,7 +175,7 @@ export default function PayrollSection() {
 
   if (!scope.ready) {
     return (
-      <GlassCard className="p-8 text-center text-sm text-slate-500">Loading…</GlassCard>
+      <div className="space-y-3" role="status" aria-label="Loading payroll"><Skeleton className="h-40 w-full" /><Skeleton className="h-64 w-full" /></div>
     );
   }
 
@@ -190,7 +188,12 @@ export default function PayrollSection() {
   }
   return (
     <>
-      {error && <p className="text-xs text-error bg-rose/10 border border-rose/20 rounded-lg px-3 py-2">{error}</p>}
+      {error && (
+        <div className="space-y-2">
+          <Alert message={error} type="error" />
+          <GlassButton variant="ghost" onClick={() => { setLoading(true); load(); }}>Retry</GlassButton>
+        </div>
+      )}
       {toast && <p className="text-xs text-success bg-emerald/10 border border-emerald/20 rounded-lg px-3 py-2">{toast}</p>}
       {missingSalary.length > 0 && (
         <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
@@ -202,9 +205,10 @@ export default function PayrollSection() {
       )}
 
       <GlassCard className="p-4 sm:p-6">
-        <h3 className="text-sm font-semibold mb-1">Staff basic salaries</h3>
+        <h3 className="text-sm font-semibold mb-1">Staff salary fields</h3>
         <p className="text-xs text-on-surface/60 mb-3">
-          Used as the basic pay when generating payroll.
+          Basic, allowances and deductions used when generating payroll.
+          Unset allowances/deductions are रु0 — never invented.
         </p>
         <div className="space-y-2">
           {activeStaff.map((st) => (
@@ -212,21 +216,28 @@ export default function PayrollSection() {
               <span className="text-sm text-on-surface min-w-40">
                 {st.name}
                 <span className="block text-xs text-on-surface/50">
-                  {st.department} · {st.basic_salary ? `Basic ${CURR(st.basic_salary)}` : "No salary set"}
+                  {st.department} · {st.basic_salary ? `Basic ${CURR(st.basic_salary)}` : "No salary set"} · Allowances {st.allowances != null ? CURR(st.allowances) : "unset (रु0)"} · Deductions {st.deductions != null ? CURR(st.deductions) : "unset (रु0)"}
                 </span>
               </span>
-              <Input
-                type="number"
-                inputMode="numeric"
-                min="1"
-                className="!w-36"
-                placeholder={st.basic_salary ? String(st.basic_salary) : "e.g. 45000"}
-                value={salaryDrafts[st.id] ?? ""}
-                onChange={(e) => setSalaryDrafts((d) => ({ ...d, [st.id]: e.target.value }))}
-              />
+              {(["basic", "allowances", "deductions"] as const).map((field) => (
+                <label key={field} className="text-xs text-on-surface/60">
+                  {field === "basic" ? "Basic" : field === "allowances" ? "Allowances" : "Deductions"}
+                  <Input
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    className="!w-32"
+                    aria-label={`${field} for ${st.name}`}
+                    placeholder={String(field === "basic" ? st.basic_salary ?? "" : field === "allowances" ? st.allowances ?? 0 : st.deductions ?? 0)}
+                    value={salaryDrafts[st.id]?.[field] ?? ""}
+                    onChange={(e) => setSalaryDrafts((d) => ({ ...d, [st.id]: { basic: d[st.id]?.basic ?? "", allowances: d[st.id]?.allowances ?? "", deductions: d[st.id]?.deductions ?? "", [field]: e.target.value } }))}
+                  />
+                </label>
+              ))}
               <GlassButton
                 variant="ghost"
-                disabled={savingSalary === st.id || !(salaryDrafts[st.id] ?? "").trim()}
+                disabled={savingSalary === st.id || !Object.values(salaryDrafts[st.id] ?? {}).some((v) => v.trim())}
+                title={savingSalary === st.id ? "Saving…" : !Object.values(salaryDrafts[st.id] ?? {}).some((v) => v.trim()) ? "Enter a value first" : undefined}
                 onClick={() => saveSalary(st)}
               >
                 {savingSalary === st.id ? "Saving…" : "Save salary"}
@@ -275,6 +286,14 @@ export default function PayrollSection() {
               ))}
             </Select>
           </Field>
+          <GlassButton
+            onClick={() => onRunPayroll({ preventDefault: () => {} } as React.FormEvent)}
+            disabled={running || uncovered.length === 0}
+            title={running ? "Generating…" : uncovered.length === 0 ? "Every active/on-leave staff member already has a payslip this month" : undefined}
+          >
+            <Icon name="bolt" className="h-5 w-5" />
+            {running ? "Generating…" : `Generate ${uncovered.length} payslip${uncovered.length === 1 ? "" : "s"}`}
+          </GlassButton>
           <div className="ml-auto text-xs text-on-surface/50">
             {uncovered.length > 0 ? (
               <span className="inline-flex items-center gap-1 text-amber">
@@ -291,14 +310,10 @@ export default function PayrollSection() {
         </div>
 
         {loading ? (
-          <p className="text-sm text-on-surface/60 py-8 text-center">Loading…</p>
+          <div className="space-y-3" role="status" aria-label="Loading payslips"><Skeleton className="h-10 w-full" /><Skeleton className="h-40 w-full" /></div>
         ) : rows.length === 0 ? (
           <div className="py-10 text-center text-sm text-on-surface/60">
-            <p className="mb-3">No payslips for {monthLabel(month)}{dept !== "All" ? ` in ${dept}` : ""}.</p>
-            <GlassButton onClick={() => onRunPayroll({ preventDefault: () => {} } as React.FormEvent)} disabled={running}>
-              <Icon name="bolt" className="h-5 w-5" />
-              Generate {uncovered.length} Payslips
-            </GlassButton>
+            <p>No payslips for {monthLabel(month)}{dept !== "All" ? ` in ${dept}` : ""}. Use Generate above{uncovered.length ? ` (${uncovered.length} staff uncovered)` : ""}.</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -362,7 +377,7 @@ export default function PayrollSection() {
             <div className="rounded-xl border border-slate-200 bg-surface p-4">
               <div className="flex items-center justify-between border-b border-on-surface/10 pb-3 mb-3">
                 <div>
-                  <p className="font-bold text-primary">{settings?.school_name || "Academix High"}</p>
+                  <p className="font-bold text-primary">{settings?.school_name || "School"}</p>
                   <p className="text-xs text-on-surface/50">Salary Statement · {monthLabel(preview.month)}</p>
                 </div>
                 <StatusPill tone={preview.status === "paid" ? "success" : "neutral"}>{preview.status}</StatusPill>
@@ -430,6 +445,24 @@ export default function PayrollSection() {
           </div>
         )}
       </Modal>
+
+      {preview && (
+        <div className="print-doc hidden print:block max-w-2xl mx-auto bg-white text-black p-8">
+          <h2 className="text-xl font-bold">{settings?.school_name || "School"}</h2>
+          <p className="text-sm">Salary Statement · {monthLabel(preview.month)}</p>
+          <table className="w-full text-sm mt-6">
+            <tbody>
+              <tr><td className="py-2">Employee</td><td className="py-2 text-right font-medium">{preview.staff_name}</td></tr>
+              <tr><td className="py-2">Department</td><td className="py-2 text-right">{preview.department}</td></tr>
+              <tr><td className="py-2">Basic Salary</td><td className="py-2 text-right">{CURR(preview.basic)}</td></tr>
+              <tr><td className="py-2">Allowances</td><td className="py-2 text-right">+{CURR(preview.allowances)}</td></tr>
+              <tr><td className="py-2">Deductions</td><td className="py-2 text-right">−{CURR(preview.deductions)}</td></tr>
+              <tr className="border-t-2 border-black font-bold"><td className="py-3">Net Payable</td><td className="py-3 text-right">{CURR(net(preview))}</td></tr>
+              <tr><td className="py-2">Status</td><td className="py-2 text-right">{preview.status}{preview.payment_date ? ` · ${preview.payment_date}` : ""}</td></tr>
+            </tbody>
+          </table>
+        </div>
+      )}
 
       <Modal open={!!editing} onClose={() => setEditing(null)} title={`Edit Amounts · ${editing ? editing.staff_name : ""}`}>
         {editing && (

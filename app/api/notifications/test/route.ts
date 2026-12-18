@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { jsonError, jsonOk, requireCaller } from "@/lib/server/notification-route";
-import { processNotificationEvent } from "@/lib/server/notifications";
+import { parseEvent, processNotificationEvent } from "@/lib/server/notifications";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,10 +12,16 @@ export async function POST(req: NextRequest) {
   if (auth.caller.role !== "Admin" && auth.caller.role !== "Teacher") {
     return jsonError("Staff only.", 403);
   }
-  const body = (await req.json().catch(() => ({}))) as { sms?: unknown };
-  const result = await processNotificationEvent(
-    { kind: "test", channels: { push: true, sms: body?.sms === true } },
-    auth.caller
-  );
+  const body = (await req.json().catch(() => ({}))) as { sms?: unknown; phone?: unknown };
+  const event = parseEvent({
+    kind: "test",
+    channels: { push: true, sms: body?.sms === true },
+    phone: typeof body?.phone === "string" && body.phone.trim() ? body.phone : undefined,
+  });
+  if (!event || event.kind !== "test") return jsonError("Enter a valid Nepal mobile number.", 400);
+  if (event.phone && auth.caller.role !== "Admin") {
+    return jsonError("Only admins can send a test SMS to an entered number.", 403);
+  }
+  const result = await processNotificationEvent(event, auth.caller);
   return jsonOk(result);
 }

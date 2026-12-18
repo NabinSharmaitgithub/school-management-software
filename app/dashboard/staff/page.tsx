@@ -10,10 +10,13 @@ import {
   listStaff,
   staffNames,
   updateLeave,
+  staffAttendanceOn,
+  setStaffAttendance,
 } from "@/lib/data";
+import { todayLocal } from "@/lib/utils";
 import type { LeaveRequest, Staff } from "@/lib/data";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
-import { Field, GlassButton, GlassCard, Input, Modal, StatusPill, Alert } from "@/components/ui";
+import { Field, GlassButton, GlassCard, Input, Modal, Skeleton, StatusPill, Alert } from "@/components/ui";
 
 export default function StaffPage() {
   const scope = useTeacherScope();
@@ -21,7 +24,7 @@ export default function StaffPage() {
   const isAdmin = scope.isAdmin;
   // Teachers manage their own leave; only admins manage the directory.
   const isTeacher = scope.ready && scope.role === "Teacher" && !isAdmin;
-  const [tab, setTab] = useState<"directory" | "leaves">("directory");
+  const [tab, setTab] = useState<"directory" | "leaves" | "attendance">("directory");
   const [staff, setStaff] = useState<Staff[]>([]);
   const [leaves, setLeaves] = useState<LeaveRequest[]>([]);
   const [names, setNames] = useState<Record<string, string>>({});
@@ -34,11 +37,19 @@ export default function StaffPage() {
   const [error, setError] = useState("");
 
   async function load() {
+    if (!scope.ready) return;
     try {
-      const [s, l, n] = await Promise.all([listStaff(), listLeaves(), staffNames()]);
+      const [s, n] = await Promise.all([listStaff(), staffNames()]);
       setStaff(s);
-      setLeaves(l);
       setNames(n);
+      // Teachers may only list their own leave (rules); an unscoped
+      // listLeaves() used to fail the whole page for them.
+      const mine = s.find(
+        (x) => x.email?.toLowerCase() === scope.email?.toLowerCase()
+      );
+      setLeaves(
+        scope.isAdmin ? await listLeaves() : mine ? await listLeaves(mine.id) : []
+      );
       setError("");
     } catch (e) {
       setError((e as Error).message);
@@ -48,8 +59,9 @@ export default function StaffPage() {
   }
 
   useEffect(() => {
-    load();
-  }, []);
+    if (scope.ready) load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scope.ready]);
 
   const filtered = useMemo(() => {
     const term = q.trim().toLowerCase();
@@ -59,7 +71,7 @@ export default function StaffPage() {
     );
   }, [staff, q]);
 
-  const myId = useMemo(() => staff.find((s) => s.email === email)?.id ?? null, [staff, email]);
+  const myId = useMemo(() => staff.find((s) => s.email?.toLowerCase() === email?.toLowerCase())?.id ?? null, [staff, email]);
 
   async function onDelete() {
     if (!active) return;
@@ -67,14 +79,22 @@ export default function StaffPage() {
       setError("Only administrators can delete staff members.");
       return;
     }
-    await deleteStaff(active);
-    setActive(null);
-    load();
+    try {
+      await deleteStaff(active);
+      setActive(null);
+      load();
+    } catch (e) {
+      setError((e as Error).message || "Could not delete the staff member.");
+    }
   }
 
   async function setLeaveStatus(id: string, status: LeaveRequest["status"]) {
-    await updateLeave(id, { status });
-    load();
+    try {
+      await updateLeave(id, { status });
+      load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
   }
 
   async function onSubmitLeave(e: React.FormEvent) {
@@ -119,7 +139,7 @@ export default function StaffPage() {
         <div>
           <h1 className="text-xl font-semibold">Staff</h1>
           <p className="text-sm text-on-surface/60">
-            {tab === "directory" ? `${filtered.length} staff members` : `${pending} pending leave requests`}
+            {loading ? "Loading…" : tab === "directory" ? `${filtered.length} staff members` : tab === "leaves" ? `${pending} pending leave requests` : "Mark staff attendance"}
           </p>
         </div>
         <div className="flex gap-2">
@@ -141,7 +161,7 @@ export default function StaffPage() {
       </header>
 
       <div className="flex gap-2">
-        {(["directory", "leaves"] as const).map((t) => (
+        {(isAdmin ? (["directory", "leaves", "attendance"] as const) : (["directory", "leaves"] as const)).map((t) => (
           <button
             key={t}
             onClick={() => setTab(t)}
@@ -149,14 +169,21 @@ export default function StaffPage() {
               tab === t ? "bg-primary/20 text-primary" : "text-on-surface/60"
             }`}
           >
-            {t === "directory" ? "Directory" : "Leave Requests"}
+            {t === "directory" ? "Directory" : t === "leaves" ? "Leave Requests" : "Staff Attendance"}
           </button>
         ))}
       </div>
 
-      {error && <Alert message={error} type="error" />}
+      {error && (
+        <div className="space-y-2">
+          <Alert message={error} type="error" />
+          <GlassButton variant="ghost" onClick={() => { setLoading(true); load(); }}>Retry</GlassButton>
+        </div>
+      )}
 
-      {tab === "directory" ? (
+      {tab === "attendance" && isAdmin ? (
+        <StaffAttendanceWriter staff={staff.filter((x) => x.status !== "inactive")} />
+      ) : tab === "directory" ? (
         <GlassCard className="p-4">
           <div className="relative mb-4">
             <Icon name="search" className="h-5 w-5 absolute left-3 top-1/2 -translate-y-1/2 text-on-surface/40" />
@@ -169,7 +196,7 @@ export default function StaffPage() {
           </div>
 
           {loading ? (
-            <p className="text-sm text-on-surface/60 py-8 text-center">Loading staff…</p>
+            <div className="space-y-2" role="status" aria-label="Loading staff"><Skeleton className="h-48 w-full" /></div>
           ) : filtered.length === 0 ? (
             <p className="text-sm text-on-surface/60 py-8 text-center">
               {staff.length === 0
@@ -231,15 +258,15 @@ export default function StaffPage() {
                           <Link
                             href={`/dashboard/staff/${s.id}`}
                             aria-label={`View details for ${s.name}`}
-                            className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-primary"
+                            className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-primary"
                           >
                             <Icon name="visibility" className="h-5 w-5" />
                           </Link>
                           {isAdmin && (
                             <button
                               onClick={() => setActive(s.id)}
-                              className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose"
-                             aria-label="Delete">
+                              className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose"
+                             aria-label={`Delete ${s.name}`}>
                               <Icon name="delete" className="h-5 w-5" />
                             </button>
                           )}
@@ -255,7 +282,7 @@ export default function StaffPage() {
       ) : (
         <GlassCard className="p-4">
           {loading ? (
-            <p className="text-sm text-on-surface/60 py-8 text-center">Loading leave requests…</p>
+            <div className="space-y-2" role="status" aria-label="Loading leave requests"><Skeleton className="h-48 w-full" /></div>
           ) : leaves.length === 0 ? (
             <p className="text-sm text-on-surface/60 py-8 text-center">
               No leave requests yet.
@@ -325,6 +352,7 @@ export default function StaffPage() {
       )}
 
       <Modal open={!!active} onClose={() => setActive(null)} title="Delete staff member?">
+        {error && <Alert message={error} type="error" />}
         <p className="text-sm text-on-surface/70 mb-6">
           This will permanently remove the staff member from the directory. This action cannot be undone.
         </p>
@@ -377,5 +405,117 @@ export default function StaffPage() {
         </form>
       </Modal>
     </div>
+  );
+}
+
+function StaffAttendanceWriter({ staff }: { staff: Staff[] }) {
+  const [date, setDate] = useState(todayLocal());
+  const [marks, setMarks] = useState<Record<string, "present" | "late" | "absent" | "">>({});
+  const [loadingDay, setLoadingDay] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoadingDay(true);
+    setSaved("");
+    staffAttendanceOn(date)
+      .then((recs) => {
+        if (cancelled) return;
+        setMarks(recs);
+        setError("");
+      })
+      .catch((e) => { if (!cancelled) setError((e as Error).message || "Could not load staff attendance."); })
+      .finally(() => { if (!cancelled) setLoadingDay(false); });
+    return () => { cancelled = true; };
+  }, [date]);
+
+  const unmarked = staff.filter((x) => !marks[x.id]).length;
+
+  async function save() {
+    if (unmarked > 0) {
+      setError(`${unmarked} staff member(s) are still unmarked. Mark everyone, or use “Mark all present” first.`);
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      await setStaffAttendance(
+        date,
+        staff.map((x) => ({ staff_id: x.id, status: marks[x.id] as "present" | "late" | "absent" }))
+      );
+      setSaved(`Staff attendance saved for ${date}. Staff see it under My Attendance.`);
+    } catch (e) {
+      setError((e as Error).message || "Could not save staff attendance.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <GlassCard className="p-4">
+      <div className="flex flex-wrap items-end gap-3 mb-4">
+        <Field label="Date (Nepal)">
+          <Input type="date" value={date} max={todayLocal()} onChange={(e) => setDate(e.target.value)} />
+        </Field>
+        <GlassButton variant="ghost" onClick={() => setMarks(Object.fromEntries(staff.map((x) => [x.id, "present" as const])))}>
+          Mark all present
+        </GlassButton>
+        <GlassButton
+          onClick={save}
+          disabled={saving || loadingDay || staff.length === 0}
+          title={staff.length === 0 ? "No active staff to mark" : unmarked > 0 ? `${unmarked} unmarked` : undefined}
+        >
+          {saving ? "Saving…" : "Save attendance"}
+        </GlassButton>
+        <span className="text-xs text-on-surface/60">
+          {staff.length - unmarked} of {staff.length} marked{unmarked > 0 ? ` · ${unmarked} unmarked` : ""}
+        </span>
+      </div>
+      {error && <Alert message={error} type="error" />}
+      {saved && <Alert message={saved} type="success" />}
+      {loadingDay ? (
+        <div className="space-y-2" role="status" aria-label="Loading staff attendance"><Skeleton className="h-48 w-full" /></div>
+      ) : staff.length === 0 ? (
+        <p className="text-sm text-on-surface/60 py-8 text-center">No active staff members.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm min-w-[560px]">
+            <thead>
+              <tr className="text-left text-xs uppercase tracking-wide text-on-surface/50">
+                <th className="pb-3 pr-4">Staff</th>
+                <th className="pb-3 pr-4">Role</th>
+                <th className="pb-3">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {staff.map((x) => (
+                <tr key={x.id} className="border-t border-on-surface/10">
+                  <td className="py-3 pr-4 font-medium">{x.name}</td>
+                  <td className="py-3 pr-4 text-on-surface/70">{x.role}</td>
+                  <td className="py-3">
+                    <div className="flex flex-wrap gap-1" role="group" aria-label={`Attendance for ${x.name}`}>
+                      {(["present", "late", "absent"] as const).map((st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          aria-pressed={marks[x.id] === st}
+                          onClick={() => setMarks((m) => ({ ...m, [x.id]: st }))}
+                          className={`min-h-[44px] px-3 rounded-lg text-xs capitalize ${marks[x.id] === st ? "bg-primary/20 text-primary font-semibold" : "glass-btn-ghost text-on-surface/60"}`}
+                        >
+                          {st}
+                        </button>
+                      ))}
+                      {!marks[x.id] && <span className="text-xs text-warning self-center">Unmarked</span>}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </GlassCard>
   );
 }

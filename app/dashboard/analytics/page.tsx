@@ -12,8 +12,8 @@ import {
   listFeeStructures,
 } from "@/lib/data";
 import type { Class, Student, Staff, Payment, AttendanceEntry, Mark, FeeStructure } from "@/lib/data";
-import { GlassCard, Select } from "@/components/ui";
-import { cappedPct, gradeFor, GRADE_BANDS, num, parseAcademicYearStart } from "@/lib/utils";
+import { Alert, GlassButton, GlassCard, Select, Skeleton } from "@/components/ui";
+import { attendancePct, cappedPct, gradeFor, GRADE_BANDS, num, parseAcademicYearStart, todayLocal } from "@/lib/utils";
 
 const CURR = (n: number) => `रु${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 
@@ -41,9 +41,11 @@ export default function AnalyticsPage() {
   const [attendance, setAttendance] = useState<AttendanceEntry[]>([]);
   const [marks, setMarks] = useState<Mark[]>([]);
   const [fees, setFees] = useState<FeeStructure[]>([]);
-  const [year, setYear] = useState(String(new Date().getFullYear()));
+  const [year, setYear] = useState(todayLocal().slice(0, 4));
   const [term, setTerm] = useState("All Terms");
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     const load = async () => {
@@ -64,12 +66,15 @@ export default function AnalyticsPage() {
         setAttendance(a);
         setMarks(m);
         setFees(f);
+        setError("");
+      } catch (e) {
+        setError((e as Error).message || "Could not load analytics.");
       } finally {
         setLoading(false);
       }
     };
     load();
-  }, []);
+  }, [reload]);
 
   const terms = useMemo(() => Array.from(new Set(marks.map((m) => m.exam_term))), [marks]);
   const filteredMarks = useMemo(
@@ -90,9 +95,11 @@ export default function AnalyticsPage() {
     ).size;
     const feeRate = Math.round(cappedPct(payers, totalStudents));
     const recs = attendance.filter((a) => a.date.startsWith(year));
-    const attRate = recs.length
-      ? Math.round((recs.filter((r) => r.status !== "absent").length / recs.length) * 1000) / 10
-      : 100;
+    const attRate = attendancePct(
+      recs.filter((r) => r.status === "present").length,
+      recs.filter((r) => r.status === "late").length,
+      recs.length
+    );
     const revenue = payments.filter((p) => p.date.startsWith(year)).reduce((s, p) => s + p.amount, 0);
     // Expected collection: annualised fee structure × enrolled students in
     // that class, for structures of the academic year starting in `year`
@@ -122,7 +129,7 @@ export default function AnalyticsPage() {
 
   const heatmap = useMemo(() => {
     const grid: Record<string, { present: number; total: number }> = {};
-    attendance.forEach((a) => {
+    attendance.filter((a) => a.date.startsWith(year)).forEach((a) => {
       const key = `${weekday(a.date)}|${a.class_id}`;
       grid[key] = grid[key] ?? { present: 0, total: 0 };
       grid[key].total += 1;
@@ -139,7 +146,7 @@ export default function AnalyticsPage() {
         }),
       };
     });
-  }, [attendance, classes]);
+  }, [attendance, classes, year]);
 
   const gradeDist = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -155,17 +162,37 @@ export default function AnalyticsPage() {
   }, [filteredMarks]);
   const totalGrade = gradeDist.reduce((s, g) => s + g.count, 0) || 1;
 
-  const scored = filteredMarks.filter((m) => m.status !== "exempt" && num(m.max_marks) > 0);
+  const scored = filteredMarks.filter((m) => m.status !== "exempt" && num(m.max_marks) + (m.has_practical ? num(m.max_practical_marks) : 0) > 0);
   const excel = scored.length
-    ? ((scored.reduce((acc, m) => acc + (m.status === "absent" ? 0 : num(m.marks_obtained) / num(m.max_marks)), 0) / scored.length) * 100).toFixed(1)
+    ? ((scored.reduce((acc, m) => {
+        const max = num(m.max_marks) + (m.has_practical ? num(m.max_practical_marks) : 0);
+        const got = m.status === "absent" ? 0 : num(m.marks_obtained) + (m.has_practical ? num(m.practical_marks) : 0);
+        return acc + got / max;
+      }, 0) / scored.length) * 100).toFixed(1)
     : "—";
+  const yearOptions = Array.from(new Set([
+    todayLocal().slice(0, 4),
+    ...payments.map((p) => p.date.slice(0, 4)),
+    ...attendance.map((a) => a.date.slice(0, 4)),
+    ...fees.map((f) => String(parseAcademicYearStart(f.academic_year) ?? "")).filter(Boolean),
+  ])).sort().reverse();
+  const finMax = Math.max(stats.revenue, stats.budget, 1);
 
   const maxStaffDept = Math.max(1, ...deptCount(staffs).map((d) => d.count));
   const depts = deptCount(staffs).slice(0, 6);
 
   if (loading)
     return (
-      <GlassCard className="p-8 text-center text-sm text-on-surface/60">Loading analytics…</GlassCard>
+      <div className="space-y-4" role="status" aria-label="Loading analytics">
+        <Skeleton className="h-24 w-full" /><Skeleton className="h-72 w-full" />
+      </div>
+    );
+  if (error)
+    return (
+      <div className="space-y-2">
+        <Alert message={error} type="error" />
+        <GlassButton variant="ghost" onClick={() => { setLoading(true); setReload((r) => r + 1); }}>Retry</GlassButton>
+      </div>
     );
 
   return (
@@ -177,7 +204,7 @@ export default function AnalyticsPage() {
         </div>
         <div className="flex gap-2">
           <Select className="!w-auto" value={year} onChange={(e) => setYear(e.target.value)}>
-            {Array.from(new Set([year, String(new Date().getFullYear()), String(new Date().getFullYear() - 1)])).map((y) => (
+            {yearOptions.map((y) => (
               <option key={y}>{y}</option>
             ))}
           </Select>
@@ -201,8 +228,10 @@ export default function AnalyticsPage() {
         <StatCard icon="payments" tone="amber" label="Fee Collection" sub={`${stats.feeRate}% of enrolled students paid in ${year}`}>
           {CircleDonut({ pct: stats.feeRate, color: "#F59E0B" })}
         </StatCard>
-        <StatCard icon="event_available" tone="emerald" label="Overall Attendance" sub={`${year} · weighted across records`}>
-          {CircleDonut({ pct: stats.attRate, color: "#10B981" })}
+        <StatCard icon="event_available" tone="emerald" label="Overall Attendance" sub={stats.attRate === null ? `${year} · no records` : `${year} · late counts as attended`}>
+          {stats.attRate === null
+            ? <span className="text-3xl font-bold text-on-surface">—</span>
+            : CircleDonut({ pct: stats.attRate, color: "#10B981" })}
         </StatCard>
       </div>
 
@@ -218,7 +247,7 @@ export default function AnalyticsPage() {
               <div key={e.label}>
                 <div className="flex justify-between text-xs mb-1">
                   <span className="font-medium text-on-surface/80">Grade {e.label}</span>
-                  <span className="text-on-surface/50">{e.count} students</span>
+                  <span className="text-on-surface/50">{e.count === 0 ? "0 students (empty class)" : `${e.count} students`}</span>
                 </div>
                 <div className="h-2.5 rounded-full bg-on-surface/10 overflow-hidden">
                   <div
@@ -244,7 +273,7 @@ export default function AnalyticsPage() {
               <span className="text-on-surface/50">{CURR(stats.revenue)}</span>
             </div>
             <div className="h-2.5 rounded-full bg-on-surface/10 overflow-hidden">
-              <div className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-primary" style={{ width: "100%" }} />
+              <div className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-primary" style={{ width: `${(stats.revenue / finMax) * 100}%` }} />
             </div>
             <div className="flex justify-between text-xs mb-1">
               <span className="font-medium text-on-surface/80">Budgeted (fee allocation)</span>
@@ -253,7 +282,7 @@ export default function AnalyticsPage() {
             <div className="h-2.5 rounded-full bg-on-surface/10 overflow-hidden">
               <div
                 className="h-full rounded-full bg-gradient-to-r from-teal-400 to-emerald-500"
-                style={{ width: `${Math.min(100, stats.budget ? (stats.revenue / stats.budget) * 100 : 0)}%` }}
+                style={{ width: `${(stats.budget / finMax) * 100}%` }}
               />
             </div>
             <div className="flex items-end justify-between pt-2 border-t border-on-surface/10">
@@ -276,7 +305,7 @@ export default function AnalyticsPage() {
         <GlassCard className="p-5">
           <h2 className="text-sm font-semibold mb-4 flex items-center gap-2">
             <Icon name="calendar_month" className="h-5 w-5 text-primary/60" />
-            Attendance Heatmap
+            Attendance Heatmap — {year}
           </h2>
           <div className="overflow-x-auto">
             <table className="min-w-[480px]">
@@ -337,7 +366,7 @@ export default function AnalyticsPage() {
                   </div>
                 </div>
               </div>
-              <div className="grid grid-cols-7 gap-1">
+              <div className="grid grid-cols-4 sm:grid-cols-8 gap-1">
                 {gradeDist.map((g) => (
                   <div key={g.band} className="text-center">
                     <div className="h-16 rounded-md overflow-hidden flex flex-col justify-end mx-auto w-full">

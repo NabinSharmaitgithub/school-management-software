@@ -55,15 +55,33 @@ service cloud.firestore {
       return /databases/$(database)/documents/users/$(tokenEmail());
     }
 
+    function emailLowerDocPath() {
+      return /databases/$(database)/documents/users/$(tokenEmail().lower());
+    }
+
     // Provisioned record: users/{uid} preferred; legacy users/{email} only
     // with a verified email (an unverified email/password account can claim
     // any address, so it must never unlock an email-keyed record).
+    function uidRecord() {
+      return exists(uidDocPath()) ? get(uidDocPath()).data : {};
+    }
+
+    function emailRecord() {
+      return !(tokenEmail() != '' && emailVerified()) ? {}
+        : exists(emailDocPath()) ? get(emailDocPath()).data
+        : exists(emailLowerDocPath()) ? get(emailLowerDocPath()).data
+        : {};
+    }
+
+    // Same resolution as client getUserByEmail + server verifyCaller:
+    // uid record first, then exact/lowercase email record; a record
+    // without a usable role does not shadow one that has a role.
     function me() {
       return !signedIn() ? {}
-        : exists(uidDocPath()) ? get(uidDocPath()).data
-        : (tokenEmail() != '' && emailVerified() && exists(emailDocPath()))
-            ? get(emailDocPath()).data
-            : {};
+        : uidRecord().get('role', '') in ['Admin', 'Teacher', 'Student', 'Parent']
+            ? uidRecord()
+        : emailRecord().keys().size() > 0 ? emailRecord()
+        : uidRecord();
     }
 
     // Role from the provisioned record, falling back to a custom claim
@@ -96,7 +114,7 @@ service cloud.firestore {
     }
 
     function emailMatchesRecord() {
-      return tokenEmail() != '' && myEmail() == tokenEmail();
+      return tokenEmail() != '' && myEmail().lower() == tokenEmail().lower();
     }
 
     // Student/Parent linkage: users.student_id and/or users.student_ids[],
@@ -126,14 +144,14 @@ service cloud.firestore {
     function isClassTeacher(classId) {
       return isTeacher() && emailMatchesRecord()
         && classId is string && classId != ''
-        && assignmentEmail('ct_' + classId) == tokenEmail();
+        && assignmentEmail('ct_' + classId).lower() == tokenEmail().lower();
     }
 
     function teachesSubject(classId, subjectId) {
       return isTeacher() && emailMatchesRecord()
         && classId is string && classId != ''
         && subjectId is string && subjectId != ''
-        && (assignmentEmail('ct_' + classId) == tokenEmail()
+        && (assignmentEmail('ct_' + classId).lower() == tokenEmail().lower()
             || assignmentEmail('st_' + classId + '_' + subjectId) == tokenEmail());
     }
 
@@ -270,7 +288,7 @@ service cloud.firestore {
         && nonNegNum(data.get('payable', -1))
         && nonNegNum(data.get('paid', -1))
         && optDate(data, 'due_date')
-        && data.get('status', '') in ['PENDING', 'PARTIAL', 'PAID', 'OVERDUE']
+        && data.get('status', '') in ['PENDING', 'PARTIAL', 'PAID', 'OVERDUE', 'VOID']
         && (!('fee_items' in data)
             || (data.fee_items is list && data.fee_items.size() <= 50));
     }
@@ -293,7 +311,8 @@ service cloud.firestore {
       // record (uid-keyed, or legacy email-keyed with a verified email).
       allow get: if isAdmin()
         || (signedIn() && userId == uid())
-        || (emailVerified() && userId == tokenEmail());
+        || (emailVerified()
+            && (userId == tokenEmail() || userId == tokenEmail().lower()));
       allow list: if isAdmin();
       allow create, update: if isAdmin() && validUser(request.resource.data);
       allow delete: if isAdmin();
@@ -404,10 +423,36 @@ service cloud.firestore {
       // (or a record whose email matches their verified token email).
       allow get: if isStaffRole()
         || linkedStudent(studentId)
-        || (emailVerified() && resource.data.get('email', '') == tokenEmail()
-            && tokenEmail() != '');
+        || (emailVerified() && tokenEmail() != ''
+            && resource.data.get('email', '').lower() == tokenEmail().lower());
       allow list: if isStaffRole();
-      allow create, update: if isAdmin() && validStudent(request.resource.data);
+      // Admins manage the roster; a class teacher may add/edit/archive
+      // students in their own class and promote them out (class_id-only
+      // change). Hard delete stays admin-only.
+      allow create: if validStudent(request.resource.data) && (
+        isAdmin()
+        || (isClassTeacher(request.resource.data.get('class_id', ''))
+            && request.resource.data.get('archived', false) != true
+            && request.resource.data.get('graduated', false) != true)
+      );
+      allow update: if validStudent(request.resource.data) && (
+        isAdmin()
+        || (isClassTeacher(resource.data.get('class_id', ''))
+            && (
+              // Edit/archive within own class; graduation + IEMIS fields
+              // are not teacher-writable.
+              (request.resource.data.get('class_id', '')
+                 == resource.data.get('class_id', '')
+               && request.resource.data.diff(resource.data).affectedKeys()
+                    .hasOnly(['name', 'roll_number', 'admission_number',
+                              'gender', 'email', 'phone', 'guardian',
+                              'father_name', 'mother_name', 'dob', 'address',
+                              'photo_url', 'archived', 'archivedAt']))
+              // Promotion out of own class.
+              || request.resource.data.diff(resource.data).affectedKeys()
+                   .hasOnly(['class_id'])
+            ))
+      );
       allow delete: if isAdmin();
     }
 
@@ -431,7 +476,10 @@ service cloud.firestore {
             // A teacher may not reassign a mark to another student.
             && request.resource.data.student_id == resource.data.student_id)
       );
-      allow delete: if isAdmin();
+      allow delete: if isAdmin()
+        || (teachesSubject(resource.data.get('class_id', ''),
+                           resource.data.get('subject_id', ''))
+            && resource.data.get('published', false) != true);
     }
 
     match /attendance/{attendanceId} {
@@ -647,54 +695,111 @@ service cloud.firestore {
 
     // ---------- communications ----------
 
+    function validAnnouncement(data) {
+      return saneDoc(data)
+        && isStr(data.get('title', ''), 500)
+        && optStr(data, 'body', 10000)
+        && data.get('audience', '') in ['all', 'staff', 'parents', 'class']
+        && optStr(data, 'class_id', 128)
+        && (data.get('audience', '') != 'class'
+            || isStr(data.get('class_id', ''), 128))
+        && (!('priority' in data) || data.priority in ['high', 'normal', 'low'])
+        && (!('draft' in data) || data.draft is bool)
+        && optStr(data, 'author', 200)
+        && optDate(data, 'date')
+        && (!('publish_at_ms' in data) || data.publish_at_ms is number)
+        && optStr(data, 'created_by_uid', 128)
+        && optStr(data, 'created_by_email', 254);
+    }
     match /announcements/{announcementId} {
-      // Staff see everything (incl. drafts/staff audience); Student/Parent
-      // only published all/parents announcements. Class-audience posts are
-      // staff-only until the client queries by the linked student's class.
-      allow get, list: if isStaffRole()
-        || (provisioned()
-            && resource.data.get('draft', false) == false
-            && resource.data.get('audience', '') in ['all', 'parents']);
-      allow create, update: if isAdmin() && saneDoc(request.resource.data)
-        && isStr(request.resource.data.get('title', ''), 500)
-        && optStr(request.resource.data, 'body', 10000)
-        && request.resource.data.get('audience', '')
-             in ['all', 'staff', 'parents', 'class']
-        && optStr(request.resource.data, 'class_id', 128)
-        && (!('priority' in request.resource.data)
-            || request.resource.data.priority in ['high', 'normal', 'low'])
-        && (!('draft' in request.resource.data)
-            || request.resource.data.draft is bool)
-        && optStr(request.resource.data, 'author', 200)
-        && optDate(request.resource.data, 'date');
-      allow delete: if isAdmin();
+      // Targeting is enforced here, not just in the UI: drafts and
+      // future-dated notices are visible only to admin/author; parents
+      // see all/parents, students see all, staff see published notices.
+      allow get, list: if isAdmin()
+        || resource.data.get('created_by_uid', '') == uid()
+        || (resource.data.get('draft', false) == false
+            && resource.data.get('publish_at_ms', 0) <= request.time.toMillis()
+            && (
+              isTeacher()
+              || (role() == 'Parent'
+                  && resource.data.get('audience', '') in ['all', 'parents'])
+              || (role() == 'Student'
+                  && resource.data.get('audience', '') == 'all')
+            ));
+      allow create: if validAnnouncement(request.resource.data)
+        && request.resource.data.get('created_by_uid', '') == uid()
+        && (
+          isAdmin()
+          || (isTeacher()
+              && request.resource.data.get('audience', '') == 'class'
+              && isClassTeacher(request.resource.data.get('class_id', '')))
+        );
+      allow update: if validAnnouncement(request.resource.data)
+        && request.resource.data.get('created_by_uid', '')
+             == resource.data.get('created_by_uid', '')
+        && (
+          isAdmin()
+          || (isTeacher()
+              && resource.data.get('created_by_uid', '') == uid()
+              && request.resource.data.get('audience', '') == 'class'
+              && isClassTeacher(request.resource.data.get('class_id', '')))
+        );
+      allow delete: if isAdmin()
+        || (isTeacher() && resource.data.get('created_by_uid', '') == uid());
     }
 
     match /broadcasts/{broadcastId} {
-      allow read: if isStaffRole();
-      allow create, update: if isAdmin() && saneDoc(request.resource.data)
+      // Broadcast history: admins see all, teachers only their own.
+      allow read: if isAdmin()
+        || (isTeacher() && resource.data.get('created_by_uid', '') == uid());
+      allow create: if isStaffRole() && saneDoc(request.resource.data)
+        && request.resource.data.get('created_by_uid', '') == uid()
         && optStr(request.resource.data, 'subject', 500)
         && optStr(request.resource.data, 'body', 10000)
         && (!('groups' in request.resource.data)
             || (request.resource.data.groups is list
                 && request.resource.data.groups.size() <= 50));
+      allow update: if saneDoc(request.resource.data)
+        && request.resource.data.get('created_by_uid', '')
+             == resource.data.get('created_by_uid', '')
+        && (isAdmin()
+            || (isTeacher()
+                && resource.data.get('created_by_uid', '') == uid()));
       allow delete: if isAdmin();
     }
 
-    // Thread participants are display names in the current data model, so
-    // per-participant scoping is impossible; restrict to staff roles until
-    // participants carry uids/emails (see FIREBASE_SETUP.md).
+    // Messenger threads are participant-scoped: staff cannot read each
+    // other's conversations. participant_keys are lowercase emails.
+    function threadParticipant() {
+      return isStaffRole()
+        && tokenEmail().lower() in resource.data.get('participant_keys', []);
+    }
     match /threads/{threadId} {
-      allow read: if isStaffRole();
-      allow create, update: if isStaffRole() && saneDoc(request.resource.data)
+      // resource == null: existence check before creating the
+      // deterministic thread doc (reveals nothing about content).
+      allow get: if resource == null || threadParticipant();
+      allow list: if threadParticipant();
+      allow create: if isStaffRole() && saneDoc(request.resource.data)
         && isStr(request.resource.data.get('name', ''), 200)
+        && request.resource.data.get('participant_keys', []) is list
+        && request.resource.data.participant_keys.size() == 2
+        && tokenEmail().lower() in request.resource.data.participant_keys
         && (!('participants' in request.resource.data)
             || (request.resource.data.participants is list
                 && request.resource.data.participants.size() <= 50))
         && (!('messages' in request.resource.data)
             || (request.resource.data.messages is list
                 && request.resource.data.messages.size() <= 1000));
-      allow delete: if isAdmin();
+      allow update: if threadParticipant() && saneDoc(request.resource.data)
+        && request.resource.data.get('participant_keys', [])
+             == resource.data.get('participant_keys', [])
+        && request.resource.data.get('name', '') == resource.data.get('name', '')
+        && (!('messages' in request.resource.data)
+            || (request.resource.data.messages is list
+                && request.resource.data.messages.size() <= 1000
+                && request.resource.data.messages.size()
+                   >= resource.data.get('messages', []).size()));
+      allow delete: if isAdmin() && threadParticipant();
     }
 
     // ---- notifications ----
@@ -707,7 +812,7 @@ service cloud.firestore {
         (!('recipient_uid' in resource.data) && !('recipient_email' in resource.data)
           && !('recipient_student_id' in resource.data))
         || resource.data.get('recipient_uid', '') == uid()
-        || resource.data.get('recipient_email', '') == tokenEmail()
+        || resource.data.get('recipient_email', '').lower() == tokenEmail().lower()
         || linkedStudent(resource.data.get('recipient_student_id', ''))
         || linkedStaff(resource.data.get('recipient_staff_id', ''))
         || isAdmin()
@@ -727,16 +832,39 @@ service cloud.firestore {
     // the outcome — updates are server-only (admin may clean up).
     function validOutbox() {
       let d = request.resource.data;
+      let kind = d.event.get('kind', '');
+      // Category is bound to the embedded event kind (a teacher cannot
+      // label a fee event 'broadcast'), and a teacher broadcast may target
+      // classes only — never roles/staff/students. The server re-checks
+      // both in processOutbox; rules stop the doc being queued at all.
+      let categoryOk =
+        (kind == 'attendance_absent' && d.category == 'attendance')
+        || (kind in ['fee_invoice', 'fee_reminders'] && d.category == 'fee')
+        || (kind == 'results_published' && d.category == 'results')
+        || (kind == 'leave_decision' && d.category == 'leave')
+        || (kind == 'broadcast' && d.category == 'broadcast')
+        || (kind == 'test' && d.category == 'system');
+      let audience = d.event.get('audience', {});
+      let teacherBroadcastOk = kind != 'broadcast' || (
+        audience.get('class_ids', []).size() > 0
+        && audience.get('roles', []).size() == 0
+        && audience.get('staff_ids', []).size() == 0
+        && audience.get('student_ids', []).size() == 0
+      );
       return d.keys().hasOnly(['category', 'event', 'status', 'created_by_uid',
           'created_by_email', 'created_at'])
         && d.status == 'queued'
         && d.created_by_uid == uid()
-        && d.created_by_email == tokenEmail()
+        && d.created_by_email.lower() == tokenEmail().lower()
         && d.event is map
-        && d.event.kind is string
+        && categoryOk
         && (
-          (isAdmin() && d.category in ['attendance', 'fee', 'results', 'broadcast', 'leave', 'system'])
-          || (isTeacher() && d.category in ['attendance', 'results', 'broadcast', 'system'])
+          isAdmin()
+          || (isTeacher()
+              && kind in ['attendance_absent', 'results_published',
+                          'broadcast', 'test']
+              && teacherBroadcastOk
+              && !('phone' in d.event))
         );
     }
     match /notification_outbox/{outboxId} {
@@ -759,7 +887,7 @@ service cloud.firestore {
       let d = request.resource.data;
       return d.keys().hasOnly(['uid', 'email', 'token', 'platform', 'user_agent', 'updated_at'])
         && d.uid == uid()
-        && d.email == tokenEmail()
+        && d.email.lower() == tokenEmail().lower()
         && d.token is string && d.token.size() > 10 && d.token.size() < 1000
         && d.platform in ['web', 'android', 'ios'];
     }
@@ -776,7 +904,7 @@ service cloud.firestore {
       allow read, delete: if provisioned() && prefUid == uid();
       allow create, update: if provisioned() && prefUid == uid()
         && request.resource.data.uid == uid()
-        && request.resource.data.email == tokenEmail();
+        && request.resource.data.email.lower() == tokenEmail().lower();
     }
 
     // Monotonic sequence counters (e.g. receipt numbers). Admin-only;
@@ -857,13 +985,17 @@ service cloud.firestore {
     match /promotion_history/{historyId} {
       allow get, list: if isStaffRole()
         || linkedStudent(resource.data.get('student_id', ''));
-      allow create: if isAdmin() && saneDoc(request.resource.data)
+      allow create: if saneDoc(request.resource.data)
         && isStr(request.resource.data.get('student_id', ''), 128)
         && isStr(request.resource.data.get('from_class_id', ''), 128)
         && isStr(request.resource.data.get('to_class_id', ''), 128)
-        && request.resource.data.get('promoted_by', '') == tokenEmail()
+        && request.resource.data.get('promoted_by', '').lower()
+             == tokenEmail().lower()
         && optStr(request.resource.data, 'student_name', 200)
-        && optStr(request.resource.data, 'academic_year', 32);
+        && optStr(request.resource.data, 'academic_year', 32)
+        && optStr(request.resource.data, 'promoted_at', 64)
+        && (isAdmin()
+            || isClassTeacher(request.resource.data.get('from_class_id', '')));
       allow update, delete: if false;
     }
 
@@ -927,24 +1059,62 @@ service cloud.firestore {
         && data.get('platforms', []) is list && data.get('platforms', []).size() <= 7
         && data.get('consent', {}) is map;
     }
+    // Server-written outcome fields may be present on update (rejected /
+    // unscheduled / failed posts stay editable) but a client may only
+    // leave them unchanged or clear them to null — never forge them.
+    function socialServerFieldsOk(data, existing) {
+      return (data.get('approved_by_uid', null) == existing.get('approved_by_uid', null)
+            || data.get('approved_by_uid', null) == null)
+        && (data.get('approved_by_email', null) == existing.get('approved_by_email', null)
+            || data.get('approved_by_email', null) == null)
+        && (data.get('approved_at', null) == existing.get('approved_at', null)
+            || data.get('approved_at', null) == null)
+        && (data.get('published_at', null) == existing.get('published_at', null)
+            || data.get('published_at', null) == null)
+        && (data.get('results', null) == existing.get('results', null)
+            || data.get('results', null) == null)
+        && (data.get('last_error', null) == existing.get('last_error', null)
+            || data.get('last_error', null) == null);
+    }
+    function validSocialDraftUpdate(data, existing) {
+      return saneDoc(data)
+        && data.keys().hasOnly(['text', 'title', 'link', 'media', 'platforms',
+             'status', 'scheduled_at', 'consent', 'created_by_uid',
+             'created_by_email', 'created_at', 'updated_at',
+             'approved_by_uid', 'approved_by_email', 'approved_at',
+             'published_at', 'results', 'last_error'])
+        && data.get('status', '') in ['draft', 'pending_approval']
+        && optStr(data, 'text', 10000)
+        && optStr(data, 'title', 300)
+        && optStr(data, 'link', 2048)
+        && data.get('media', []) is list && data.get('media', []).size() <= 10
+        && data.get('platforms', []) is list && data.get('platforms', []).size() <= 7
+        && data.get('consent', {}) is map
+        && socialServerFieldsOk(data, existing);
+    }
     match /social_posts/{postId} {
       allow read: if isAdmin()
         || (isTeacher() && resource.data.get('created_by_uid', '') == uid());
       allow create: if isStaffRole() && validSocialDraft(request.resource.data)
         && request.resource.data.get('created_by_uid', '') == uid()
-        && request.resource.data.get('created_by_email', '') == tokenEmail();
+        && request.resource.data.get('created_by_email', '').lower()
+             == tokenEmail().lower();
       allow update: if (isAdmin()
           || (isTeacher() && resource.data.get('created_by_uid', '') == uid()))
-        && validSocialDraft(request.resource.data)
+        && validSocialDraftUpdate(request.resource.data, resource.data)
         && request.resource.data.get('created_by_uid', '')
              == resource.data.get('created_by_uid', '')
         && request.resource.data.get('created_by_email', '')
              == resource.data.get('created_by_email', '')
         && request.resource.data.get('created_at', '')
              == resource.data.get('created_at', '');
-      allow delete: if isAdmin()
-        || (isTeacher() && resource.data.get('created_by_uid', '') == uid()
-            && resource.data.get('status', '') in ['draft', 'pending_approval']);
+      // Delete only states with nothing live on a platform: never a
+      // scheduled/approved/queued/publishing/published post.
+      allow delete: if resource.data.get('status', '')
+            in ['draft', 'pending_approval', 'failed', 'partial']
+        && (isAdmin()
+          || (isTeacher() && resource.data.get('created_by_uid', '') == uid()
+              && resource.data.get('status', '') in ['draft', 'pending_approval']));
     }
 
     // Everything else: denied (no wildcard match on purpose).

@@ -250,7 +250,8 @@ export type PlatformResultStatus =
   | "failed"
   | "not_configured"
   | "not_connected"
-  | "manual_required";
+  | "manual_required"
+  | "manual_completed";
 
 export type PlatformResult = {
   status: PlatformResultStatus;
@@ -258,6 +259,9 @@ export type PlatformResult = {
   url?: string;
   error?: string;
   attempted_at?: string;
+  /** WhatsApp manual share confirmed by a human (manual_completed). */
+  manual_completed_by?: string;
+  manual_completed_at?: string;
 };
 
 export type ConsentChecklist = {
@@ -321,24 +325,34 @@ export const CLIENT_POST_FIELDS = [
  * partial/failed may re-queue (retry only re-attempts unfinished platforms).
  */
 export const POST_TRANSITIONS: Record<PostStatus, PostStatus[]> = {
-  draft: ["pending_approval", "approved", "scheduled", "queued"],
+  draft: ["pending_approval", "approved", "scheduled", "queued", "publishing"],
   pending_approval: ["approved", "draft"],
-  approved: ["scheduled", "queued", "draft"],
+  approved: ["scheduled", "queued", "draft", "publishing"],
   scheduled: ["queued", "publishing", "draft"],
   queued: ["publishing", "failed"],
   publishing: ["published", "partial", "failed"],
   published: [],
-  partial: ["queued", "draft"],
-  failed: ["queued", "draft"],
+  partial: ["queued", "draft", "publishing", "published"],
+  failed: ["queued", "draft", "publishing"],
 };
 
 export function canTransition(from: PostStatus, to: PostStatus): boolean {
   return POST_TRANSITIONS[from]?.includes(to) ?? false;
 }
 
-/** Aggregate per-platform results into the post status. Manual (WhatsApp)
- *  results keep the post `partial` until a human shares it — never
- *  `published`, because we did not publish it. */
+/** Aggregate per-platform results into the post status. A `published`
+ *  result only counts with a non-empty external post id — a provider that
+ *  "succeeded" without one is unknown, not published. WhatsApp keeps the
+ *  post `partial` until a human confirms the manual share
+ *  (`manual_completed`). */
+export function resultComplete(r: PlatformResult | undefined): boolean {
+  return Boolean(
+    r &&
+      ((r.status === "published" && r.external_post_id?.trim()) ||
+        r.status === "manual_completed")
+  );
+}
+
 export function statusForResults(
   results: Partial<Record<PlatformId, PlatformResult>>,
   platforms: PlatformId[]
@@ -346,13 +360,80 @@ export function statusForResults(
   let ok = 0;
   let bad = 0;
   for (const id of platforms) {
-    const r = results[id];
-    if (r?.status === "published") ok += 1;
-    else bad += 1; // failed / not_configured / not_connected / manual / missing
+    if (resultComplete(results[id])) ok += 1;
+    else bad += 1; // failed / not_configured / not_connected / manual / missing / no id
   }
   if (ok > 0 && bad === 0) return "published";
   if (ok > 0) return "partial";
   return "failed";
+}
+
+/** A post stuck in `publishing` longer than this is assumed interrupted
+ *  (server died mid-publish) and may be reclaimed by retry/cron. */
+export const PUBLISHING_STALE_MS = 15 * 60 * 1000;
+
+export function isStalePublishing(
+  post: { status: PostStatus; updated_at?: string },
+  now: Date = new Date()
+): boolean {
+  if (post.status !== "publishing") return false;
+  const t = Date.parse(post.updated_at ?? "");
+  return !Number.isFinite(t) || now.getTime() - t > PUBLISHING_STALE_MS;
+}
+
+/** Whether a publish/retry may claim this post right now. */
+export function publishClaimDecision(
+  post: { status: PostStatus; updated_at?: string },
+  now: Date = new Date()
+): { ok: boolean; error?: string } {
+  switch (post.status) {
+    case "draft":
+    case "approved":
+    case "scheduled":
+    case "queued":
+    case "partial":
+    case "failed":
+      return { ok: true };
+    case "publishing":
+      return isStalePublishing(post, now)
+        ? { ok: true }
+        : {
+            ok: false,
+            error:
+              "This post is already being published. Wait for it to finish; if it stays stuck for over 15 minutes it can be retried.",
+          };
+    case "pending_approval":
+      return { ok: false, error: "Approve the post before publishing it." };
+    case "published":
+      return { ok: false, error: "This post is already published." };
+  }
+}
+
+/** Explicit Meta account selection: never silently take the first Page /
+ *  Instagram account. With several candidates the admin must pin one via
+ *  env; a pinned id that is not among the candidates is an error listing
+ *  what was actually returned. */
+export function selectMetaAccount<T extends { id: string; name?: string }>(
+  candidates: T[],
+  wantedId: string | undefined,
+  envName: string,
+  kindLabel: string
+): T {
+  const describe = candidates
+    .map((c) => `${c.name ?? kindLabel} (${c.id})`)
+    .join(", ");
+  if (wantedId) {
+    const found = candidates.find((c) => c.id === wantedId);
+    if (!found)
+      throw new Error(
+        `${envName} is set to ${wantedId}, but that ${kindLabel} was not returned for this account. Available: ${describe || "none"}. Fix ${envName} or connect with an account that manages it.`
+      );
+    return found;
+  }
+  if (candidates.length === 1) return candidates[0];
+  throw new Error(
+    `This account manages ${candidates.length} ${kindLabel}s (${describe}). Set ${envName} to the school one and reconnect — refusing to guess.`
+  );
 }
 
 // ---------- scheduling ----------
@@ -647,6 +728,7 @@ export type AnalyticsStatus =
   | "ok"
   | "not_configured"
   | "not_connected"
+  | "token_expired"
   | "unsupported"
   | "error";
 

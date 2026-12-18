@@ -9,7 +9,7 @@ import { auth } from "@/lib/firebase";
 import { getUserByEmail, getStudent } from "@/lib/data";
 import type { UserRecord, Student } from "@/lib/data";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
-import { Field, GlassButton, GlassCard, Input } from "@/components/ui";
+import { Alert, Field, GlassButton, GlassCard, Input, Skeleton } from "@/components/ui";
 import { NotificationPreferencesPanel } from "@/components/dashboard/notification-preferences";
 import { disablePushOnThisDevice } from "@/lib/notification-client";
 
@@ -17,7 +17,9 @@ export default function MyAccountPage() {
   const scope = useTeacherScope();
   const router = useRouter();
   const [user, setUser] = useState<UserRecord | null>(null);
-  const [linked, setLinked] = useState<Student | null>(null);
+  const [linked, setLinked] = useState<Student[]>([]);
+  const [profileError, setProfileError] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
   const [loading, setLoading] = useState(true);
 
   const [current, setCurrent] = useState("");
@@ -35,18 +37,20 @@ export default function MyAccountPage() {
         const u = await getUserByEmail(scope.email!);
         if (cancelled) return;
         setUser(u);
-        if (u?.student_id) {
-          const st = await getStudent(u.student_id);
-          if (!cancelled) setLinked(st);
+        const ids = [...new Set([...(u?.student_ids ?? []), ...(u?.student_id ? [u.student_id] : [])])];
+        if (ids.length > 0) {
+          const sts = await Promise.all(ids.map((id) => getStudent(id)));
+          if (!cancelled) setLinked(sts.filter(Boolean) as Student[]);
         }
-      } catch {
-        // profile read is optional for this page
+        if (!cancelled) setProfileError("");
+      } catch (e) {
+        if (!cancelled) setProfileError((e as Error).message || "Could not load your profile.");
       } finally {
         if (!cancelled) setLoading(false);
       }
     })();
     return () => { cancelled = true; };
-  }, [scope.ready, scope.email]);
+  }, [scope.ready, scope.email, reloadKey]);
 
   async function onChangePassword(e: React.FormEvent) {
     e.preventDefault();
@@ -90,7 +94,22 @@ export default function MyAccountPage() {
   }
 
   if (loading || !scope.ready) {
-    return <GlassCard className="p-8 text-center text-sm text-on-surface/60">Loading account…</GlassCard>;
+    return (
+      <div className="space-y-3" role="status" aria-label="Loading account">
+        <Skeleton className="h-16 w-full" />
+        {profileError && (
+        <div className="space-y-2">
+          <Alert message={profileError} type="error" />
+          <GlassButton variant="ghost" onClick={() => { setLoading(true); setReloadKey((k) => k + 1); }}>Retry</GlassButton>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <Skeleton className="h-64 w-full" />
+          <Skeleton className="h-64 w-full" />
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -117,11 +136,17 @@ export default function MyAccountPage() {
           <Field label="Role">
             <Input value={user?.role ?? ""} readOnly />
           </Field>
-          <Field label="Linked student record">
-            {linked ? (
-              <Link href={`/dashboard/students/${linked.id}`} className="text-sm text-primary hover:underline">
-                {linked.name}
-              </Link>
+          <Field label={linked.length > 1 ? "Linked student records" : "Linked student record"}>
+            {linked.length > 0 ? (
+              <ul className="space-y-1">
+                {linked.map((st) => (
+                  <li key={st.id}>
+                    <Link href={`/dashboard/students/${st.id}`} className="text-sm text-primary hover:underline">
+                      {st.name}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
             ) : (
               <p className="text-sm text-on-surface/50">{user ? "None" : "—"}</p>
             )}

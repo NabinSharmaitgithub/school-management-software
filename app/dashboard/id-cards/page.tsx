@@ -24,6 +24,7 @@ import {
   Tabs,
 } from "@/components/ui";
 import { cn } from "@/lib/cn";
+import { todayLocal } from "@/lib/utils";
 
 type Style = "Modern" | "Classic";
 type Mode = "single" | "sheet";
@@ -34,6 +35,7 @@ export default function IdCardsPage() {
   const [settings, setSettings] = useState<SchoolSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
   const [studentId, setStudentId] = useState("");
   const [sheetClassId, setSheetClassId] = useState("");
   const [mode, setMode] = useState<Mode>("single");
@@ -58,7 +60,7 @@ export default function IdCardsPage() {
         setLoading(false);
       }
     })();
-  }, []);
+  }, [reloadKey]);
 
   const student = students.find((s) => s.id === studentId);
   const sheetStudents = useMemo(
@@ -70,10 +72,12 @@ export default function IdCardsPage() {
   );
 
   const validUntil = useMemo(() => {
-    const d = new Date();
-    d.setMonth(d.getMonth() + 9);
-    return d.toLocaleDateString(undefined, { month: "long", year: "numeric" });
-  }, []);
+    // Nepal today + the validity period from Settings (default 12 months).
+    const months = settings?.id_card_valid_months ?? 12;
+    const [y, m, d] = todayLocal().split("-").map(Number);
+    const dt = new Date(Date.UTC(y, m - 1 + months, d));
+    return dt.toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+  }, [settings]);
 
   const classLabel = (classId: string) => {
     const c = classes.find((x) => x.id === classId);
@@ -98,14 +102,19 @@ export default function IdCardsPage() {
         title="ID Card Generator"
         description="Student identity cards at credit-card size (85.6 × 53.98 mm), single or as a printable class sheet."
         actions={
-          <Button onClick={() => window.print()} disabled={mode === "single" ? !student : sheetStudents.length === 0}>
+          <Button onClick={() => window.print()} disabled={mode === "single" ? !student : sheetStudents.length === 0} title={mode === "single" && !student ? "Select a student first" : mode === "sheet" && sheetStudents.length === 0 ? "No students in this class" : undefined}>
             <Printer className="h-4 w-4" aria-hidden="true" />
             {mode === "sheet" ? `Print sheet (${sheetStudents.length})` : "Print card"}
           </Button>
         }
       />
 
-      {error && <Alert message={error} type="error" />}
+      {error && (
+        <div className="space-y-2">
+          <Alert message={error} type="error" />
+          <Button variant="ghost" onClick={() => { setLoading(true); setReloadKey((k) => k + 1); }}>Retry</Button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
         {/* Configuration — never prints */}

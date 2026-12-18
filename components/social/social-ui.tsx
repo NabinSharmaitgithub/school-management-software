@@ -119,11 +119,23 @@ export function SocialGate({
       </p>
     );
   }
+  if (scope.error) {
+    return (
+      <Alert
+        type="error"
+        message={`Could not look up your account role, so social access cannot be checked: ${scope.error} Reload the page; if it persists, ask an admin to check your provisioned account.`}
+      />
+    );
+  }
   if (scope.role !== "Admin" && scope.role !== "Teacher") {
     return (
       <Alert
         type="warning"
-        message="Social media management is available to admins and teachers only."
+        message={
+          scope.role
+            ? "Social media management is available to admins and teachers only."
+            : "Your account is not provisioned with a school role yet. Ask an admin to add you under Admin Settings, then sign in again."
+        }
       />
     );
   }

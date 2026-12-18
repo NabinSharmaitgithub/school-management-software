@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
-  listInvoicesHydrated,
+  listInvoicesForStudent,
   listPayments,
   getStudent,
   listClasses,
@@ -13,16 +13,7 @@ import {
 import type { FeeInvoice, Student, Class, SchoolSettings, Payment } from "@/lib/data";
 import { ArrowLeft, Printer } from "lucide-react";
 import { Card, Button, Alert, Select, Skeleton } from "@/components/ui";
-
-function initials(name: string): string {
-  return name
-    .split(/\s+/)
-    .map((w) => w[0])
-    .filter(Boolean)
-    .slice(0, 2)
-    .join("")
-    .toUpperCase();
-}
+import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 
 function monthLabel(month: string) {
   const [y, m] = month.split("-");
@@ -33,13 +24,14 @@ function monthLabel(month: string) {
   });
 }
 
-function cur(n: number, currency?: string) {
-  const symbol = currency?.match(/\((.+)\)/)?.[1] ?? "रु";
+function cur(n: number) {
+  const symbol = "रु";
   return `${symbol}${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 }
 
 export default function FeeSlipPage() {
   const router = useRouter();
+  const scope = useTeacherScope();
   const [student, setStudent] = useState<Student | null>(null);
   const [classes, setClasses] = useState<Class[]>([]);
   const [invoices, setInvoices] = useState<FeeInvoice[]>([]);
@@ -48,8 +40,15 @@ export default function FeeSlipPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selectedMonth, setSelectedMonth] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
+    if (!scope.ready) return;
+    if (!scope.isAdmin) {
+      setError("Fee slips contain fee/payment data and are restricted to administrators.");
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     // Student id comes from the Documents hub via ?id=
     const id = new URLSearchParams(window.location.search).get("id") ?? "";
@@ -59,14 +58,14 @@ export default function FeeSlipPage() {
         const [s, c, invs, pay, set] = await Promise.all([
           getStudent(id),
           listClasses(),
-          listInvoicesHydrated(),
+          listInvoicesForStudent(id),
           listPayments(),
           getSchoolSettings(),
         ]);
         if (cancelled) return;
         setStudent(s);
         setClasses(c);
-        const studentInvoices = invs.filter((i) => i.student_id === id);
+        const studentInvoices = invs;
         setInvoices(studentInvoices);
         const studentPayments = pay.filter((p) => p.student_id === id);
         setPayments(studentPayments);
@@ -82,7 +81,8 @@ export default function FeeSlipPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scope.ready, scope.isAdmin, reloadKey]);
 
   const classOf = classes.find((c) => c.id === student?.class_id);
   const className = classOf ? `${classOf.name} ${classOf.section}` : "";
@@ -98,7 +98,15 @@ export default function FeeSlipPage() {
   }
 
   if (error || !student) {
-    return <Alert message={error || "Student not found."} type="error" />;
+    return (
+      <div className="space-y-3">
+        <Alert message={error || "Student not found."} type="error" />
+        <div className="flex gap-2">
+          <Button variant="ghost" onClick={() => { setLoading(true); setReloadKey((k) => k + 1); }}>Retry</Button>
+          <Link href="/dashboard/documents"><Button variant="ghost">Back to Documents</Button></Link>
+        </div>
+      </div>
+    );
   }
 
   if (!inv) {
@@ -110,8 +118,9 @@ export default function FeeSlipPage() {
   }
 
   const paymentsForInvoice = payments.filter((p) => p.invoice_id === inv.id);
-  const totalPaid = paymentsForInvoice.reduce((s, p) => s + p.amount, 0);
-  const balance = inv.payable - totalPaid;
+  // Invoice paid/balance are authoritative; the payment list is detail only.
+  const totalPaid = inv.paid;
+  const balance = inv.status === "VOID" ? 0 : Math.max(0, inv.payable - inv.paid);
 
   return (
     <div className="space-y-6">
@@ -156,16 +165,12 @@ export default function FeeSlipPage() {
         <div className="fee-slip print-doc relative overflow-hidden rounded-lg border-2 border-slate-900 p-8 shadow-lg sm:p-12">
           <div className="flex items-center justify-between mb-6">
             <div className="flex items-center gap-4">
-              {settings?.logo_url ? (
+              {settings?.logo_url && (
                 <img
                   src={settings.logo_url}
                   alt={`${settings?.school_name} logo`}
                   className="w-[80px] h-[80px] rounded-full object-cover border border-slate-200"
                 />
-              ) : (
-                <div className="w-[80px] h-[80px] rounded-full bg-teal-700 text-white flex items-center justify-center font-bold text-3xl">
-                  {initials(settings?.school_name ?? "S")}
-                </div>
               )}
               <div>
                 <h1 className="text-2xl font-black text-slate-900 uppercase tracking-wider">
@@ -215,15 +220,15 @@ export default function FeeSlipPage() {
                 </div>
                 <div className="flex justify-between text-sm">
                   <span className="text-slate-500">Total Payable:</span>
-                  <span className="font-medium">{cur(inv.payable, settings?.currency)}</span>
+                  <span className="font-medium">{cur(inv.payable)}</span>
                 </div>
                 <div className="flex justify-between text-sm">
                   <span className="text-slate-500">Paid:</span>
-                  <span className="font-medium text-emerald-600">{cur(totalPaid, settings?.currency)}</span>
+                  <span className="font-medium text-emerald-600">{cur(totalPaid)}</span>
                 </div>
                 <div className="flex justify-between text-sm">
                   <span className="text-slate-500">Balance Due:</span>
-                  <span className="font-medium text-rose-600">{cur(Math.max(0, balance), settings?.currency)}</span>
+                  <span className="font-medium text-rose-600">{cur(Math.max(0, balance))}</span>
                 </div>
                 <div className="flex justify-between text-sm">
                   <span className="text-slate-500">Status:</span>
@@ -248,24 +253,24 @@ export default function FeeSlipPage() {
                 {inv.fee_items.map((f, i) => (
                   <tr key={i} className="border-b border-slate-100">
                     <td className="py-3 px-4">{f.name}</td>
-                    <td className="py-3 px-4 text-right">{cur(f.amount, settings?.currency)}</td>
+                    <td className="py-3 px-4 text-right">{cur(f.amount)}</td>
                   </tr>
                 ))}
                 {inv.discount > 0 && (
                   <tr className="border-b border-slate-100">
                     <td className="py-3 px-4">Discount</td>
-                    <td className="py-3 px-4 text-right text-emerald-600">−{cur(inv.discount, settings?.currency)}</td>
+                    <td className="py-3 px-4 text-right text-emerald-600">−{cur(inv.discount)}</td>
                   </tr>
                 )}
                 {inv.late_fee > 0 && (
                   <tr className="border-b border-slate-100">
                     <td className="py-3 px-4">Late Fee</td>
-                    <td className="py-3 px-4 text-right text-rose-600">+{cur(inv.late_fee, settings?.currency)}</td>
+                    <td className="py-3 px-4 text-right text-rose-600">+{cur(inv.late_fee)}</td>
                   </tr>
                 )}
                 <tr className="bg-slate-50 font-bold border-t border-slate-200">
                   <td className="py-3 px-4 text-right">Total Payable</td>
-                  <td className="py-3 px-4 text-right">{cur(inv.payable, settings?.currency)}</td>
+                  <td className="py-3 px-4 text-right">{cur(inv.payable)}</td>
                 </tr>
               </tbody>
             </table>
@@ -287,7 +292,7 @@ export default function FeeSlipPage() {
                   {paymentsForInvoice.map((p) => (
                     <tr key={p.id} className="border-b border-slate-100">
                       <td className="py-3 px-4">{p.date}</td>
-                      <td className="py-3 px-4">{cur(p.amount, settings?.currency)}</td>
+                      <td className="py-3 px-4">{cur(p.amount)}</td>
                       <td className="py-3 px-4">{p.method}</td>
                       <td className="py-3 px-4 text-xs text-slate-400">{p.receipt_number || "—"}</td>
                     </tr>

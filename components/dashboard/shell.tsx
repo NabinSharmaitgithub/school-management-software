@@ -29,9 +29,10 @@ import { NotificationBell } from "@/components/dashboard/notification-bell";
 import { disablePushOnThisDevice } from "@/lib/notification-client";
 import { Avatar, Button, Skeleton, ThemeToggle } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import { LEGAL_LINKS } from "@/lib/legal";
+import { LEGAL_LINKS, LEGAL_PLACEHOLDERS_PRESENT } from "@/lib/legal";
 
 const COLLAPSE_KEY = "academix-sidebar-collapsed";
+const GROUPS_KEY = "academix-sidebar-groups";
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -49,6 +50,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     setCollapsed(localStorage.getItem(COLLAPSE_KEY) === "true");
+    try { setCollapsedGroups(JSON.parse(localStorage.getItem(GROUPS_KEY) ?? "{}")); } catch { /* ignore */ }
   }, []);
 
   useEffect(() => {
@@ -187,7 +189,11 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                   type="button"
                   aria-expanded={!groupCollapsed}
                   onClick={() =>
-                    setCollapsedGroups((s) => ({ ...s, [group]: !s[group] }))
+                    setCollapsedGroups((s) => {
+                      const next = { ...s, [group]: !s[group] };
+                      try { localStorage.setItem(GROUPS_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+                      return next;
+                    })
                   }
                   className="flex min-h-9 w-full items-center justify-between rounded-full px-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted hover:text-on-surface"
                 >
@@ -327,7 +333,19 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           tabIndex={-1}
           className="mx-auto w-full max-w-[1440px] flex-1 p-4 outline-none sm:p-6 sm:pt-5"
         >
-          {isKnownRole(role) ? (
+          {role === "Admin" && LEGAL_PLACEHOLDERS_PRESENT && (
+            <div className="no-print mb-4 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100" role="note">
+              <strong>Legal pages need your details.</strong> They still contain bracketed
+              placeholders. Fill in the single config in <code>lib/legal.ts</code> with the
+              school&rsquo;s real details and have the pages reviewed by a lawyer in Nepal
+              before relying on them.
+            </div>
+          )}
+          {isKnownRole(role) && isRestrictedFor(role, pathname) ? (
+            <div className="glass-card mx-auto mt-10 max-w-md p-8 text-center" role="status">
+              <p className="text-sm text-muted">This page is not available for your role. Redirecting…</p>
+            </div>
+          ) : isKnownRole(role) ? (
             children
           ) : (
             <div className="glass-card mx-auto mt-10 max-w-md p-8 text-center">
@@ -366,7 +384,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
 function QuickSearch({ items }: { items: NavItem[] }) {
   const router = useRouter();
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(() => { try { return sessionStorage.getItem("academix-quick-search") ?? ""; } catch { return ""; } });
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -397,6 +415,7 @@ function QuickSearch({ items }: { items: NavItem[] }) {
   function go(href: string) {
     router.push(href);
     setQ("");
+    try { sessionStorage.removeItem("academix-quick-search"); } catch { /* ignore */ }
     setOpen(false);
     inputRef.current?.blur();
   }
@@ -416,6 +435,7 @@ function QuickSearch({ items }: { items: NavItem[] }) {
         aria-label="Search dashboard pages"
         onChange={(e) => {
           setQ(e.target.value);
+          try { sessionStorage.setItem("academix-quick-search", e.target.value); } catch { /* ignore */ }
           setHighlight(0);
           setOpen(true);
         }}

@@ -19,7 +19,8 @@ import {
   type QueryDocumentSnapshot,
 } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
-import { notifySafely } from "@/lib/notification-client";
+import { dispatchNotification, notifySafely } from "@/lib/notification-client";
+import type { DispatchSummary } from "@/lib/notification-client";
 import {
   addDaysToDateString,
   academicYearForMonth,
@@ -167,7 +168,7 @@ export type Payment = {
   recorded_by?: string;
 };
 
-export type FeeInvoiceStatus = "PENDING" | "PARTIAL" | "PAID" | "OVERDUE";
+export type FeeInvoiceStatus = "PENDING" | "PARTIAL" | "PAID" | "OVERDUE" | "VOID";
 
 export type FeeInvoice = {
   id: string;
@@ -334,6 +335,11 @@ export type Announcement = {
   draft: boolean;
   author: string; // display name of the issuing office
   date: string; // YYYY-MM-DD publish date
+  /** Publish instant derived from `date`; rules hide future notices from
+   *  everyone except admin/author until then. */
+  publish_at_ms?: number;
+  created_by_uid?: string;
+  created_by_email?: string;
   createdAt?: unknown;
 };
 
@@ -353,8 +359,11 @@ export type Broadcast = {
     | "posted_notice_board"
     | "delivered"
     | "pending"
+    | "partial"
     | "failed";
   summary?: string;
+  created_by_uid?: string;
+  created_by_email?: string;
   createdAt?: unknown;
 };
 
@@ -364,6 +373,9 @@ export type ThreadMessage = {
   from: string;
   /** Stable sender key (lowercase email / staff:<id>), not the display name. */
   from_key?: string;
+  /** Sender uid — bubble alignment is decided by this, never by the
+   *  stored `mine` flag (which is true for whoever sent it). */
+  from_uid?: string;
   at: string; // ISO timestamp
   mine: boolean;
 };
@@ -372,8 +384,9 @@ export type Thread = {
   id: string;
   name: string;
   participants: string[];
-  /** Stable participant keys (lowercase email / staff:<id>). Legacy threads
-   *  keyed only by display name get this backfilled on first open. */
+  /** Stable participant keys (lowercase email). Rules scope thread
+   *  read/write to participants; legacy threads without keys are
+   *  inaccessible until an admin backfills participant_keys. */
   participant_keys?: string[];
   unread: number;
   online?: boolean;
@@ -455,6 +468,16 @@ export type SchoolSettings = {
   primary_color: string;
   fee_clearance_date: string; // "YYYY-MM-DD" cutoff for admit-card issuance; empty = unset
   logo_url: string; // Firebase Storage download URL for the school logo; empty = unset
+  school_email?: string;
+  school_phone?: string;
+  school_website?: string;
+  school_motto?: string;
+  /** Bank shown on invoices; empty = omit (never the school name). */
+  bank_name?: string;
+  /** Pass threshold % for report cards. Default 35, editable in Settings. */
+  pass_mark?: number;
+  /** ID-card validity in months from issue. Default 12. */
+  id_card_valid_months?: number;
 };
 
 export type FeeItem = {
@@ -509,7 +532,8 @@ export type TimetableEntry = {
   id: string;
   class_id: string;
   subject_id: string;
-  teacher: string;
+  teacher: string; // display-name snapshot; identity is teacher_id
+  teacher_id?: string;
   day: string; // "Mon".."Sat"
   start: string; // "08:00"
   end: string; // "08:45"
@@ -916,6 +940,8 @@ export async function updateClass(id: string, data: Partial<Class>) {
 }
 
 export async function deleteClass(id: string) {
+  const students = await getDocs(query(col.students(), where("class_id", "==", id), limit(1)));
+  if (!students.empty) throw new Error("This class still has students. Move or archive them before deleting the class.");
   await deleteDoc(doc(db!, "classes", id));
 }
 
@@ -930,6 +956,8 @@ export async function updateSubject(id: string, data: Partial<Subject>) {
 }
 
 export async function deleteSubject(id: string) {
+  const marks = await getDocs(query(col.marks(), where("subject_id", "==", id), limit(1)));
+  if (!marks.empty) throw new Error("This subject has recorded marks. It cannot be deleted without losing them.");
   await deleteDoc(doc(db!, "subjects", id));
 }
 
@@ -968,6 +996,11 @@ export async function attendanceSince(since: string): Promise<AttendanceEntry[]>
 /** Upsert a student's status for a date. Doc id = `${studentId}_${date}` for idempotency.
  * If `correctedBy` is provided and the status changed, an audit correction record is written.
  */
+/** Unique per genuine repeat occurrence, stable across a retry of the
+ *  same notify call (the outbox id derives from the event JSON). */
+const occurrence = () =>
+  `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
 export async function setAttendance(
   classId: string,
   studentId: string,
@@ -983,7 +1016,7 @@ export async function setAttendance(
   await setDoc(ref, { class_id: classId, student_id: studentId, date, status });
 
   if (status === "absent" && previous !== "absent") {
-    notifySafely({ kind: "attendance_absent", date, class_id: classId, student_ids: [studentId] });
+    notifySafely({ kind: "attendance_absent", date, class_id: classId, student_ids: [studentId], occurrence: occurrence() });
   }
 
   if (correctedBy && previous !== undefined && previous !== status) {
@@ -1037,7 +1070,7 @@ export async function setClassAttendance(
     .filter((e) => e.status === "absent" && existing[e.student_id] !== "absent")
     .map((e) => e.student_id);
   if (newlyAbsent.length) {
-    notifySafely({ kind: "attendance_absent", date, class_id: classId, student_ids: newlyAbsent });
+    notifySafely({ kind: "attendance_absent", date, class_id: classId, student_ids: newlyAbsent, occurrence: occurrence() });
   }
 }
 
@@ -1099,7 +1132,7 @@ export async function deletePayment(id: string, recordedBy?: string) {
     if (invoice && invoiceRef) {
       const paid = Math.max(0, num(invoice.paid) - num(payment.amount));
       // Status is recomputed from scratch (the stored PAID no longer holds).
-      const h = hydrate({ ...invoice, paid, status: "PENDING" }, todayLocal(), lf);
+      const h = hydrate({ ...invoice, paid, status: invoice.status === "VOID" ? "VOID" : "PENDING" }, todayLocal(), lf);
       tx.update(invoiceRef, { paid, late_fee: h.late_fee, payable: h.payable, status: h.status });
     }
     tx.set(doc(col.fee_audit_logs()), {
@@ -1148,19 +1181,38 @@ export async function listDiscounts(): Promise<Discount[]> {
   return snap.docs.map((d) => ({ ...(d.data() as Discount), id: d.id }));
 }
 
+function validateDiscount(data: Pick<Discount, "type" | "value">) {
+  if (!Number.isFinite(data.value) || data.value <= 0) throw new Error("Discount value must be greater than zero.");
+  if (data.type === "PERCENT" && data.value > 100) throw new Error("A percent discount cannot exceed 100%.");
+}
 export async function addDiscount(data: Omit<Discount, "id">) {
+  validateDiscount(data);
   const ref = doc(col.discounts());
   await setDoc(ref, clean({ ...data, active: data.active ?? true }));
   return ref.id;
 }
+export async function updateDiscount(id: string, data: Partial<Discount>) {
+  if (data.value !== undefined || data.type !== undefined) {
+    const snap = await getDoc(doc(db!, "discounts", id));
+    const cur = snap.exists() ? (snap.data() as Discount) : null;
+    validateDiscount({ type: data.type ?? cur?.type ?? "FIXED", value: data.value ?? cur?.value ?? 0 });
+  }
+  await updateDoc(doc(db!, "discounts", id), clean(data));
+}
+export async function deleteDiscount(id: string) {
+  await deleteDoc(doc(db!, "discounts", id));
+}
 
-async function getLateFee(): Promise<LateFee> {
+export async function getLateFee(): Promise<LateFee> {
   const snap = await getDoc(doc(db!, "late_fees", "config"));
   if (!snap.exists()) return { grace_days: 0, penalty_type: "FIXED", penalty_value: 0 };
   return snap.data() as LateFee;
 }
 
 export async function setLateFee(data: LateFee) {
+  if (!Number.isFinite(data.grace_days) || data.grace_days < 0) throw new Error("Grace days cannot be negative.");
+  if (!Number.isFinite(data.penalty_value) || data.penalty_value < 0) throw new Error("Penalty cannot be negative.");
+  if (data.penalty_type === "PERCENT" && data.penalty_value > 100) throw new Error("A percent penalty cannot exceed 100%.");
   await setDoc(doc(db!, "late_fees", "config"), clean(data));
 }
 
@@ -1179,6 +1231,9 @@ function lateFeeFor(inv: Pick<FeeInvoice, "total" | "discount" | "due_date">, as
 function hydrate(inv: FeeInvoice, today: string, lf: LateFee): FeeInvoice {
   const paid = num(inv.paid);
   const base = Math.max(0, num(inv.total) - num(inv.discount));
+  if (inv.status === "VOID") {
+    return { ...inv, paid, late_fee: 0, payable: base, status: "VOID" };
+  }
   // PAID is terminal: a late fee must never resurrect a settled invoice.
   if (inv.status === "PAID") {
     const lateFee = num(inv.late_fee);
@@ -1212,14 +1267,20 @@ function hydrate(inv: FeeInvoice, today: string, lf: LateFee): FeeInvoice {
 export async function generateInvoices(classId: string, month: string, studentId?: string): Promise<number> {
   if (!/^\d{4}-\d{2}$/.test(month)) throw new Error("Month must be YYYY-MM.");
   const targetYear = academicYearForMonth(month);
-  const [classSnap, structSnap, students, discountSnap] = await Promise.all([
+  const [classSnap, structSnap, students, discountSnap, transportSnap] = await Promise.all([
     getDoc(doc(db!, "classes", classId)),
     getDocs(query(col.fee_structures(), where("class_id", "==", classId))),
     studentId
       ? getStudent(studentId).then((s) => (s ? [s] : []))
       : studentsInClass(classId),
     getDocs(query(col.discounts(), where("active", "==", true))),
+    getDocs(col.route_assignments()),
   ]);
+  const transportFeeByStudent = new Map<string, number>();
+  for (const d of transportSnap.docs) {
+    const a = d.data() as RouteAssignment;
+    if (a.status === "assigned" && num(a.monthly_fee) > 0) transportFeeByStudent.set(a.student_id, num(a.monthly_fee));
+  }
   const klass = classSnap.exists() ? (classSnap.data() as Class) : null;
   const structs = structSnap.docs.map((d) => ({ ...(d.data() as FeeStructure), id: d.id, fees: (d.data() as FeeStructure).fees ?? [] }));
   const targetStart = parseAcademicYearStart(targetYear) ?? 0;
@@ -1233,14 +1294,16 @@ export async function generateInvoices(classId: string, month: string, studentId
   if (!struct || !struct.fees.length) return 0;
 
   const dueFees = feeItemsForMonth(struct.fees, month).filter((f) => num(f.amount) > 0);
-  if (!dueFees.length) return 0;
-  const total = dueFees.reduce((sum, f) => sum + num(f.amount), 0);
   const discounts = discountSnap.docs.map((d) => d.data() as Discount);
 
   let created = 0;
   const createdInvoiceIds: string[] = [];
   for (const s of students) {
     if (s.archived || s.graduated) continue;
+    const transportFee = transportFeeByStudent.get(s.id) ?? 0;
+    const items = transportFee > 0 ? [...dueFees, { name: "Transport Fee", amount: transportFee }] : dueFees;
+    if (!items.length) continue;
+    const total = items.reduce((sum, f) => sum + num(f.amount), 0);
     const dis = discounts.find((d) => d.student_id === s.id);
     const discount = dis
       ? dis.type === "PERCENT"
@@ -1264,7 +1327,7 @@ export async function generateInvoices(classId: string, month: string, studentId
         academic_year: targetYear,
         month,
         fee_structure_id: struct.id,
-        fee_items: dueFees.map((f) => ({ name: f.name, amount: num(f.amount) })),
+        fee_items: items.map((f) => ({ name: f.name, amount: num(f.amount) })),
         total,
         discount,
         late_fee: 0,
@@ -1281,7 +1344,7 @@ export async function generateInvoices(classId: string, month: string, studentId
     }
   }
   if (createdInvoiceIds.length) {
-    notifySafely({ kind: "fee_invoice", invoice_ids: createdInvoiceIds });
+    notifySafely({ kind: "fee_invoice", invoice_ids: createdInvoiceIds, occurrence: occurrence() });
   }
   return created;
 }
@@ -1357,6 +1420,7 @@ export async function recordInvoicePayment(
       : { grace_days: 0, penalty_type: "FIXED", penalty_value: 0 };
 
 
+    if (invoice.status === "VOID") throw new Error("This invoice is void and cannot take payments.");
     const before = hydrate(invoice, date, lf);
     const balance = before.payable - before.paid;
     if (balance <= 0) throw new Error("This invoice is already fully paid.");
@@ -1401,24 +1465,54 @@ export async function recordInvoicePayment(
   });
 }
 
+export async function getInvoice(id: string): Promise<FeeInvoice | null> {
+  const snap = await getDoc(doc(db!, "fee_invoices", id));
+  return snap.exists() ? ({ ...(snap.data() as FeeInvoice), id: snap.id } as FeeInvoice) : null;
+}
+
 export async function deleteInvoice(id: string) {
   await deleteDoc(doc(db!, "fee_invoices", id));
+}
+export async function getInvoiceHydrated(id: string): Promise<FeeInvoice | null> {
+  const [inv, lf] = await Promise.all([getInvoice(id), getLateFee()]);
+  return inv ? hydrate(inv, todayLocal(), lf) : null;
+}
+/** Void an invoice: terminal, excluded from all totals, takes no payments. */
+export async function voidInvoice(id: string, recordedBy?: string) {
+  const ref = doc(db!, "fee_invoices", id);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) throw new Error("Invoice not found.");
+  const inv = snap.data() as FeeInvoice;
+  if (inv.status === "VOID") throw new Error("This invoice is already void.");
+  if (num(inv.paid) > 0) throw new Error("This invoice has payments. Delete/reverse them before voiding.");
+  await updateDoc(ref, { status: "VOID", late_fee: 0 });
+  await writeFeeAuditLog({
+    action: "adjustment", invoice_id: id, student_id: inv.student_id,
+    amount: num(inv.payable), recorded_by: recordedBy ?? auth?.currentUser?.email ?? "",
+    reason: "Invoice voided",
+  }).catch(() => {});
 }
 
 /** --- User ↔ student linking (for the read-only My Fees portal) --- */
 
 export async function getUserByEmail(email: string): Promise<UserRecord | null> {
-  // Prefer the uid-keyed record for the signed-in user; legacy email-keyed
-  // records are only readable under the rules when the email is verified.
+  // Same resolution as the server (verifyCaller) and firestore.rules:
+  // users/{uid}, then legacy email-keyed docs (exact case, then
+  // lowercase). A record without a usable role does not shadow a later
+  // record that has one; fields merge with the role-bearing record last.
   const uid = auth?.currentUser?.uid;
-  if (uid && auth?.currentUser?.email?.toLowerCase() === email.toLowerCase()) {
-    const byUid = await getDoc(doc(col.users(), uid)).catch(() => null);
-    if (byUid?.exists()) return { ...(byUid.data() as UserRecord), id: uid };
+  const ids: string[] = [];
+  if (uid && auth?.currentUser?.email?.toLowerCase() === email.toLowerCase()) ids.push(uid);
+  ids.push(email);
+  if (email.toLowerCase() !== email) ids.push(email.toLowerCase());
+  let merged: UserRecord | null = null;
+  for (const id of ids) {
+    const snap = await getDoc(doc(col.users(), id)).catch(() => null);
+    if (!snap?.exists()) continue;
+    merged = { ...(merged ?? ({} as UserRecord)), ...(snap.data() as UserRecord), id };
+    if (["Admin", "Teacher", "Student", "Parent"].includes(merged.role)) return merged;
   }
-  const snap = await getDoc(doc(col.users(), email.toLowerCase())).catch(() => null);
-  if (snap?.exists()) return { ...(snap.data() as UserRecord), id: email.toLowerCase() };
-  const legacy = await getDoc(doc(col.users(), email)).catch(() => null);
-  return legacy?.exists() ? { ...(legacy.data() as UserRecord), id: email } : null;
+  return merged;
 }
 
 export async function listUsers(): Promise<UserRecord[]> {
@@ -1428,6 +1522,22 @@ export async function listUsers(): Promise<UserRecord[]> {
 
 export async function setUserStudent(email: string, studentId: string) {
   await updateDoc(doc(col.users(), email), { student_id: studentId });
+}
+/** Set all linked children for a portal login (multi-child). Empty = unlink. */
+export async function setUserStudents(id: string, studentIds: string[]) {
+  const ids = [...new Set(studentIds.filter(Boolean))].slice(0, 20);
+  await updateDoc(doc(col.users(), id), {
+    student_ids: ids,
+    student_id: ids[0] ?? deleteField(),
+  });
+}
+export async function updateUserRole(id: string, role: UserRole) {
+  await updateDoc(doc(col.users(), id), { role });
+}
+/** Delete the provisioned profile record. The Firebase Auth account itself
+ *  must be disabled/deleted in the Firebase Console. */
+export async function deleteUserRecord(id: string) {
+  await deleteDoc(doc(col.users(), id));
 }
 
 
@@ -1595,12 +1705,26 @@ export async function publishMarks(
   }
   await batch.commit();
   if (published && publishedStudents.size && publishedTerm) {
-    notifySafely({
-      kind: "results_published",
-      student_ids: [...publishedStudents],
-      exam_term: publishedTerm,
-    });
+    // Awaited so the UI can report the real notification outcome instead
+    // of claiming guardians were notified. A dispatch failure does not
+    // unpublish the marks; it is returned for honest display.
+    try {
+      const summary = await dispatchNotification({
+        kind: "results_published",
+        student_ids: [...publishedStudents],
+        exam_term: publishedTerm,
+        occurrence: occurrence(),
+      });
+      return { notified: publishedStudents.size, summary, notifyError: "" };
+    } catch (e) {
+      return {
+        notified: publishedStudents.size,
+        summary: null as DispatchSummary | null,
+        notifyError: (e as Error).message,
+      };
+    }
   }
+  return { notified: 0, summary: null as DispatchSummary | null, notifyError: "" };
 }
 
 /** Update a single mark with revision history. */
@@ -1668,6 +1792,20 @@ export async function staffAttendanceFor(
     .sort((a, b) => a.date.localeCompare(b.date));
 }
 
+/** All staff attendance for one date, keyed by staff_id. */
+export async function staffAttendanceOn(date: string): Promise<Record<string, StaffAttendance["status"]>> {
+  const snap = await getDocs(query(col.staff_attendance(), where("date", "==", date)));
+  return Object.fromEntries(snap.docs.map((d) => [(d.data() as StaffAttendance).staff_id, (d.data() as StaffAttendance).status]));
+}
+/** Upsert staff attendance for a date (deterministic ids, batch). */
+export async function setStaffAttendance(date: string, entries: { staff_id: string; status: StaffAttendance["status"] }[]) {
+  const batch = writeBatch(db!);
+  for (const e of entries) {
+    const id = `${e.staff_id}_${date}`.replace(/[^A-Za-z0-9._-]/g, "_");
+    batch.set(doc(col.staff_attendance(), id), { staff_id: e.staff_id, date, status: e.status });
+  }
+  await batch.commit();
+}
 export async function getStaff(id: string): Promise<Staff | null> {
   const snap = await getDoc(doc(db!, "staff", id));
   return snap.exists() ? ({ ...(snap.data() as Staff), id: snap.id } as Staff) : null;
@@ -1675,9 +1813,13 @@ export async function getStaff(id: string): Promise<Staff | null> {
 
 /** Staff profile for a login email (scoped query), or null. */
 export async function staffByEmail(email: string): Promise<Staff | null> {
-  const snap = await getDocs(query(col.staff(), where("email", "==", email)));
-  const d = snap.docs[0];
-  return d ? ({ ...(d.data() as Staff), id: d.id } as Staff) : null;
+  for (const candidate of [email, email.toLowerCase()]) {
+    const snap = await getDocs(query(col.staff(), where("email", "==", candidate)));
+    const d = snap.docs[0];
+    if (d) return { ...(d.data() as Staff), id: d.id } as Staff;
+    if (candidate === email.toLowerCase()) break;
+  }
+  return null;
 }
 
 export async function addStaff(data: Omit<Staff, "id">) {
@@ -1700,10 +1842,16 @@ export async function staffNames(): Promise<Record<string, string>> {
   return Object.fromEntries(staff.map((s) => [s.id, s.name]));
 }
 
-export async function listLeaves(): Promise<LeaveRequest[]> {
-  const q = query(col.leaves(), orderBy("start_date", "desc"));
+/** All leave requests (admin) or one staff member's (teacher — rules only
+ *  allow a teacher to list their own, so the query must be scoped). */
+export async function listLeaves(staffId?: string): Promise<LeaveRequest[]> {
+  const q = staffId
+    ? query(col.leaves(), where("staff_id", "==", staffId))
+    : query(col.leaves(), orderBy("start_date", "desc"));
   const snap = await getDocs(q);
-  return snap.docs.map((d) => ({ ...(d.data() as LeaveRequest), id: d.id }));
+  return snap.docs
+    .map((d) => ({ ...(d.data() as LeaveRequest), id: d.id }))
+    .sort((a, b) => b.start_date.localeCompare(a.start_date));
 }
 
 export async function addLeave(data: Omit<LeaveRequest, "id">) {
@@ -1717,24 +1865,89 @@ export async function updateLeave(id: string, data: Partial<LeaveRequest>) {
     ? await getDoc(doc(db!, "leave_requests", id)).catch(() => null)
     : null;
   await updateDoc(doc(db!, "leave_requests", id), clean(data));
+  if (data.status === "approved" || data.status === "rejected") {
+    const leave = before?.exists() ? (before.data() as LeaveRequest) : null;
+    if (leave?.staff_id) {
+      const staffSnap = await getDoc(doc(db!, "staff", leave.staff_id)).catch(() => null);
+      const staff = staffSnap?.exists() ? (staffSnap.data() as Staff) : null;
+      const today = todayLocal();
+      if (data.status === "approved" && leave.end_date >= today && staff?.status === "active") {
+        await updateDoc(doc(db!, "staff", leave.staff_id), { status: "on_leave" }).catch(() => {});
+      } else if (data.status === "rejected" && staff?.status === "on_leave") {
+        await updateDoc(doc(db!, "staff", leave.staff_id), { status: "active" }).catch(() => {});
+      }
+    }
+  }
   const previousStatus = before?.exists() ? (before.data() as LeaveRequest).status : undefined;
   if (
     (data.status === "approved" || data.status === "rejected") &&
     previousStatus !== data.status
   ) {
-    notifySafely({ kind: "leave_decision", leave_id: id });
+    notifySafely({ kind: "leave_decision", leave_id: id, occurrence: occurrence() });
   }
 }
 
-export async function listAnnouncements(): Promise<Announcement[]> {
-  const snap = await getDocs(col.announcements());
-  const items = snap.docs.map((d) => ({ ...(d.data() as Announcement), id: d.id }));
-  return items.sort((a, b) => b.date.localeCompare(a.date));
+export type AnnouncementScope = {
+  role?: string | null;
+  isAdmin?: boolean;
+  uid?: string | null;
+};
+
+/**
+ * Notices visible to this viewer, with queries Firestore rules can prove:
+ * - Admin: everything (incl. drafts/future).
+ * - Teacher: published + due, plus own drafts/future.
+ * - Parent: published + due, audience all/parents.
+ * - Student / unknown (dashboard default): published + due, audience all.
+ * Legacy docs without publish_at_ms only appear for admins/own author —
+ * backfill publish_at_ms to surface them to everyone else.
+ */
+export async function listAnnouncements(
+  scope: AnnouncementScope = {}
+): Promise<Announcement[]> {
+  const now = Date.now();
+  const due = [
+    where("draft", "==", false),
+    where("publish_at_ms", "<=", now),
+  ] as const;
+  const queries = scope.isAdmin
+    ? [query(col.announcements())]
+    : scope.role === "Teacher"
+      ? [
+          query(col.announcements(), ...due),
+          ...(scope.uid
+            ? [query(col.announcements(), where("created_by_uid", "==", scope.uid))]
+            : []),
+        ]
+      : scope.role === "Parent"
+        ? [
+            query(col.announcements(), where("audience", "==", "all"), ...due),
+            query(col.announcements(), where("audience", "==", "parents"), ...due),
+          ]
+        : [query(col.announcements(), where("audience", "==", "all"), ...due)];
+  const byId = new Map<string, Announcement>();
+  for (const q of queries) {
+    const snap = await getDocs(q);
+    snap.docs.forEach((d) => byId.set(d.id, { ...(d.data() as Announcement), id: d.id }));
+  }
+  return [...byId.values()].sort((a, b) => b.date.localeCompare(a.date));
 }
 
 export async function addAnnouncement(data: Omit<Announcement, "id">) {
   const ref = doc(col.announcements());
-  await setDoc(ref, clean({ ...data, createdAt: serverTimestamp() }));
+  const user = auth?.currentUser;
+  await setDoc(
+    ref,
+    clean({
+      ...data,
+      publish_at_ms:
+        data.publish_at_ms ?? Date.parse(`${data.date}T00:00:00`) ?? Date.now(),
+      created_by_uid: data.created_by_uid ?? user?.uid,
+      created_by_email:
+        data.created_by_email ?? (user?.email ?? "").toLowerCase(),
+      createdAt: serverTimestamp(),
+    })
+  );
   return ref.id;
 }
 
@@ -1742,8 +1955,12 @@ export async function deleteAnnouncement(id: string) {
   await deleteDoc(doc(db!, "announcements", id));
 }
 
-export async function listBroadcasts(): Promise<Broadcast[]> {
-  const snap = await getDocs(col.broadcasts());
+export async function listBroadcasts(scope: AnnouncementScope = {}): Promise<Broadcast[]> {
+  const q =
+    scope.isAdmin || !scope.uid
+      ? col.broadcasts()
+      : query(col.broadcasts(), where("created_by_uid", "==", scope.uid));
+  const snap = await getDocs(q);
   const items = snap.docs.map((d) => ({ ...(d.data() as Broadcast), id: d.id }));
   const ts = (b: Broadcast) => {
     const t = b.createdAt;
@@ -1756,7 +1973,17 @@ export async function listBroadcasts(): Promise<Broadcast[]> {
 
 export async function addBroadcast(data: Omit<Broadcast, "id">) {
   const ref = doc(col.broadcasts());
-  await setDoc(ref, clean({ ...data, createdAt: serverTimestamp() }));
+  const user = auth?.currentUser;
+  await setDoc(
+    ref,
+    clean({
+      ...data,
+      created_by_uid: data.created_by_uid ?? user?.uid,
+      created_by_email:
+        data.created_by_email ?? (user?.email ?? "").toLowerCase(),
+      createdAt: serverTimestamp(),
+    })
+  );
   return ref.id;
 }
 
@@ -1764,9 +1991,14 @@ export async function updateBroadcast(id: string, data: Partial<Broadcast>) {
   await updateDoc(doc(db!, "broadcasts", id), clean(data));
 }
 
-/** List messaging threads with their stored messages, most recently active first. */
-export async function listThreads(): Promise<Thread[]> {
-  const snap = await getDocs(col.threads());
+/** Threads the signed-in user participates in (rules enforce the same;
+ *  an unscoped list query would be rejected). */
+export async function listThreads(myKey?: string): Promise<Thread[]> {
+  const key = (myKey ?? auth?.currentUser?.email ?? "").toLowerCase();
+  if (!key) return [];
+  const snap = await getDocs(
+    query(col.threads(), where("participant_keys", "array-contains", key))
+  );
   const items = snap.docs.map((d) => {
     const t = d.data() as Thread;
     return { ...t, id: d.id, messages: t.messages ?? [] };
@@ -1793,10 +2025,10 @@ const threadKeyId = (keys: string[]) =>
 
 /**
  * Find/create a 1:1 thread keyed by stable participant keys (lowercase
- * email, or staff:<id> when a staff member has no email) — never by
- * display name, so two staff with the same name don't share a thread.
- * Migration: a legacy thread that only has the display name is adopted
- * (participant_keys backfilled) instead of creating a duplicate.
+ * email) — never by display name, so two staff with the same name don't
+ * share a thread. Legacy name-only threads are no longer adopted: rules
+ * scope threads to participant_keys, so an admin must backfill
+ * participant_keys on legacy docs for them to reappear.
  */
 export async function ensureThreadWithParticipant(opts: {
   participantKey: string;
@@ -1806,28 +2038,8 @@ export async function ensureThreadWithParticipant(opts: {
 }): Promise<string> {
   const keys = [opts.meKey.toLowerCase(), opts.participantKey.toLowerCase()];
   const deterministic = doc(col.threads(), threadKeyId(keys));
-  const detSnap = await getDoc(deterministic);
-  if (detSnap.exists()) return deterministic.id;
-
-  const byKey = await getDocs(
-    query(col.threads(), where("participant_keys", "array-contains", keys[1]))
-  );
-  const keyed = byKey.docs.find((d) => {
-    const pk = (d.data() as Thread).participant_keys ?? [];
-    return pk.includes(keys[0]) && pk.includes(keys[1]);
-  });
-  if (keyed) return keyed.id;
-
-  // Legacy adoption: thread created under the bare display name.
-  const legacySnap = await getDocs(query(col.threads(), where("name", "==", opts.participantName)));
-  const legacy = legacySnap.docs.find((d) => !(d.data() as Thread).participant_keys?.length);
-  if (legacy) {
-    await updateDoc(legacy.ref, {
-      participant_keys: keys,
-      participants: [opts.participantName, opts.meName ?? opts.meKey],
-    });
-    return legacy.id;
-  }
+  const detSnap = await getDoc(deterministic).catch(() => null);
+  if (detSnap?.exists()) return deterministic.id;
 
   await setDoc(deterministic, {
     name: opts.participantName,
@@ -1838,15 +2050,6 @@ export async function ensureThreadWithParticipant(opts: {
     messages: [],
   });
   return deterministic.id;
-}
-
-/** @deprecated Legacy name-keyed lookup; use ensureThreadWithParticipant. */
-export async function ensureThread(name: string): Promise<string> {
-  const snap = await getDocs(query(col.threads(), where("name", "==", name)));
-  if (!snap.empty) return snap.docs[0].id;
-  const ref = doc(col.threads());
-  await setDoc(ref, { name, participants: [name], unread: 0, online: false, messages: [] });
-  return ref.id;
 }
 
 /** All hostel rooms, by block then room number. */
@@ -1870,7 +2073,20 @@ export async function addRoom(data: Omit<HostelRoom, "id" | "occupants">) {
   return ref.id;
 }
 
+export async function updateRoom(id: string, data: Partial<Omit<HostelRoom, "id" | "occupants">>) {
+  if (data.capacity !== undefined) {
+    const snap = await getDoc(doc(db!, "rooms", id));
+    const occupants = snap.exists() ? ((snap.data() as HostelRoom).occupants ?? []) : [];
+    if (data.capacity < occupants.length) throw new Error(`Capacity cannot be below the ${occupants.length} current occupant(s).`);
+  }
+  await updateDoc(doc(db!, "rooms", id), clean(data));
+}
 export async function deleteRoom(id: string) {
+  const snap = await getDoc(doc(db!, "rooms", id));
+  const occupants = snap.exists() ? ((snap.data() as HostelRoom).occupants ?? []) : [];
+  if (occupants.length) throw new Error("This room still has occupants. Remove them before deleting the room.");
+  const fees = await getDocs(query(col.hostel_fees(), where("room_id", "==", id), limit(1)));
+  if (!fees.empty) throw new Error("This room has hostel fee records and cannot be deleted.");
   await deleteDoc(doc(db!, "rooms", id));
 }
 
@@ -1935,7 +2151,14 @@ export async function addHostelFee(data: Omit<HostelFee, "id">) {
   return ref.id;
 }
 
+export async function updateHostelFee(id: string, data: Partial<Omit<HostelFee, "id">>) {
+  const snap = await getDoc(doc(db!, "hostel_fees", id));
+  if (snap.exists() && (snap.data() as HostelFee).paid_date) throw new Error("A collected hostel fee cannot be edited.");
+  await updateDoc(doc(db!, "hostel_fees", id), clean(data));
+}
 export async function deleteHostelFee(id: string) {
+  const snap = await getDoc(doc(db!, "hostel_fees", id));
+  if (snap.exists() && (snap.data() as HostelFee).paid_date) throw new Error("A collected hostel fee cannot be deleted.");
   await deleteDoc(doc(db!, "hostel_fees", id));
 }
 
@@ -1978,7 +2201,12 @@ export async function addRoute(data: Omit<Route, "id">) {
   return ref.id;
 }
 
+export async function updateRoute(id: string, data: Partial<Omit<Route, "id">>) {
+  await updateDoc(doc(db!, "routes", id), clean({ ...data, stops: data.stops ?? undefined }));
+}
 export async function deleteRoute(id: string) {
+  const assigned = await getDocs(query(col.route_assignments(), where("route_id", "==", id), limit(1)));
+  if (!assigned.empty) throw new Error("Students are assigned to this route. Unassign them before deleting it.");
   await deleteDoc(doc(db!, "routes", id));
 }
 
@@ -2021,7 +2249,12 @@ export async function addVehicle(data: Omit<Vehicle, "id" | "services">) {
   return ref.id;
 }
 
+export async function updateVehicle(id: string, data: Partial<Omit<Vehicle, "id" | "services">>) {
+  await updateDoc(doc(db!, "vehicles", id), clean(data));
+}
 export async function deleteVehicle(id: string) {
+  const routes = await getDocs(query(col.routes(), where("bus_id", "==", id), limit(1)));
+  if (!routes.empty) throw new Error("A route uses this vehicle. Change the route's vehicle before deleting it.");
   await deleteDoc(doc(db!, "vehicles", id));
 }
 
@@ -2033,18 +2266,31 @@ export async function logService(vehicleId: string, service: VehicleService) {
 const SETTINGS_DEFAULTS: Omit<SchoolSettings, "id"> = {
   school_name: "Academix School",
   school_address: "",
-  timezone: "(GMT+05:45) Nepal Standard Time",
+  timezone: "Asia/Kathmandu",
   currency: "NPR (रु)",
   primary_color: "#0F766E",
   fee_clearance_date: "",
   logo_url: "",
+  school_email: "",
+  school_phone: "",
+  school_website: "",
+  school_motto: "",
+  bank_name: "",
+  pass_mark: 35,
+  id_card_valid_months: 12,
 };
 
 /** School-wide profile + branding settings. */
 export async function getSchoolSettings(): Promise<SchoolSettings> {
   const snap = await getDoc(doc(db!, "settings", "school"));
   if (!snap.exists()) return { id: "school", ...SETTINGS_DEFAULTS };
-  return { id: "school", ...SETTINGS_DEFAULTS, ...(snap.data() as Partial<SchoolSettings>) };
+  const merged = { id: "school", ...SETTINGS_DEFAULTS, ...(snap.data() as Partial<SchoolSettings>) };
+  // Canonicalise legacy timezone/currency values; Nepal is the school zone.
+  if (!merged.timezone || /nepal|kathmandu/i.test(merged.timezone)) merged.timezone = "Asia/Kathmandu";
+  merged.currency = "NPR (रु)";
+  if (!Number.isFinite(merged.pass_mark)) merged.pass_mark = 35;
+  if (!Number.isFinite(merged.id_card_valid_months) || (merged.id_card_valid_months ?? 0) <= 0) merged.id_card_valid_months = 12;
+  return merged;
 }
 
 export async function updateSchoolSettings(data: Partial<SchoolSettings>) {
@@ -2181,6 +2427,32 @@ export async function updateExamSession(id: string, data: Partial<ExamSession>) 
 export async function deleteExamSession(id: string) {
   await deleteDoc(doc(db!, "exam_sessions", id));
 }
+export async function updateExam(id: string, data: Partial<Omit<Exam, "id">>) {
+  await updateDoc(doc(db!, "exams", id), clean({
+    ...data,
+    academic_year: data.academic_year ? normalizeAcademicYear(data.academic_year) ?? data.academic_year : undefined,
+  }));
+}
+/** Delete an exam and all its sessions atomically. */
+export async function deleteExam(id: string) {
+  const sessions = await getDocs(query(col.exam_sessions(), where("exam_id", "==", id)));
+  const batch = writeBatch(db!);
+  sessions.docs.forEach((d) => batch.delete(d.ref));
+  batch.delete(doc(db!, "exams", id));
+  await batch.commit();
+}
+/** Bulk-add sessions atomically with deterministic ids: retrying the same
+ *  bulk add overwrites the same docs instead of duplicating sessions. */
+export async function addExamSessionsBulk(rows: Omit<ExamSession, "id">[]): Promise<number> {
+  const batch = writeBatch(db!);
+  for (const r of rows) {
+    const key = [r.exam_id, r.subject_id, r.date, r.start, [...(r.class_ids ?? [])].sort().join("+")]
+      .join("_").replace(/[^A-Za-z0-9._-]/g, "_");
+    batch.set(doc(col.exam_sessions(), `sess_${key}`), clean({ ...r, class_ids: r.class_ids ?? [] }));
+  }
+  await batch.commit();
+  return rows.length;
+}
 
 /** Payroll: monthly payslips per staff member. */
 export async function getPayslips(): Promise<Payslip[]> {
@@ -2203,7 +2475,7 @@ export async function generatePayroll(month: string): Promise<number> {
   const have = new Set(slipSnap.docs.map((d) => (d.data() as Payslip).staff_id));
   let created = 0;
   for (const st of staff) {
-    if (have.has(st.id) || st.status !== "active") continue;
+    if (have.has(st.id) || st.status === "inactive") continue;
     const hasSalary = Number.isFinite(st.basic_salary) && (st.basic_salary ?? 0) > 0;
     const ref = doc(col.payslips(), `${st.id}_${month}`.replace(/[^A-Za-z0-9._-]/g, "_"));
     const made = await runTransaction(db!, async (tx) => {
@@ -2215,8 +2487,8 @@ export async function generatePayroll(month: string): Promise<number> {
         department: st.department,
         month,
         basic: hasSalary ? (st.basic_salary as number) : FALLBACK_BASIC_SALARY,
-        allowances: Number.isFinite(st.allowances) ? (st.allowances as number) : 8500,
-        deductions: Number.isFinite(st.deductions) ? (st.deductions as number) : 5200,
+        allowances: Number.isFinite(st.allowances) ? (st.allowances as number) : 0,
+        deductions: Number.isFinite(st.deductions) ? (st.deductions as number) : 0,
         status: "pending",
         salary_fallback: !hasSalary,
       });
@@ -2321,7 +2593,14 @@ export async function addBook(data: Omit<Book, "id">) {
   return ref.id;
 }
 
+export async function updateBook(id: string, data: Partial<Omit<Book, "id">>) {
+  await updateDoc(doc(db!, "books", id), clean(data));
+}
 export async function deleteBook(id: string) {
+  const loans = await getDocs(query(col.loans(), where("book_id", "==", id)));
+  if (loans.docs.some((d) => !(d.data() as Loan).returned_date)) {
+    throw new Error("This book has active loans. Wait for returns before deleting it.");
+  }
   await deleteDoc(doc(db!, "books", id));
 }
 
@@ -2453,9 +2732,14 @@ export async function unassignAssignment(id: string) {
 }
 
 export async function assignmentsFor(email: string): Promise<Assignment[]> {
-  const q = query(col.assignments(), where("email", "==", email));
-  const snap = await getDocs(q);
-  return snap.docs.map((d) => ({ ...(d.data() as Assignment), id: d.id }));
+  const byId = new Map<string, Assignment>();
+  for (const candidate of [...new Set([email, email.toLowerCase()])]) {
+    const snap = await getDocs(
+      query(col.assignments(), where("email", "==", candidate))
+    );
+    snap.docs.forEach((d) => byId.set(d.id, { ...(d.data() as Assignment), id: d.id }));
+  }
+  return [...byId.values()];
 }
 
 /**

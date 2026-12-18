@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import type { CommitteeMember } from "@/lib/iemis";
-import { ETHNICITIES, ETHNICITY_LABELS } from "@/lib/iemis";
+import { ETHNICITIES, ETHNICITY_LABELS, isValidBsDate } from "@/lib/iemis";
 import {
   Alert, Button, Card, FormField, Input, PageHeader, Select, Skeleton,
 } from "@/components/ui";
@@ -107,16 +107,29 @@ function CommitteesForm({ email }: { email: string }) {
   }, [data.loading, session]);
 
   async function save() {
+    for (const [label, value] of [["SMC", smcDate], ["PTA", ptaDate]] as const) {
+      if (value.trim() && !isValidBsDate(value.trim())) {
+        setError(`${label} formed date "${value}" is not a real BS date (YYYY-MM-DD).`);
+        return;
+      }
+    }
+    const partial = [...smc, ...pta].filter(
+      (m) => !m.name.trim() && (m.gender || m.ethnicity || m.role !== "Member"));
+    if (partial.length) {
+      setError("A committee member row has details but no name. Add the name or remove the row.");
+      return;
+    }
     const clean = (members: CommitteeMember[]) =>
-      members.filter((m) => m.name.trim() !== "");
+      members.filter((m) => m.name.trim() !== "")
+        .map((m) => ({ ...m, name: m.name.trim() }));
     setSaving(true); setMessage(null); setError(null);
     try {
       await saveIemisDoc(IEMIS_COLLECTIONS.committees, session, {
         session,
         smc: clean(smc),
         pta: clean(pta),
-        smcFormedDateBs: smcDate || undefined,
-        ptaFormedDateBs: ptaDate || undefined,
+        smcFormedDateBs: smcDate.trim() || undefined,
+        ptaFormedDateBs: ptaDate.trim() || undefined,
       }, email);
       setMessage(`Committees saved for session ${session} BS.`);
       data.reload();

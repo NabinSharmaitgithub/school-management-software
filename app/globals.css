@@ -432,3 +432,14 @@ body:has(> .app-shell) > footer { display: none; }
   .gradient-teal, .btn-gradient { background: #fff !important; color: #0f172a !important; box-shadow: none !important; }
 }
 }
+
+/* Narrow-window safeguards: page never scrolls sideways; tables scroll
+   inside their own containers; media and flex/grid children shrink. */
+html, body { overflow-x: clip; }
+img, video, canvas, svg { max-width: 100%; }
+main :where(.flex, .grid) > * { min-width: 0; }
+main table { max-width: none; }
+@media print {
+  .no-print, button.no-print { display: none !important; }
+  main { padding: 0 !important; }
+}

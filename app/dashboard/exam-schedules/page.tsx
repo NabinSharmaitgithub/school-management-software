@@ -13,15 +13,18 @@ import {
   addExamSession,
   updateExamSession,
   deleteExamSession,
+  addExamSessionsBulk,
+  updateExam,
+  deleteExam,
   getSchoolSettings,
 } from "@/lib/data";
 import type { Exam, ExamSession, Subject, Class } from "@/lib/data";
-import { Field, GlassButton, GlassCard, Input, Modal, Select, StatusPill } from "@/components/ui";
+import { Alert, Field, GlassButton, GlassCard, Input, Modal, Select, Skeleton, StatusPill } from "@/components/ui";
 import { currentAcademicYear, normalizeAcademicYear, todayLocal } from "@/lib/utils";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-type BulkRow = { subject_id: string; date: string; start: string; end: string };
+type BulkRow = { subject_id: string; date: string; start: string; end: string; room: string; invigilator: string };
 
 function emptyBulkRow(): BulkRow {
   return {
@@ -29,6 +32,8 @@ function emptyBulkRow(): BulkRow {
     date: todayLocal(),
     start: "09:00",
     end: "12:00",
+    room: "",
+    invigilator: "",
   };
 }
 
@@ -73,7 +78,11 @@ export default function ExamSchedulesPage() {
     start: "09:00",
     end: "12:00",
     class_ids: [] as string[],
+    room: "",
+    invigilator: "",
   });
+  const [editingExam, setEditingExam] = useState<Exam | null>(null);
+  const [confirmDeleteExam, setConfirmDeleteExam] = useState(false);
   const [confirmDel, setConfirmDel] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -136,10 +145,18 @@ export default function ExamSchedulesPage() {
     if (saving) return;
     setSaving(true);
     try {
-      await addExam({
-        name: newExamName.trim(),
-        academic_year: normalizeAcademicYear(academicYear) ?? academicYear,
-      });
+      if (editingExam) {
+        await updateExam(editingExam.id, {
+          name: newExamName.trim(),
+          academic_year: normalizeAcademicYear(academicYear) ?? academicYear,
+        });
+        setEditingExam(null);
+      } else {
+        await addExam({
+          name: newExamName.trim(),
+          academic_year: normalizeAcademicYear(academicYear) ?? academicYear,
+        });
+      }
       setCreateOpen(false);
       setNewExamName("");
       load();
@@ -169,6 +186,8 @@ export default function ExamSchedulesPage() {
       date: slot.date,
       start: slot.start,
       end: slot.end,
+      room: slot.room.trim() || undefined,
+      invigilator: slot.invigilator.trim() || undefined,
     };
     setSaving(true);
     try {
@@ -193,6 +212,8 @@ export default function ExamSchedulesPage() {
       start: s.start,
       end: s.end,
       class_ids: [...s.class_ids],
+      room: s.room ?? "",
+      invigilator: s.invigilator ?? "",
     });
     setError("");
     setSlotOpen(true);
@@ -227,17 +248,17 @@ export default function ExamSchedulesPage() {
     }
     setSaving(true);
     try {
-      await Promise.all(
-        bulkRows.map((r) =>
-          addExamSession({
-            exam_id: examId,
-            subject_id: r.subject_id,
-            class_ids: bulkClasses,
-            date: r.date,
-            start: r.start,
-            end: r.end,
-          })
-        )
+      await addExamSessionsBulk(
+        bulkRows.map((r) => ({
+          exam_id: examId,
+          subject_id: r.subject_id,
+          class_ids: bulkClasses,
+          date: r.date,
+          start: r.start,
+          end: r.end,
+          room: r.room.trim() || undefined,
+          invigilator: r.invigilator.trim() || undefined,
+        }))
       );
       setBulkOpen(false);
       setBulkRows([emptyBulkRow()]);
@@ -268,7 +289,7 @@ export default function ExamSchedulesPage() {
     let y = 18;
 
     // Header: logo (image if set, else school initial in a colored circle) + name, horizontally
-    const nameX = M + (settings.logo_url ? 34 : 18);
+    const nameX = M + (settings.logo_url ? 34 : 0);
     if (settings.logo_url) {
       const logoY = y - 14;
       const logoH = 12;
@@ -289,14 +310,7 @@ export default function ExamSchedulesPage() {
         settings.logo_url = "";
       }
     }
-    if (!settings.logo_url) {
-      doc.setFillColor(primary);
-      doc.circle(M + 7, y - 2, 7, "F");
-      doc.setTextColor(255, 255, 255);
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(11);
-      doc.text((settings.school_name[0] ?? "S").toUpperCase(), M + 7, y, { align: "center" });
-    }
+    // No logo set: print no logo rather than an invented initial badge.
     doc.setTextColor(30, 30, 30);
     doc.setFontSize(18);
     doc.text(settings.school_name, nameX, y);
@@ -349,18 +363,19 @@ export default function ExamSchedulesPage() {
     autoTable(doc, {
       startY: y,
       margin: { left: M, right: M },
-      head: [["Date", "Day", "Subject", "Time", "Room / Venue"]],
+      head: [["Date", "Day", "Subject", "Time", "Room / Venue", "Invigilator"]],
       body: sorted.map((s) => [
         fmtDate(s.date),
         dayName(s.date),
         subjName(s.subject_id),
         `${s.start} – ${s.end}`,
         s.room || "—",
+        s.invigilator || "—",
       ]),
       theme: "grid",
       headStyles: { fillColor: primary, fontSize: 10, fontStyle: "bold" },
       styles: { fontSize: 10, cellPadding: 2.5 },
-      columnStyles: { 0: { cellWidth: 26 }, 1: { cellWidth: 22 }, 2: { cellWidth: 66 }, 3: { cellWidth: 30 }, 4: { cellWidth: 30 } },
+      columnStyles: { 0: { cellWidth: 24 }, 1: { cellWidth: 20 }, 2: { cellWidth: 52 }, 3: { cellWidth: 28 }, 4: { cellWidth: 28 }, 5: { cellWidth: 30 } },
     });
 
     // Footer: fee dues notice
@@ -383,21 +398,41 @@ export default function ExamSchedulesPage() {
 
   return (
     <div className="space-y-6">
-      <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
+      <header className="glass-panel no-print p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold">Exam Schedules</h1>
           <p className="text-sm text-on-surface/60">Manage and organize official examination routines</p>
         </div>
-        <GlassButton onClick={() => setCreateOpen(true)}>
-          <Icon name="add" className="h-5 w-5" />
-          Create Exam
-        </GlassButton>
+        <div className="flex flex-wrap gap-2">
+          <GlassButton onClick={() => { setEditingExam(null); setNewExamName(""); setCreateOpen(true); }}>
+            <Icon name="add" className="h-5 w-5" />
+            Create Exam
+          </GlassButton>
+          {examId && (
+            <>
+              <GlassButton variant="ghost" onClick={() => {
+                const ex = exams.find((x) => x.id === examId);
+                if (!ex) return;
+                setEditingExam(ex);
+                setNewExamName(ex.name);
+                setAcademicYear(ex.academic_year);
+                setCreateOpen(true);
+              }}>Edit Exam</GlassButton>
+              <GlassButton variant="danger" onClick={() => setConfirmDeleteExam(true)}>Delete Exam</GlassButton>
+            </>
+          )}
+        </div>
       </header>
 
-      {error && <p className="text-xs text-error bg-rose/10 border border-rose/20 rounded-lg px-3 py-2">{error}</p>}
+      {error && (
+        <div className="no-print space-y-2">
+          <Alert message={error} type="error" />
+          <GlassButton variant="ghost" onClick={() => { setLoading(true); load(); }}>Retry</GlassButton>
+        </div>
+      )}
 
       <GlassCard className="p-4 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div className="no-print flex flex-wrap items-center justify-between gap-3 mb-4">
           <div className="flex flex-wrap gap-2">
             <Select className="!w-auto" value={examId} onChange={(e) => setExamId(e.target.value)}>
               {exams.length === 0 && <option>No exams yet</option>}
@@ -419,7 +454,7 @@ export default function ExamSchedulesPage() {
             <div className="flex gap-2">
               <GlassButton
                 onClick={() => {
-                  setSlot({ id: "", subject_id: "", date: todayLocal(), start: "09:00", end: "12:00", class_ids: [] });
+                  setSlot({ id: "", subject_id: "", date: todayLocal(), start: "09:00", end: "12:00", class_ids: [], room: "", invigilator: "" });
                   setError("");
                   setSlotOpen(true);
                 }}
@@ -431,7 +466,7 @@ export default function ExamSchedulesPage() {
                 <Icon name="playlist_add" className="h-5 w-5" />
                 Bulk Add
               </GlassButton>
-              <GlassButton variant="ghost" onClick={onDownloadPDF}>
+              <GlassButton variant="ghost" onClick={onDownloadPDF} disabled={sorted.length === 0} title={sorted.length === 0 ? "Add sessions before downloading the routine" : undefined}>
                 <Icon name="download" className="h-5 w-5" />
                 Download PDF
               </GlassButton>
@@ -440,7 +475,7 @@ export default function ExamSchedulesPage() {
         </div>
 
         {loading ? (
-          <p className="text-sm text-on-surface/60 py-8 text-center">Loading…</p>
+          <div className="space-y-2" role="status" aria-label="Loading exam schedules"><Skeleton className="h-48 w-full" /></div>
         ) : sorted.length === 0 ? (
           <p className="text-sm text-on-surface/60 py-8 text-center">
             {exams.length === 0 ? "Create an exam to begin scheduling." : "No sessions for this selection yet."}
@@ -455,7 +490,9 @@ export default function ExamSchedulesPage() {
                     <th className="py-2 pr-2">Time</th>
                     <th className="py-2 pr-2">Subject</th>
                     <th className="py-2 pr-2">Class</th>
-                    <th className="py-2"></th>
+                    <th className="py-2 pr-2 hidden md:table-cell">Venue</th>
+                    <th className="py-2 pr-2 hidden lg:table-cell">Invigilator</th>
+                    <th className="py-2 print:hidden"></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -474,18 +511,20 @@ export default function ExamSchedulesPage() {
                           ))}
                         </div>
                       </td>
-                      <td className="py-3 text-right whitespace-nowrap">
+                      <td className="py-3 pr-2 hidden md:table-cell text-on-surface/70">{s.room || "—"}</td>
+                      <td className="py-3 pr-2 hidden lg:table-cell text-on-surface/70">{s.invigilator || "—"}</td>
+                      <td className="py-3 text-right whitespace-nowrap print:hidden">
                         <button
                           onClick={() => openEdit(s)}
                           className="text-on-surface/40 hover:text-primary transition mr-3"
-                          aria-label="Edit session"
+                          aria-label={`Edit ${subjName(s.subject_id)} session`}
                         >
                           <Icon name="edit" className="h-5 w-5" />
                         </button>
                         <button
                           onClick={() => setConfirmDel(s.id)}
                           className="text-on-surface/40 hover:text-error transition"
-                          aria-label="Delete session"
+                          aria-label={`Delete ${subjName(s.subject_id)} session`}
                         >
                           <Icon name="delete" className="h-5 w-5" />
                         </button>
@@ -507,7 +546,7 @@ export default function ExamSchedulesPage() {
       </GlassCard>
 
       {/* ── Create exam modal ───────────────────────────────── */}
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Create Exam">
+      <Modal open={createOpen} onClose={() => { setCreateOpen(false); setEditingExam(null); }} title={editingExam ? "Edit Exam" : "Create Exam"}>
         <form className="space-y-4" onSubmit={onCreateExam}>
           <Field label="Exam Name *">
             <Input placeholder="e.g. Mid-Term 2026" value={newExamName} onChange={(e) => setNewExamName(e.target.value)} required />
@@ -520,7 +559,7 @@ export default function ExamSchedulesPage() {
           )}
           <div className="flex justify-end gap-3 pt-2">
             <GlassButton type="button" variant="ghost" onClick={() => setCreateOpen(false)}>Cancel</GlassButton>
-            <GlassButton type="submit" disabled={saving}>Create Exam</GlassButton>
+            <GlassButton type="submit" disabled={saving} title={saving ? "Saving…" : undefined}>{editingExam ? "Save Exam" : "Create Exam"}</GlassButton>
           </div>
         </form>
       </Modal>
@@ -548,6 +587,15 @@ export default function ExamSchedulesPage() {
               ))}
             </Select>
           </Field>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Field label="Room / Venue">
+              <Input placeholder="e.g. Hall A" value={slot.room} onChange={(e) => setSlot((s) => ({ ...s, room: e.target.value }))} />
+            </Field>
+            <Field label="Invigilator">
+              <Input placeholder="Teacher name" value={slot.invigilator} onChange={(e) => setSlot((s) => ({ ...s, invigilator: e.target.value }))} />
+            </Field>
+          </div>
 
           <div>
             <p className="text-xs font-medium text-on-surface/70 mb-2">Classes *</p>
@@ -605,7 +653,7 @@ export default function ExamSchedulesPage() {
 
           <div className="space-y-2">
             {bulkRows.map((r, i) => (
-              <div key={i} className="grid grid-cols-2 md:grid-cols-5 gap-2 items-end">
+              <div key={i} className="grid grid-cols-2 md:grid-cols-7 gap-2 items-end">
                 <Field label="Date *">
                   <Input type="date" value={r.date} onChange={(e) => updateBulkRow(i, { date: e.target.value })} />
                 </Field>
@@ -623,11 +671,18 @@ export default function ExamSchedulesPage() {
                     ))}
                   </Select>
                 </Field>
+                <Field label="Room / Venue">
+                  <Input placeholder="Hall A" value={r.room} onChange={(e) => updateBulkRow(i, { room: e.target.value })} />
+                </Field>
+                <Field label="Invigilator">
+                  <Input placeholder="Teacher" value={r.invigilator} onChange={(e) => updateBulkRow(i, { invigilator: e.target.value })} />
+                </Field>
                 <div className="flex justify-end pb-1">
                   <button
                     type="button"
                     onClick={() => setBulkRows((rs) => rs.filter((_, j) => j !== i))}
                     disabled={bulkRows.length === 1}
+                    title={bulkRows.length === 1 ? "At least one row is required" : undefined}
                     className="text-on-surface/40 hover:text-error transition disabled:opacity-40 disabled:cursor-not-allowed"
                     aria-label="Remove row"
                   >
@@ -653,6 +708,26 @@ export default function ExamSchedulesPage() {
         </form>
       </Modal>
 
+      <Modal open={confirmDeleteExam} onClose={() => setConfirmDeleteExam(false)} title="Delete exam?">
+        <p className="text-sm text-on-surface/70 mb-6">
+          This deletes {exams.find((x) => x.id === examId)?.name ?? "the exam"} and all its
+          sessions. Marks already recorded are not deleted.
+        </p>
+        <div className="flex justify-end gap-3">
+          <GlassButton variant="ghost" onClick={() => setConfirmDeleteExam(false)}>Cancel</GlassButton>
+          <GlassButton variant="danger" onClick={async () => {
+            try {
+              await deleteExam(examId);
+              setConfirmDeleteExam(false);
+              setExamId("");
+              load();
+            } catch (err) {
+              setError((err as Error).message || "Could not delete the exam.");
+            }
+          }}>Delete exam</GlassButton>
+        </div>
+      </Modal>
+
       {/* ── Delete session ──────────────────────────────────── */}
       <Modal open={!!confirmDel} onClose={() => setConfirmDel("")} title="Delete session?">
         <p className="text-sm text-on-surface/70 mb-6">This permanently removes the exam session from the schedule.</p>
@@ -661,9 +736,13 @@ export default function ExamSchedulesPage() {
           <GlassButton
             variant="danger"
             onClick={async () => {
-              await deleteExamSession(confirmDel);
-              setConfirmDel("");
-              load();
+              try {
+                await deleteExamSession(confirmDel);
+                setConfirmDel("");
+                load();
+              } catch (err) {
+                setError((err as Error).message || "Could not delete the session.");
+              }
             }}
           >
             Delete

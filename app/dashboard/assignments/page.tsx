@@ -12,7 +12,7 @@ import {
   unassignAssignment,
 } from "@/lib/data";
 import type { Assignment, Class, Staff, Subject } from "@/lib/data";
-import { Field, GlassButton, GlassCard, Select } from "@/components/ui";
+import { Alert, Field, GlassButton, GlassCard, Modal, Select, Skeleton } from "@/components/ui";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 
 export default function AssignmentsPage() {
@@ -26,6 +26,7 @@ export default function AssignmentsPage() {
   const [ctForm, setCtForm] = useState({ class_id: "", email: "" });
   const [stForm, setStForm] = useState({ class_id: "", subject_id: "", email: "" });
   const [busy, setBusy] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState<Assignment | null>(null);
 
   const load = async () => {
     try {
@@ -127,14 +128,15 @@ export default function AssignmentsPage() {
     setError("");
     try {
       await unassignAssignment(id);
+      setConfirmRemove(null);
       await load();
     } catch (err) {
-      setError((err as Error).message);
+      setError((err as Error).message || "Could not unassign.");
     }
   }
 
   if (!scope.ready) {
-    return <p className="text-sm text-on-surface/60 py-8 text-center">Loading…</p>;
+    return <div className="space-y-3" role="status" aria-label="Loading assignments"><Skeleton className="h-64 w-full" /></div>;
   }
 
   if (!scope.isAdmin) {
@@ -158,13 +160,14 @@ export default function AssignmentsPage() {
       </header>
 
       {error && (
-        <p className="text-xs text-error bg-rose/10 border border-rose/20 rounded-lg px-3 py-2">
-          {error}
-        </p>
+        <div className="space-y-2">
+          <Alert message={error} type="error" />
+          <GlassButton variant="ghost" onClick={() => { setLoading(true); load(); }}>Retry</GlassButton>
+        </div>
       )}
 
       {loading ? (
-        <p className="text-sm text-on-surface/60 py-8 text-center">Loading…</p>
+        <div className="space-y-3" role="status" aria-label="Loading assignments"><Skeleton className="h-40 w-full" /><Skeleton className="h-40 w-full" /></div>
       ) : (
         <>
           <GlassCard className="p-4 sm:p-6">
@@ -238,8 +241,9 @@ export default function AssignmentsPage() {
                         <td className="py-3 text-right">
                           {a && (
                             <button
-                              onClick={() => onRemove(a.id)}
-                              className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose"
+                              onClick={() => setConfirmRemove(a)}
+                              aria-label={`Unassign ${a.name ?? a.email} as class teacher of ${c.name} ${c.section}`}
+                              className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose"
                             >
                               <Icon name="person_remove" className="h-5 w-5" />
                             </button>
@@ -334,8 +338,9 @@ export default function AssignmentsPage() {
                         </td>
                         <td className="py-3 text-right">
                           <button
-                            onClick={() => onRemove(a.id)}
-                            className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose"
+                            onClick={() => setConfirmRemove(a)}
+                            aria-label={`Unassign ${a.name ?? a.email} from ${subj?.name ?? "subject"} in ${className(a.class_id)}`}
+                            className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose"
                           >
                             <Icon name="person_remove" className="h-5 w-5" />
                           </button>
@@ -349,6 +354,23 @@ export default function AssignmentsPage() {
           </GlassCard>
         </>
       )}
+
+      <Modal open={!!confirmRemove} onClose={() => setConfirmRemove(null)} title="Unassign teacher?">
+        <p className="text-sm text-on-surface/70 mb-6">
+          {confirmRemove && (
+            <>Remove {confirmRemove.name ?? confirmRemove.email} as{" "}
+            {confirmRemove.type === "class_teacher"
+              ? `class teacher of ${className(confirmRemove.class_id)}`
+              : `${subjects.find((x) => x.id === confirmRemove.subject_id)?.name ?? "subject"} teacher in ${className(confirmRemove.class_id)}`}
+            ? They will lose that access immediately.</>
+          )}
+        </p>
+        {error && <Alert message={error} type="error" />}
+        <div className="flex justify-end gap-3 pt-2">
+          <GlassButton variant="ghost" onClick={() => setConfirmRemove(null)}>Cancel</GlassButton>
+          <GlassButton variant="danger" onClick={() => confirmRemove && onRemove(confirmRemove.id)}>Unassign</GlassButton>
+        </div>
+      </Modal>
     </div>
   );
 }

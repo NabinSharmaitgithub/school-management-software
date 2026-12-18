@@ -11,7 +11,14 @@ import {
 } from "@/lib/data";
 import type { Student, Class, PromotionRecord } from "@/lib/data";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
-import { Card, Button, Select, StatusPill, Alert, EmptyState } from "@/components/ui";
+import { Card, Button, Select, StatusPill, Alert, Skeleton } from "@/components/ui";
+import { currentAcademicYear, normalizeAcademicYear } from "@/lib/utils";
+
+function yearOptions(): string[] {
+  const cur = currentAcademicYear(); // e.g. "2026 - 2027"
+  const start = Number(cur.slice(0, 4)) || new Date().getFullYear();
+  return [-1, 0, 1, 2].map((d) => `${start + d}-${String(start + d + 1).slice(2)}`);
+}
 
 export default function PromotionPage() {
   const scope = useTeacherScope();
@@ -24,15 +31,16 @@ export default function PromotionPage() {
   const [success, setSuccess] = useState("");
   const [selectedStudent, setSelectedStudent] = useState<string>("");
   const [destClass, setDestClass] = useState("");
-  const [academicYear, setAcademicYear] = useState("2026 - 2027");
+  const [academicYear, setAcademicYear] = useState(currentAcademicYear());
   const [saving, setSaving] = useState(false);
   const [bulkFrom, setBulkFrom] = useState("");
   const [bulkTo, setBulkTo] = useState("");
-  const [bulkYear, setBulkYear] = useState("2026 - 2027");
+  const [bulkYear, setBulkYear] = useState(currentAcademicYear());
   const [bulkSaving, setBulkSaving] = useState(false);
   const [yearFilter, setYearFilter] = useState("");
   const [classFilter, setClassFilter] = useState("");
 
+  const [reloadKey, setReloadKey] = useState(0);
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -58,7 +66,7 @@ export default function PromotionPage() {
     return () => {
       cancelled = true;
     };
-  }, [scope]);
+  }, [scope, reloadKey]);
 
   const allowedClasses = useMemo(
     () =>
@@ -69,18 +77,33 @@ export default function PromotionPage() {
   );
 
   const eligibleStudents = useMemo(() => {
-    return students.filter((s) => !s.archived);
-  }, [students]);
+    // Teachers promote students out of their own class only (rules);
+    // admins promote anyone.
+    return students.filter(
+      (s) =>
+        !s.archived &&
+        !s.graduated &&
+        (scope.isAdmin || scope.classIds.includes(s.class_id))
+    );
+  }, [students, scope]);
 
   const studentOptions = useMemo(() => {
     return eligibleStudents.map((s) => ({
       id: s.id,
-      label: `${s.name} (${s.roll_number}) — ${classes.find((c) => c.id === s.class_id)?.name ?? ""}`,
+      label: `${s.name} (${s.roll_number}) — ${(() => { const c = classes.find((x) => x.id === s.class_id); return c ? `${c.name} ${c.section}` : ""; })()}`,
       currentClass: s.class_id,
     }));
   }, [eligibleStudents, classes]);
 
+  // Destination can be any class (the next class is rarely the
+  // teacher's own); source options stay scoped to allowedClasses.
   const destOptions = useMemo(() => {
+    return classes.map((c) => ({
+      id: c.id,
+      label: `${c.name} ${c.section}`,
+    }));
+  }, [classes]);
+  const sourceOptions = useMemo(() => {
     return allowedClasses.map((c) => ({
       id: c.id,
       label: `${c.name} ${c.section}`,
@@ -122,7 +145,7 @@ export default function PromotionPage() {
     () =>
       bulkFrom
         ? students.filter(
-            (s) => s.class_id === bulkFrom && !history.some((h) => h.student_id === s.id && h.academic_year === bulkYear)
+            (s) => s.class_id === bulkFrom && !history.some((h) => h.student_id === s.id && normalizeAcademicYear(h.academic_year) === normalizeAcademicYear(bulkYear))
           ).length
         : 0,
     [students, history, bulkFrom, bulkYear]
@@ -169,22 +192,29 @@ export default function PromotionPage() {
     () =>
       history.filter(
         (h) =>
+          (scope.isAdmin || scope.classIds.includes(h.from_class_id)) &&
           (!yearFilter || h.academic_year === yearFilter) &&
           (!classFilter || h.from_class_id === classFilter || h.to_class_id === classFilter)
       ),
-    [history, yearFilter, classFilter]
+    [history, yearFilter, classFilter, scope]
   );
 
   if (loading) {
     return (
-      <Card className="p-8 text-center text-sm text-slate-500">
-        Loading promotion data…
-      </Card>
+      <div className="space-y-3" role="status" aria-label="Loading promotion data">
+        <Skeleton className="h-24 w-full" />
+        <Skeleton className="h-64 w-full" />
+      </div>
     );
   }
 
-  if (error) {
-    return <Alert message={error} type="error" />;
+  if (error && students.length === 0 && classes.length === 0) {
+    return (
+      <div className="space-y-2">
+        <Alert message={error} type="error" />
+        <Button onClick={() => { setLoading(true); setReloadKey((k) => k + 1); }}>Retry</Button>
+      </div>
+    );
   }
 
   return (
@@ -196,9 +226,8 @@ export default function PromotionPage() {
             Promote students to the next class and academic session.
           </p>
         </div>
-        {success && (
-          <Alert message={success} type="success" />
-        )}
+        {success && <Alert message={success} type="success" />}
+        {error && <Alert message={error} type="error" />}
       </header>
 
       <Card className="p-4">
@@ -231,11 +260,12 @@ export default function PromotionPage() {
           <div className="flex flex-col gap-2">
             <label htmlFor="promo-year" className="text-xs font-semibold text-on-surface/70">Academic Year *</label>
             <Select id="promo-year" value={academicYear} onChange={(e) => setAcademicYear(e.target.value)}>
-              <option value="2026 - 2027">2026 - 2027</option>
-              <option value="2027 - 2028">2027 - 2028</option>
+              {yearOptions().map((y) => (
+                <option key={y} value={y}>{y}</option>
+              ))}
             </Select>
           </div>
-          <Button type="submit" disabled={saving || !selectedStudent || !destClass}>
+          <Button type="submit" disabled={saving || !selectedStudent || !destClass} title={!selectedStudent ? "Select a student first" : !destClass ? "Select a destination class first" : saving ? "Promoting…" : undefined}>
             {saving ? "Promoting…" : "Promote Student"}
           </Button>
         </form>
@@ -254,7 +284,7 @@ export default function PromotionPage() {
               onChange={(e) => { setBulkFrom(e.target.value); setBulkTo(""); }}
             >
               <option value="">Select class…</option>
-              {destOptions.map((o) => (
+              {sourceOptions.map((o) => (
                 <option key={o.id} value={o.id}>{o.label}</option>
               ))}
             </Select>
@@ -274,11 +304,12 @@ export default function PromotionPage() {
           <div className="flex flex-col gap-2">
             <label htmlFor="promo-bulk-year" className="text-xs font-semibold text-on-surface/70">Academic Year *</label>
             <Select id="promo-bulk-year" value={bulkYear} onChange={(e) => setBulkYear(e.target.value)}>
-              <option value="2026 - 2027">2026 - 2027</option>
-              <option value="2027 - 2028">2027 - 2028</option>
+              {yearOptions().map((y) => (
+                <option key={y} value={y}>{y}</option>
+              ))}
             </Select>
           </div>
-          <Button type="submit" disabled={bulkSaving || !bulkFrom || !bulkTo || bulkCount === 0}>
+          <Button type="submit" disabled={bulkSaving || !bulkFrom || !bulkTo || bulkCount === 0} title={!bulkFrom ? "Select the source class first" : !bulkTo ? "Select a destination class first" : bulkCount === 0 ? "No students left to promote this session" : bulkSaving ? "Promoting…" : undefined}>
             {bulkSaving ? "Promoting…" : "Promote Class"}
           </Button>
         </form>
@@ -294,7 +325,7 @@ export default function PromotionPage() {
                   <th className="pb-3.5 pr-4">Student</th>
                   <th className="pb-3.5 pr-4 hidden sm:table-cell">Roll No</th>
                   <th className="pb-3.5 pr-4 hidden md:table-cell">Current Class</th>
-                  <th className="pb-3.5 text-right">Eligible</th>
+                  <th className="pb-3.5 text-right">Promotion status ({academicYear})</th>
                 </tr>
               </thead>
               <tbody>
@@ -313,7 +344,11 @@ export default function PromotionPage() {
                       <td className="py-3.5 pr-4 hidden sm:table-cell text-slate-600">{s.roll_number}</td>
                       <td className="py-3.5 pr-4 hidden md:table-cell text-slate-600">{cls ? `${cls.name} ${cls.section}` : s.class_id}</td>
                       <td className="py-3.5 text-right">
-                        <StatusPill tone="success">Yes</StatusPill>
+                        {history.some((h) => h.student_id === s.id && normalizeAcademicYear(h.academic_year) === normalizeAcademicYear(academicYear)) ? (
+                          <StatusPill tone="neutral">Already promoted</StatusPill>
+                        ) : (
+                          <StatusPill tone="success">Not yet promoted</StatusPill>
+                        )}
                       </td>
                     </tr>
                   );
@@ -360,7 +395,7 @@ export default function PromotionPage() {
                   </p>
                   <p className="text-xs text-slate-400 mt-1">
                     {h.academic_year} · {h.promoted_by} ·{" "}
-                    {new Date(h.promoted_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+                    {new Date(h.promoted_at).toLocaleDateString("en-GB", { month: "short", day: "numeric", timeZone: "Asia/Kathmandu" })}
                   </p>
                 </div>
               );

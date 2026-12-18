@@ -10,15 +10,15 @@ import { TRANSITION_LABELS, TRANSITION_STATUSES, computeIemisReport } from "@/li
 import { Alert, Card, DataTable, PageHeader, Skeleton, StatCard } from "@/components/ui";
 import { GraduationCap } from "lucide-react";
 import {
-  CategoryTable, defaultExamTerm, IemisGate, IemisNav, ImportPanel,
-  IssuesList, MissingList, SessionSelect, useIemisData, useIemisSession,
+  CategoryTable, IemisGate, IemisNav, ImportPanel,
+  IssuesList, MissingList, SessionScopeNote, SessionSelect, useIemisData, useIemisSession,
 } from "@/components/iemis/shared";
 
 function Students() {
   const [session, setSession] = useIemisSession();
   const data = useIemisData(session);
   const report = useMemo(
-    () => computeIemisReport(data.dataset(defaultExamTerm(data.examTerms))),
+    () => computeIemisReport(data.dataset()),
     [data]
   );
   if (data.loading) return <Skeleton className="h-96 w-full" />;
@@ -36,6 +36,7 @@ function Students() {
       <IemisNav current="/dashboard/iemis/students" />
       {data.error && <Alert message={data.error} />}
       {data.docsError && <Alert type="warning" message={data.docsError} />}
+      <SessionScopeNote report={report} />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard icon={GraduationCap} label="Total enrolment"
@@ -149,7 +150,7 @@ function Students() {
         <MissingList missing={enrolment.missing} />
       </Card>
 
-      <ImportPanel kind="students" students={data.students} staff={data.staff}
+      <ImportPanel kind="students" students={data.students} staff={data.staff} classes={data.classes}
         onApplied={data.reload} />
     </div>
   );

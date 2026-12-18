@@ -148,6 +148,52 @@
                 }
             ],
             "queryScope": "COLLECTION"
+        },
+        {
+            "collectionGroup": "announcements",
+            "fields": [
+                {
+                    "fieldPath": "audience",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "draft",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "publish_at_ms",
+                    "order": "ASCENDING"
+                }
+            ],
+            "queryScope": "COLLECTION"
+        },
+        {
+            "collectionGroup": "announcements",
+            "fields": [
+                {
+                    "fieldPath": "draft",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "publish_at_ms",
+                    "order": "ASCENDING"
+                }
+            ],
+            "queryScope": "COLLECTION"
+        },
+        {
+            "collectionGroup": "broadcasts",
+            "fields": [
+                {
+                    "fieldPath": "created_by_uid",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "createdAt",
+                    "order": "DESCENDING"
+                }
+            ],
+            "queryScope": "COLLECTION"
         }
     ]
 }

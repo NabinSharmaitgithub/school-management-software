@@ -100,6 +100,17 @@ function decodeValue(v: FsValue | undefined): unknown {
 
 export type FsDoc = { id: string; [key: string]: unknown };
 
+/** Firestore REST failure. Callers must surface this honestly — a store
+ *  error is not "not connected" / "no posts". */
+export class SocialStoreError extends Error {
+  constructor(
+    public status: number,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
 function decodeDoc(doc: { name?: string; fields?: Record<string, FsValue> }): FsDoc {
   const id = (doc.name ?? "").split("/").pop() ?? "";
   const out: FsDoc = { id };
@@ -139,9 +150,23 @@ export class SocialDb {
   }
 
   async get(collection: string, id: string): Promise<FsDoc | null> {
+    const found = await this.getWithUpdateTime(collection, id);
+    return found?.doc ?? null;
+  }
+
+  /** Like get(), plus the document updateTime for preconditioned writes
+   *  (publish claim). Null only on a real 404; other failures throw. */
+  async getWithUpdateTime(
+    collection: string,
+    id: string
+  ): Promise<{ doc: FsDoc; updateTime: string } | null> {
     const res = await this.call(`/${collection}/${encodeURIComponent(id)}`);
-    if (!res?.ok) return null;
-    return decodeDoc((await res.json()) as never);
+    if (!res) throw new SocialStoreError(0, `Firestore read ${collection} failed (network).`);
+    if (res.status === 404) return null;
+    if (!res.ok)
+      throw new SocialStoreError(res.status, `Firestore read ${collection} failed (${res.status}).`);
+    const raw = (await res.json()) as { updateTime?: string };
+    return { doc: decodeDoc(raw as never), updateTime: raw.updateTime ?? "" };
   }
 
   async list(collection: string, max = 500): Promise<FsDoc[]> {
@@ -151,7 +176,13 @@ export class SocialDb {
       const qs = new URLSearchParams({ pageSize: "300" });
       if (pageToken) qs.set("pageToken", pageToken);
       const res = await this.call(`/${collection}?${qs}`);
-      if (!res?.ok) break;
+      if (!res)
+        throw new SocialStoreError(0, `Firestore list ${collection} failed (network).`);
+      if (!res.ok)
+        throw new SocialStoreError(
+          res.status,
+          `Firestore list ${collection} failed (${res.status}).`
+        );
       const data = (await res.json().catch(() => null)) as {
         documents?: never[];
         nextPageToken?: string;
@@ -172,15 +203,30 @@ export class SocialDb {
     if (!res?.ok) throw new Error(`Firestore write ${collection} failed (${res?.status})`);
   }
 
-  /** Patch only the given fields (updateMask). */
-  async patch(collection: string, id: string, data: Record<string, unknown>) {
+  /** Patch only the given fields (updateMask). With preconditionUpdateTime
+   *  the write only lands if the document is unchanged since that read —
+   *  the publish claim. A lost race throws SocialStoreError(412). */
+  async patch(
+    collection: string,
+    id: string,
+    data: Record<string, unknown>,
+    preconditionUpdateTime?: string
+  ) {
     const qs = new URLSearchParams();
     for (const k of Object.keys(data)) qs.append("updateMask.fieldPaths", k);
+    if (preconditionUpdateTime)
+      qs.set("currentDocument.updateTime", preconditionUpdateTime);
     const res = await this.call(`/${collection}/${encodeURIComponent(id)}?${qs}`, {
       method: "PATCH",
       body: JSON.stringify({ fields: encodeFields(data) }),
     });
-    if (!res?.ok) throw new Error(`Firestore patch ${collection} failed (${res?.status})`);
+    if (!res)
+      throw new SocialStoreError(0, `Firestore patch ${collection} failed (network).`);
+    if (!res.ok)
+      throw new SocialStoreError(
+        res.status,
+        `Firestore patch ${collection} failed (${res.status}).`
+      );
   }
 
   async delete(collection: string, id: string): Promise<boolean> {

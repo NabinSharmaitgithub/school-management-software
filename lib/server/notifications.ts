@@ -10,8 +10,12 @@
  */
 import { createSign } from "crypto";
 import {
+  categoryForEventKind,
   channelAllowed,
   dedupeKey,
+  deliveryRetryable,
+  hrefForRole,
+  isPhoneOptedOut,
   maskPhone,
   mergePreferences,
   nepalLocalPhone,
@@ -414,19 +418,7 @@ async function sendPush(
         Authorization: `Bearer ${accessToken}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        message: {
-          token,
-          notification: { title: msg.title, body: msg.body },
-          data: { href: msg.href, category },
-          webpush: {
-            notification: { icon: "/icon-192.png", badge: "/icon-192.png" },
-            ...(appUrl.startsWith("https://")
-              ? { fcm_options: { link: `${appUrl}${msg.href}` } }
-              : {}),
-          },
-        },
-      }),
+      body: JSON.stringify({ message: fcmMessagePayload(token, msg, category, appUrl) }),
       signal: AbortSignal.timeout(15_000),
       cache: "no-store",
     }
@@ -442,14 +434,51 @@ async function sendPush(
   return { ok: false, error: `fcm_${res.status}`, invalidToken: invalid };
 }
 
+/**
+ * Data-only FCM payload (no `notification` block): with a notification
+ * payload the browser/SDK auto-displays AND our service worker's
+ * onBackgroundMessage shows another copy — the classic duplicate. Data-only
+ * means exactly one display path per state: foreground toast via onMessage,
+ * background notification via the service worker.
+ */
+export function fcmMessagePayload(
+  token: string,
+  msg: NotificationMessage,
+  category: NotificationCategory,
+  appUrl = ""
+) {
+  return {
+    token,
+    data: { title: msg.title, body: msg.body, href: msg.href, category },
+    webpush: {
+      headers: { Urgency: "high" },
+      ...(appUrl.startsWith("https://")
+        ? { fcm_options: { link: `${appUrl}${msg.href}` } }
+        : {}),
+    },
+  };
+}
+
 // ---------- dispatch engine ----------
 
 export type NotificationEvent =
-  | { kind: "attendance_absent"; date: string; class_id?: string; student_ids: string[] }
-  | { kind: "fee_invoice"; invoice_ids: string[] }
+  | {
+      kind: "attendance_absent";
+      date: string;
+      class_id?: string;
+      student_ids: string[];
+      /** Distinguishes a genuine repeat (absent→present→absent) from a retry. */
+      occurrence?: string;
+    }
+  | { kind: "fee_invoice"; invoice_ids: string[]; occurrence?: string }
   | { kind: "fee_reminders" }
-  | { kind: "results_published"; student_ids: string[]; exam_term: string }
-  | { kind: "leave_decision"; leave_id: string }
+  | {
+      kind: "results_published";
+      student_ids: string[];
+      exam_term: string;
+      occurrence?: string;
+    }
+  | { kind: "leave_decision"; leave_id: string; occurrence?: string }
   | {
       kind: "broadcast";
       title: string;
@@ -458,7 +487,7 @@ export type NotificationEvent =
       channels?: { push?: boolean; sms?: boolean };
       dedupe_key?: string;
     }
-  | { kind: "test"; channels?: { push?: boolean; sms?: boolean } };
+  | { kind: "test"; channels?: { push?: boolean; sms?: boolean }; phone?: string };
 
 export type DispatchSummary = {
   configured: boolean;
@@ -467,8 +496,19 @@ export type DispatchSummary = {
   push: Record<string, number>;
   sms: Record<string, number>;
   deduped: number;
+  /** Deliveries in a retryable state (failed / not_configured / capped). */
+  retryable?: number;
   note?: string;
 };
+
+export class NotificationDispatchError extends Error {
+  constructor(
+    public status: number,
+    message: string
+  ) {
+    super(message);
+  }
+}
 
 type Job = {
   category: NotificationCategory;
@@ -517,7 +557,7 @@ async function buildJobs(
             schoolName,
           }),
           audience: { student_ids: [studentId] },
-          dedupeBase: `attendance:${studentId}:${event.date}`,
+          dedupeBase: `attendance:${studentId}:${event.date}${event.occurrence ? `:${event.occurrence}` : ""}`,
           channels: { push: true, sms: true },
         });
       }
@@ -537,7 +577,7 @@ async function buildJobs(
             month: str(inv.month) || undefined,
           }),
           audience: { student_ids: [str(inv.student_id)] },
-          dedupeBase: `fee-invoice:${invoiceId}`,
+          dedupeBase: `fee-invoice:${invoiceId}${event.occurrence ? `:${event.occurrence}` : ""}`,
           channels: { push: true, sms: true },
         });
       }
@@ -596,7 +636,7 @@ async function buildJobs(
             examTerm: event.exam_term,
           }),
           audience: { student_ids: [studentId] },
-          dedupeBase: `results:${studentId}:${event.exam_term}`,
+          dedupeBase: `results:${studentId}:${event.exam_term}${event.occurrence ? `:${event.occurrence}` : ""}`,
           channels: { push: true, sms: true },
         });
       }
@@ -614,7 +654,7 @@ async function buildJobs(
             endDate: str(leave.end_date),
           }),
           audience: { staff_ids: [str(leave.staff_id)] },
-          dedupeBase: `leave:${event.leave_id}:${leave.status}`,
+          dedupeBase: `leave:${event.leave_id}:${leave.status}${event.occurrence ? `:${event.occurrence}` : ""}`,
           channels: { push: true, sms: true },
         },
       ];
@@ -637,7 +677,7 @@ async function buildJobs(
         {
           category: "system",
           message: templates.test({ schoolName }),
-          audience: { user_emails: [actor.email] },
+          audience: { user_emails: [actor.email], phones: event.phone ? [event.phone] : undefined },
           // Test sends are intentionally repeatable.
           dedupeBase: `test:${actor.uid}:${Date.now()}`,
           channels: {
@@ -646,6 +686,129 @@ async function buildJobs(
           },
         },
       ];
+  }
+}
+
+// ---------- event validation (shared by dispatch route + outbox) ----------
+
+const occurrence = (e: Record<string, unknown>): string | undefined =>
+  typeof e.occurrence === "string" && e.occurrence.length <= 100
+    ? e.occurrence
+    : undefined;
+
+const strArr = (v: unknown, max = 500): string[] | null =>
+  Array.isArray(v) && v.length <= max && v.every((x) => typeof x === "string" && x.length <= 200)
+    ? (v as string[])
+    : null;
+
+/** Validate an untrusted event payload. Returns null when malformed. */
+export function parseEvent(raw: unknown): NotificationEvent | null {
+  if (!raw || typeof raw !== "object") return null;
+  const e = raw as Record<string, unknown>;
+  switch (e.kind) {
+    case "attendance_absent": {
+      const ids = strArr(e.student_ids, 200);
+      if (!ids || typeof e.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(e.date)) return null;
+      return {
+        kind: "attendance_absent",
+        date: e.date,
+        class_id: typeof e.class_id === "string" ? e.class_id : undefined,
+        student_ids: ids,
+        occurrence: occurrence(e),
+      };
+    }
+    case "fee_invoice": {
+      const ids = strArr(e.invoice_ids);
+      return ids ? { kind: "fee_invoice", invoice_ids: ids, occurrence: occurrence(e) } : null;
+    }
+    case "fee_reminders":
+      return { kind: "fee_reminders" };
+    case "results_published": {
+      const ids = strArr(e.student_ids);
+      if (!ids || typeof e.exam_term !== "string" || !e.exam_term || e.exam_term.length > 100)
+        return null;
+      return { kind: "results_published", student_ids: ids, exam_term: e.exam_term, occurrence: occurrence(e) };
+    }
+    case "leave_decision":
+      return typeof e.leave_id === "string" && e.leave_id.length <= 200
+        ? { kind: "leave_decision", leave_id: e.leave_id, occurrence: occurrence(e) }
+        : null;
+    case "broadcast": {
+      if (
+        typeof e.title !== "string" || !e.title.trim() || e.title.length > 200 ||
+        typeof e.body !== "string" || !e.body.trim() || e.body.length > 2000 ||
+        !e.audience || typeof e.audience !== "object"
+      )
+        return null;
+      const a = e.audience as Record<string, unknown>;
+      const audience = {
+        student_ids: a.student_ids === undefined ? undefined : strArr(a.student_ids) ?? undefined,
+        class_ids: a.class_ids === undefined ? undefined : strArr(a.class_ids, 100) ?? undefined,
+        roles:
+          a.roles === undefined
+            ? undefined
+            : (strArr(a.roles, 10) ?? []).filter((r) =>
+                ["Admin", "Teacher", "Student", "Parent"].includes(r)
+              ),
+        staff_ids: a.staff_ids === undefined ? undefined : strArr(a.staff_ids) ?? undefined,
+      };
+      if (
+        !audience.student_ids?.length && !audience.class_ids?.length &&
+        !audience.roles?.length && !audience.staff_ids?.length
+      )
+        return null;
+      const ch = (e.channels ?? {}) as Record<string, unknown>;
+      return {
+        kind: "broadcast",
+        title: e.title.trim(),
+        body: e.body.trim(),
+        audience,
+        channels: { push: ch.push !== false, sms: ch.sms === true },
+        dedupe_key: typeof e.dedupe_key === "string" ? e.dedupe_key.slice(0, 200) : undefined,
+      };
+    }
+    case "test": {
+      const ch = (e.channels ?? {}) as Record<string, unknown>;
+      const phone =
+        e.phone === undefined ? undefined : normalizeNepalPhone(e.phone) ?? undefined;
+      if (e.phone !== undefined && !phone) return null;
+      return {
+        kind: "test",
+        channels: { push: ch.push !== false, sms: ch.sms === true },
+        phone,
+      };
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * Who may trigger what. Admin: everything. Teacher: attendance, results,
+ * class broadcasts and a test to self. Student/Parent: nothing (they
+ * receive; they never send). Fee/leave triggers are admin-only so a
+ * teacher account can never spend SMS credits on money messages.
+ */
+export function eventAllowedForRole(event: NotificationEvent, role: string | null): boolean {
+  if (role === "Admin") return true;
+  if (role !== "Teacher") return false;
+  switch (event.kind) {
+    case "attendance_absent":
+    case "results_published":
+      return true;
+    case "test":
+      // A test to an entered phone number spends SMS credits on an
+      // arbitrary recipient: admin-only. Teachers test to themselves.
+      return !event.phone;
+    case "broadcast":
+      return Boolean(
+        event.audience.class_ids?.length &&
+          !event.audience.roles?.length &&
+          !event.audience.staff_ids?.length &&
+          !event.audience.student_ids?.length
+      );
+    default:
+      return false;
   }
 }
 
@@ -704,7 +867,32 @@ export async function processNotificationEvent(
     bag[status] = (bag[status] ?? 0) + 1;
   };
 
+  // Claim a delivery row, re-claiming a previous retryable outcome
+  // (failed / not_configured / skipped_*) instead of deduping forever.
+  // Delete-then-createIfAbsent keeps the claim atomic against a
+  // concurrent dispatch: only one creator wins.
+  const claimDelivery = async (
+    deliveryId: string,
+    data: Record<string, unknown>
+  ): Promise<boolean> => {
+    if (await db.createIfAbsent("notification_deliveries", deliveryId, data)) return true;
+    const existing = await db.get("notification_deliveries", deliveryId);
+    if (
+      !existing ||
+      !deliveryRetryable(
+        typeof existing.status === "string" ? existing.status : null,
+        typeof existing.created_at === "string" ? existing.created_at : null
+      )
+    )
+      return false;
+    await db.delete("notification_deliveries", deliveryId);
+    return db.createIfAbsent("notification_deliveries", deliveryId, data);
+  };
+
   for (const job of jobs) {
+    // One SMS per guardian number per job, even when Parent + Student
+    // accounts (and a guardian-only recipient) share that number.
+    const smsPhonesDone = new Set<string>();
     const recipients = resolveRecipients(job.audience, {
       users: users as DirectoryUser[],
       students: students as DirectoryStudent[],
@@ -718,6 +906,10 @@ export async function processNotificationEvent(
         prefsByKey.get((recipient.email ?? "").toLowerCase()) ??
         mergePreferences(null);
       const now = new Date().toISOString();
+      const message = {
+        ...job.message,
+        href: hrefForRole(job.category, recipient.role, job.message.href),
+      };
 
       // In-app inbox (per recipient; deterministic id = dedupe).
       if (recipient.uid || recipient.email || recipient.student_id) {
@@ -725,7 +917,7 @@ export async function processNotificationEvent(
         const created = await db.createIfAbsent("notifications", inboxId, {
           title: job.message.title,
           body: job.message.body,
-          href: job.message.href,
+          href: message.href,
           category: job.category,
           recipient_uid: recipient.uid,
           recipient_email: recipient.email?.toLowerCase(),
@@ -755,7 +947,7 @@ export async function processNotificationEvent(
         else if (!tokens.length) status = recipient.uid ? "skipped_no_token" : "skipped_no_account";
         else if (!serviceAccount()) status = "not_configured";
         else status = "queued";
-        const claimed = await db.createIfAbsent("notification_deliveries", deliveryId, {
+        const claimed = await claimDelivery(deliveryId, {
           category: job.category,
           channel: "push",
           status,
@@ -772,7 +964,7 @@ export async function processNotificationEvent(
         } else if (status === "queued") {
           let anyOk = false;
           for (const t of tokens.slice(0, 5)) {
-            const result = await sendPush(t.token, job.message, job.category);
+            const result = await sendPush(t.token, message, job.category);
             if (result.ok) {
               anyOk = true;
               providerMessageId = result.providerMessageId;
@@ -802,11 +994,13 @@ export async function processNotificationEvent(
         const deliveryId = dedupeKey([job.dedupeBase, recipient.key, "sms"]);
         let status: string;
         if (!channelAllowed(prefs, school, job.category, "sms")) status = "skipped_opt_out";
+        else if (isPhoneOptedOut(phone, school?.sms_opt_out_phones)) status = "skipped_opt_out";
         else if (!phone) status = "skipped_no_phone";
+        else if (smsPhonesDone.has(phone)) status = "skipped_duplicate_phone";
         else if (!smsProvider()?.configured) status = "not_configured";
         else if (smsAttempted >= smsCap) status = "skipped_cap";
         else status = "queued";
-        const claimed = await db.createIfAbsent("notification_deliveries", deliveryId, {
+        const claimed = await claimDelivery(deliveryId, {
           category: job.category,
           channel: "sms",
           status,
@@ -826,6 +1020,7 @@ export async function processNotificationEvent(
           smsAttempted++;
           const result = await sendSms(phone, text);
           status = result.ok ? "sent" : "failed";
+          if (result.ok) smsPhonesDone.add(phone);
           await db.patch("notification_deliveries", deliveryId, {
             status,
             provider: smsProvider()?.name,
@@ -840,13 +1035,32 @@ export async function processNotificationEvent(
       }
     }
   }
+  summary.retryable = [summary.push, summary.sms].reduce(
+    (n, bag) =>
+      n +
+      Object.entries(bag)
+        .filter(([status]) =>
+          ["failed", "not_configured", "skipped_cap"].includes(status)
+        )
+        .reduce((m, [, count]) => m + count, 0),
+    0
+  );
   return summary;
 }
 
-/** Process a client-created outbox doc, then mark it with the outcome. */
+/** Process a client-created outbox doc, then mark it with the outcome.
+ *
+ * The embedded event is untrusted (a client wrote it under rules that only
+ * checked the category label), so it is re-validated here exactly like a
+ * direct dispatch: shape via parseEvent, category bound to event.kind, and
+ * kind+audience checked against BOTH the actor's role and the creator's
+ * provisioned role — a teacher cannot queue a school-wide broadcast for an
+ * admin/cron to dispatch later. Malformed or out-of-scope events are
+ * marked `invalid` instead of 500ing or retrying forever. */
 export async function processOutbox(
   outboxId: string,
-  actor: { uid: string; email: string; role: string | null }
+  actor: { uid: string; email: string; role: string | null },
+  opts: { force?: boolean; viaCron?: boolean } = {}
 ): Promise<DispatchSummary & { outboxStatus: string }> {
   const db = await adminDb();
   if (!db) {
@@ -862,31 +1076,134 @@ export async function processOutbox(
     };
   }
   const outbox = await db.get("notification_outbox", outboxId);
-  if (!outbox) throw new Error("Outbox event not found.");
-  if (outbox.status === "processed") {
+  if (!outbox) throw new NotificationDispatchError(404, "Outbox event not found.");
+  if (outbox.status === "invalid") {
+    throw new NotificationDispatchError(
+      422,
+      typeof outbox.last_error === "string"
+        ? outbox.last_error
+        : "This outbox event is invalid and will not be sent."
+    );
+  }
+  if (outbox.status === "processed" && !(opts.force && actor.role === "Admin")) {
     return {
       configured: true, recipients: 0, inapp: 0, push: {}, sms: {}, deduped: 1,
       outboxStatus: "processed",
     };
   }
-  const event = outbox.event as NotificationEvent;
-  // Only the creator (or an admin) may dispatch an outbox event, and the
-  // embedded event must still be within that role's sending rights.
-  const creator = typeof outbox.created_by_email === "string" ? outbox.created_by_email.toLowerCase() : "";
-  if (actor.role !== "Admin" && creator !== actor.email.toLowerCase()) {
-    throw new Error("You do not have permission to dispatch this notification.");
+
+  const markInvalid = async (message: string) => {
+    await db
+      .patch("notification_outbox", outboxId, {
+        status: "invalid",
+        last_error: message.slice(0, 500),
+        processed_at: new Date().toISOString(),
+      })
+      .catch(() => {});
+    throw new NotificationDispatchError(422, message);
+  };
+
+  const event = parseEvent(outbox.event);
+  if (!event) {
+    return markInvalid("Outbox event is malformed; it will not be sent.");
   }
-  if (actor.role === "Teacher" && !["attendance_absent", "results_published", "broadcast", "test"].includes(event.kind)) {
-    throw new Error("You do not have permission to send this notification.");
+  if (outbox.category !== categoryForEventKind(event.kind)) {
+    return markInvalid(
+      "Outbox category does not match the embedded event; it will not be sent."
+    );
   }
-  if (actor.role !== "Admin" && actor.role !== "Teacher") {
-    throw new Error("You do not have permission to send notifications.");
+
+  const creatorUid =
+    typeof outbox.created_by_uid === "string" ? outbox.created_by_uid : "";
+  const creatorEmail =
+    typeof outbox.created_by_email === "string"
+      ? outbox.created_by_email.toLowerCase()
+      : "";
+  const isCreator =
+    (creatorUid && creatorUid === actor.uid) ||
+    (creatorEmail && creatorEmail === actor.email.toLowerCase());
+  if (actor.role !== "Admin" && !isCreator) {
+    throw new NotificationDispatchError(
+      403,
+      "You do not have permission to dispatch this notification."
+    );
   }
+  if (!eventAllowedForRole(event, actor.role)) {
+    return markInvalid("You do not have permission to send this notification.");
+  }
+
+  // Creator's provisioned role bounds the event even when an admin or the
+  // cron dispatches it later.
+  let creatorRole: string | null = null;
+  const creatorDoc =
+    (creatorUid ? await db.get("users", creatorUid) : null) ??
+    (creatorEmail ? await db.get("users", creatorEmail) : null);
+  if (typeof creatorDoc?.role === "string") creatorRole = creatorDoc.role;
+  if (creatorRole) {
+    if (!eventAllowedForRole(event, creatorRole)) {
+      return markInvalid(
+        "This notification is outside its creator's sending rights; it will not be sent."
+      );
+    }
+  } else if (opts.viaCron || actor.role !== "Admin") {
+    // No provisioned creator record: only a deliberate admin dispatch may
+    // send it; the cron never auto-sends orphaned events.
+    throw new NotificationDispatchError(
+      403,
+      "The creator of this notification is no longer provisioned; an admin must review it before sending."
+    );
+  }
+
   const summary = await processNotificationEvent(event, actor);
+  const outboxStatus = !summary.configured
+    ? "not_configured"
+    : (summary.retryable ?? 0) > 0
+      ? "partial_retryable"
+      : "processed";
   await db.patch("notification_outbox", outboxId, {
-    status: summary.configured ? "processed" : "not_configured",
+    status: outboxStatus,
     processed_at: new Date().toISOString(),
     summary: JSON.stringify(summary).slice(0, 2000),
+    last_error: null,
   });
-  return { ...summary, outboxStatus: summary.configured ? "processed" : "not_configured" };
+  return { ...summary, outboxStatus };
+}
+
+/** Reprocess stranded outbox events (queued / not_configured /
+ *  partial_retryable), oldest first, bounded. Used by the cron so events
+ *  queued before providers were configured are not stranded forever. */
+export async function processStrandedOutbox(limit = 20): Promise<{
+  attempted: number;
+  processed: number;
+  stillRetryable: number;
+  invalid: number;
+  skipped: number;
+}> {
+  const out = { attempted: 0, processed: 0, stillRetryable: 0, invalid: 0, skipped: 0 };
+  const db = await adminDb();
+  if (!db) return out;
+  const docs = (await db.list("notification_outbox", 500))
+    .filter((d) =>
+      ["queued", "not_configured", "partial_retryable"].includes(String(d.status))
+    )
+    .sort((a, b) =>
+      String(a.created_at ?? "").localeCompare(String(b.created_at ?? ""))
+    )
+    .slice(0, limit);
+  for (const doc of docs) {
+    out.attempted++;
+    try {
+      const result = await processOutbox(
+        doc.id,
+        { uid: "cron", email: "", role: "Admin" },
+        { viaCron: true }
+      );
+      if (result.outboxStatus === "processed") out.processed++;
+      else out.stillRetryable++;
+    } catch (e) {
+      if (e instanceof NotificationDispatchError && e.status === 422) out.invalid++;
+      else out.skipped++;
+    }
+  }
+  return out;
 }

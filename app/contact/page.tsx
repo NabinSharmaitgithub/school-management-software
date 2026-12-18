@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { ContactBlock, LegalLink, LegalPage, Section, Ul } from "@/components/legal-page";
-import { LEGAL } from "@/lib/legal";
+import { LEGAL, LEGAL_PLACEHOLDERS_PRESENT } from "@/lib/legal";
 
 export const metadata: Metadata = { title: "Contact & Grievances · Academix" };
 
@@ -11,6 +11,15 @@ export default function ContactPage() {
       current="/contact"
       intro={`How to contact ${LEGAL.schoolName} about the Portal, privacy, fees, accessibility, or a complaint — and what happens next. For emergencies or child-safety concerns, contact the School office or local authorities directly rather than relying on email.`}
     >
+      {LEGAL_PLACEHOLDERS_PRESENT && (
+        <Section title="Contact details not yet published">
+          <p>
+            The school has not yet published its contact details on this page.
+            Please contact the school office directly using the phone number or
+            email address the school gave you when your account was created.
+          </p>
+        </Section>
+      )}
       <Section title="1. Contact details">
         <ContactBlock />
         <p>

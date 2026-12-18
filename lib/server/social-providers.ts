@@ -17,6 +17,7 @@ import {
   PLATFORMS,
   captionForPlatform,
   emptyAnalytics,
+  selectMetaAccount,
   type PlatformId,
   type SocialAnalytics,
   type SocialPost,
@@ -340,6 +341,7 @@ async function exchangeMeta(
   // expire on the same schedule. Best-effort: fall back to the short token.
   let userToken = shortToken;
   let expiresAt = expiresAtFrom(short.body?.expires_in);
+  let longLived = false;
   try {
     const longQs = new URLSearchParams({
       grant_type: "fb_exchange_token",
@@ -351,6 +353,7 @@ async function exchangeMeta(
     if (typeof long.body?.access_token === "string") {
       userToken = long.body.access_token;
       expiresAt = expiresAtFrom(long.body?.expires_in);
+      longLived = true;
     }
   } catch {
     /* keep short-lived token; expiry is recorded and surfaced in the UI */
@@ -371,12 +374,31 @@ async function exchangeMeta(
       "No Facebook Page was returned for this account. Connect with an account that manages the school Page and grant the Page permissions."
     );
 
+  // The stored token is the Page token. Derived from a long-lived user
+  // token it does not expire on the user token's schedule, so recording
+  // the user expiry would falsely mark it expired. Only when we fell back
+  // to the short-lived token do we record an expiry.
+  const pageTokenExpiresAt = longLived ? undefined : expiresAt;
+
   if (platform === "facebook") {
-    const wanted = env("META_FACEBOOK_PAGE_ID");
-    const page = pages.find((p) => String(p.id) === wanted) ?? pages[0];
+    let page: Record<string, unknown>;
+    try {
+      page = selectMetaAccount(
+        pages.map((pg) => ({
+          id: String(pg.id),
+          name: typeof pg.name === "string" ? pg.name : undefined,
+          raw: pg,
+        })),
+        env("META_FACEBOOK_PAGE_ID") || undefined,
+        "META_FACEBOOK_PAGE_ID",
+        "Facebook Page"
+      ).raw;
+    } catch (e) {
+      throw new ProviderError("provider_error", (e as Error).message);
+    }
     return {
       accessToken: String(page.access_token ?? ""),
-      expiresAt,
+      expiresAt: pageTokenExpiresAt,
       scopes: SCOPES.facebook,
       externalId: String(page.id),
       displayName: String(page.name ?? "Facebook Page"),
@@ -384,24 +406,41 @@ async function exchangeMeta(
     };
   }
 
-  const wantedIg = env("META_INSTAGRAM_ACCOUNT_ID");
   const withIg = pages.filter(
     (p) => (p.instagram_business_account as Record<string, unknown> | undefined)?.id
   );
-  const page =
-    withIg.find(
-      (p) =>
-        String((p.instagram_business_account as Record<string, unknown>).id) === wantedIg
-    ) ?? withIg[0];
-  if (!page)
+  if (withIg.length === 0)
     throw new ProviderError(
       "provider_error",
       "No Instagram professional account is linked to a Page this account manages. Link the school Instagram account to the Facebook Page first (Meta Business Settings)."
     );
+  let page: Record<string, unknown>;
+  try {
+    page = selectMetaAccount(
+      withIg.map((pg) => {
+        const ig = pg.instagram_business_account as Record<string, unknown>;
+        return {
+          id: String(ig.id),
+          name:
+            typeof ig.username === "string"
+              ? `@${ig.username}`
+              : typeof ig.name === "string"
+                ? ig.name
+                : undefined,
+          raw: pg,
+        };
+      }),
+      env("META_INSTAGRAM_ACCOUNT_ID") || undefined,
+      "META_INSTAGRAM_ACCOUNT_ID",
+      "Instagram account"
+    ).raw;
+  } catch (e) {
+    throw new ProviderError("provider_error", (e as Error).message);
+  }
   const ig = page.instagram_business_account as Record<string, unknown>;
   return {
     accessToken: String(page.access_token ?? ""),
-    expiresAt,
+    expiresAt: pageTokenExpiresAt,
     scopes: SCOPES.instagram,
     externalId: String(ig.id),
     displayName: String(ig.name ?? ig.username ?? "Instagram"),
@@ -1276,20 +1315,38 @@ export async function publishToPlatform(
     };
   }
   try {
+    let outcome: PublishOutcome;
     switch (platform) {
       case "facebook":
-        return await publishFacebook(account, post);
+        outcome = await publishFacebook(account, post);
+        break;
       case "instagram":
-        return await publishInstagram(account, post);
+        outcome = await publishInstagram(account, post);
+        break;
       case "tiktok":
-        return await publishTikTok(account, post);
+        outcome = await publishTikTok(account, post);
+        break;
       case "youtube":
-        return await publishYouTube(account, post);
+        outcome = await publishYouTube(account, post);
+        break;
       case "x":
-        return await publishX(account, post);
+        outcome = await publishX(account, post);
+        break;
       case "linkedin":
-        return await publishLinkedIn(account, post);
+        outcome = await publishLinkedIn(account, post);
+        break;
     }
+    // A provider "success" without an external post id is unverifiable:
+    // report it as failed/unknown, never as published. The post may still
+    // exist on the platform, so warn before a retry duplicates it.
+    if (outcome.ok && !outcome.externalPostId?.trim()) {
+      return {
+        ok: false,
+        errorCode: "provider_error",
+        error: `${PLATFORMS[platform].label} reported success but returned no post id, so the post could not be verified. Check the account before retrying — retrying may duplicate it.`,
+      };
+    }
+    return outcome;
   } catch (e) {
     if (e instanceof ProviderError)
       return { ok: false, errorCode: e.code, error: e.message };

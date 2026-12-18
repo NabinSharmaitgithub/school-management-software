@@ -27,10 +27,18 @@ export async function GET(req: NextRequest) {
   const auth = await requireSocialCaller(req, "social-accounts", ["Admin", "Teacher"]);
   if ("response" in auth) return auth.response;
   const db = await socialDb();
-  return jsonOk({
-    module: socialModuleStatus(),
-    accounts: await listAccountStatus(db),
-  });
+  try {
+    return jsonOk({
+      module: socialModuleStatus(),
+      accounts: await listAccountStatus(db),
+    });
+  } catch (e) {
+    // Store failure must not masquerade as "not connected".
+    return jsonError(
+      e instanceof Error ? e.message : "Could not load social accounts.",
+      502
+    );
+  }
 }
 
 /**

@@ -11,23 +11,23 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
 import {
-  doc, getDoc, setDoc, writeBatch,
+  deleteField, doc, getDoc, setDoc, writeBatch,
 } from "firebase/firestore";
 import { Download, ShieldAlert, Upload } from "lucide-react";
 import {
   getUserByEmail, listAttendance, listClasses, listMarks, listStaff,
-  listStudents, stripUndefined,
+  listStudents,
 } from "@/lib/data";
 import type { Class, Mark, Staff, Student } from "@/lib/data";
 import { auth, db } from "@/lib/firebase";
 import {
-  currentBsYear, exportTableToCsv, importTemplateCsv, parseIemisImportCsv,
-  sessionOptions,
+  currentBsYear, defaultExamTerm, exportTableToCsv, importTemplateCsv,
+  parseIemisImportCsv, resolveImportMatches, sessionOptions, withClearedFields,
 } from "@/lib/iemis";
 import type {
   CategoryRow, ExportTable, IemisCommittees, IemisDataset,
-  IemisInfrastructure, IemisSchoolProfile, ImportKind, ImportResult,
-  MissingField, SubmissionState, ValidationIssue,
+  IemisInfrastructure, IemisReport, IemisSchoolProfile, ImportKind,
+  ImportResult, MissingField, SubmissionState, ValidationIssue,
 } from "@/lib/iemis";
 import {
   Alert, Button, Card, DataTable, FormField, Select, Skeleton, StatusPill,
@@ -152,6 +152,7 @@ export type IemisData = {
   committees: IemisCommittees | null;
   submissions: Record<"flash1" | "flash2", SubmissionState | null>;
   examTerms: string[];
+  /** examTerm: undefined = auto final term, "" = all terms. */
   dataset: (examTerm?: string) => IemisDataset;
   reload: () => void;
 };
@@ -162,14 +163,21 @@ async function readDoc<T>(collection: string, id: string): Promise<T | null> {
   return snap.exists() ? (snap.data() as T) : null;
 }
 
-/** Merge-write one IEMIS document, stamped with who/when. Throws on failure. */
+/**
+ * Merge-write one IEMIS document, stamped with who/when. Throws on failure.
+ * Cleared form fields (undefined/null) become deleteField() so they actually
+ * clear in Firestore instead of resurrecting the old value on reload.
+ */
 export async function saveIemisDoc(
   collection: string, id: string, data: object, email: string
 ): Promise<void> {
   if (!db) throw new Error("Firebase is not configured in this browser.");
   await setDoc(
     doc(db, collection, id),
-    stripUndefined({ ...data, updatedAt: new Date().toISOString(), updatedBy: email }),
+    withClearedFields(
+      { ...data, updatedAt: new Date().toISOString(), updatedBy: email },
+      deleteField()
+    ),
     { merge: true }
   );
 }
@@ -266,10 +274,8 @@ export function useIemisData(session: string): IemisData {
   };
 }
 
-/** Default final-exam term: one containing "final", else the last term. */
-export function defaultExamTerm(terms: string[]): string | undefined {
-  return terms.find((t) => /final/i.test(t)) ?? terms[terms.length - 1];
-}
+/** Default final-exam term (shared with lib/iemis computeIemisReport). */
+export { defaultExamTerm };
 
 /* ------------------------------------------------------------------ chrome */
 
@@ -303,6 +309,12 @@ export function IemisNav({ current }: { current: string }) {
       ))}
     </nav>
   );
+}
+
+/** Honest labelling when a non-current session shows the current snapshot. */
+export function SessionScopeNote({ report }: { report: IemisReport }) {
+  if (!report.sessionNote) return null;
+  return <Alert type="warning" message={report.sessionNote} />;
 }
 
 export function CompletenessBar({
@@ -435,19 +447,29 @@ export function downloadTable(table: ExportTable) {
   downloadText(table.filename, exportTableToCsv(table));
 }
 
+/** Sequential downloads (browsers may ask permission for multiple files). */
+export function downloadTables(tables: ExportTable[]) {
+  tables.forEach((t, i) => window.setTimeout(() => downloadTable(t), i * 250));
+}
+
 /* ------------------------------------------------------------------ import */
 
 /**
  * Bulk import of IEMIS-only fields: paste or upload CSV, preview validated
- * updates + line errors, apply only on explicit confirmation. Matching:
- * students by admission_number / roll_number / id, staff by email / id.
+ * updates + line errors + match/ambiguity checks, apply only on explicit
+ * confirmation. Matching must be unique: students by admission_number (or
+ * roll_number + class_name/section, or id), staff by unique email / id.
+ * Ambiguous or unmatched rows block applying. Editing the CSV (or the
+ * underlying records changing) invalidates a stale preview. Blank cells
+ * leave values unchanged; "-" explicitly clears a field.
  */
 export function ImportPanel({
-  kind, students, staff, onApplied,
+  kind, students, staff, classes, onApplied,
 }: {
   kind: ImportKind;
   students: Student[];
   staff: Staff[];
+  classes: Class[];
   onApplied: () => void;
 }) {
   const [text, setText] = useState("");
@@ -455,53 +477,50 @@ export function ImportPanel({
   const [applying, setApplying] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
-  const matchId = useCallback((key: string): string | null => {
-    const k = key.trim().toLowerCase();
-    if (kind === "students") {
-      const hit = students.find((s) =>
-        s.id.toLowerCase() === k
-        || (s.admission_number ?? "").toLowerCase() === k
-        || (s.roll_number ?? "").toLowerCase() === k);
-      return hit?.id ?? null;
-    }
-    const hit = staff.find((s) =>
-      s.id.toLowerCase() === k || (s.email ?? "").toLowerCase() === k);
-    return hit?.id ?? null;
-  }, [kind, students, staff]);
+  const matches = useMemo(
+    () => (result
+      ? resolveImportMatches(result.updates, kind, students, staff, classes)
+      : []),
+    [result, kind, students, staff, classes]
+  );
+  const matchErrors = matches.filter((m) => m.error);
+
+  const invalidate = useCallback(() => {
+    setResult(null);
+    setMessage(null);
+  }, []);
+  // If records change under a preview, matches recompute live above, so
+  // ambiguity/unmatched state can never go stale.
 
   const preview = () => {
     setMessage(null);
     setResult(parseIemisImportCsv(text, kind));
   };
 
+  const canApply = Boolean(result && result.updates.length > 0
+    && result.errors.length === 0 && matchErrors.length === 0);
+
   const apply = async () => {
-    if (!result || !db) return;
+    if (!result || !canApply || !db) return;
     setApplying(true);
     setMessage(null);
     try {
       const collection = kind === "students" ? "students" : "staff";
-      const unmatched: string[] = [];
       let applied = 0;
       // Firestore batches cap at 500 writes; chunk at 400.
-      for (let i = 0; i < result.updates.length; i += 400) {
+      for (let i = 0; i < matches.length; i += 400) {
         const batch = writeBatch(db);
-        for (const u of result.updates.slice(i, i + 400)) {
-          const id = matchId(u.key);
-          if (!id) {
-            unmatched.push(u.key);
-            continue;
-          }
-          batch.update(doc(db, collection, id), stripUndefined(u.fields));
+        for (const m of matches.slice(i, i + 400)) {
+          if (!m.id) continue; // canApply already excludes these
+          batch.update(
+            doc(db, collection, m.id),
+            withClearedFields(m.update.fields, deleteField())
+          );
           applied += 1;
         }
         await batch.commit();
       }
-      setMessage(
-        `Applied ${applied} record update(s).`
-        + (unmatched.length
-          ? ` No matching record for: ${unmatched.join(", ")}.`
-          : "")
-      );
+      setMessage(`Applied ${applied} record update(s).`);
       setResult(null);
       setText("");
       onApplied();
@@ -513,10 +532,6 @@ export function ImportPanel({
       setApplying(false);
     }
   };
-
-  const unmatchedCount = result
-    ? result.updates.filter((u) => !matchId(u.key)).length
-    : 0;
 
   return (
     <Card className="space-y-4 p-5">
@@ -533,15 +548,17 @@ export function ImportPanel({
       </div>
       <p className="text-sm text-muted">
         {kind === "students"
-          ? "Key column: admission_number (or roll_number / id). Columns: gender, dob, iemis_ethnicity, iemis_disability, iemis_scholarship, iemis_mother_tongue, iemis_status, iemis_new_admission. Blank cells leave values unchanged."
-          : "Key column: email (or id). Columns: iemis_gender, iemis_employment_type, iemis_qualification, iemis_training, iemis_ethnicity, iemis_teaching_level, iemis_subject, iemis_experience_years. Blank cells leave values unchanged."}
+          ? "Key column: admission_number (unique; or roll_number + class_name + section, or id). Columns: gender, dob, iemis_ethnicity, iemis_disability, iemis_scholarship, iemis_mother_tongue, iemis_status, iemis_new_admission."
+          : "Key column: email (must be unique; or id). Columns: iemis_gender, iemis_employment_type, iemis_qualification, iemis_training, iemis_ethnicity, iemis_teaching_level, iemis_subject, iemis_experience_years."}
+        {" "}Blank cells leave values unchanged; enter <code>-</code> to clear a field.
+        Ambiguous or unmatched rows are rejected, never matched to the first record.
       </p>
       <FormField label="Paste CSV" htmlFor={`iemis-import-${kind}`}>
         <Textarea
           id={`iemis-import-${kind}`}
           rows={6}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => { setText(e.target.value); invalidate(); }}
           placeholder={importTemplateCsv(kind).split("\r\n")[0]}
         />
       </FormField>
@@ -553,7 +570,10 @@ export function ImportPanel({
             aria-label={`Choose ${kind} import CSV file`}
             onChange={async (e) => {
               const file = e.target.files?.[0];
-              if (file) setText(await file.text());
+              if (file) {
+                setText(await file.text());
+                invalidate();
+              }
               e.target.value = "";
             }}
           />
@@ -561,7 +581,7 @@ export function ImportPanel({
         <Button variant="ghost" onClick={preview} disabled={!text.trim()}>
           Preview &amp; validate
         </Button>
-        {result && result.updates.length > 0 && result.errors.length === 0 && (
+        {canApply && result && (
           <Button onClick={apply} loading={applying}>
             Apply {result.updates.length} update(s)
           </Button>
@@ -572,14 +592,20 @@ export function ImportPanel({
         <div className="space-y-2 text-sm" aria-live="polite">
           <p className="text-on-surface-v2">
             <strong>{result.updates.length}</strong> valid row(s)
-            {unmatchedCount > 0 && <>, <strong>{unmatchedCount}</strong> with no matching record</>}
+            {matchErrors.length > 0 && <>, <strong>{matchErrors.length}</strong> unmatched/ambiguous</>}
             , <strong>{result.errors.length}</strong> error(s),{" "}
             <strong>{result.warnings.length}</strong> warning(s).
-            {result.errors.length > 0 && " Fix errors before applying."}
+            {(result.errors.length > 0 || matchErrors.length > 0)
+              && " Fix errors before applying."}
           </p>
           {result.errors.map((e, i) => (
             <p key={`e${i}`} className="text-rose-700 dark:text-rose-300">
               Line {e.line}: {e.message}
+            </p>
+          ))}
+          {matchErrors.map((m) => (
+            <p key={`m${m.update.line}`} className="text-rose-700 dark:text-rose-300">
+              Line {m.update.line}: {m.error}
             </p>
           ))}
           {result.warnings.map((w, i) => (
@@ -587,7 +613,7 @@ export function ImportPanel({
               Line {w.line}: {w.message}
             </p>
           ))}
-          {result.updates.length > 0 && (
+          {matches.length > 0 && (
             <DataTable
               caption="Import preview"
               columns={[
@@ -596,16 +622,18 @@ export function ImportPanel({
                 { key: "fields", header: "Fields to set" },
                 { key: "match", header: "Match" },
               ]}
-              rows={result.updates.slice(0, 25).map((u) => ({
-                key: String(u.line),
+              rows={matches.slice(0, 25).map((m) => ({
+                key: String(m.update.line),
                 cells: {
-                  line: u.line,
-                  key: u.key,
-                  fields: Object.entries(u.fields)
-                    .map(([k, v]) => `${k}=${String(v)}`).join(", "),
-                  match: matchId(u.key)
+                  line: m.update.line,
+                  key: m.update.className
+                    ? `${m.update.key} (${m.update.className}${m.update.section ? ` ${m.update.section}` : ""})`
+                    : m.update.key,
+                  fields: Object.entries(m.update.fields)
+                    .map(([k, v]) => `${k}=${v === null ? "(clear)" : String(v)}`).join(", "),
+                  match: m.id
                     ? <StatusPill tone="success">matched</StatusPill>
-                    : <StatusPill tone="error">no record</StatusPill>,
+                    : <StatusPill tone="error">rejected</StatusPill>,
                 },
               }))}
             />

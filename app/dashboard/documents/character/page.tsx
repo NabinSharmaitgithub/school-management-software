@@ -3,20 +3,11 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { getStudent, listClasses, getSchoolSettings } from "@/lib/data";
+import { getStudent, listClasses, getSchoolSettings, attendanceSince } from "@/lib/data";
+import { attendancePct, todayLocal } from "@/lib/utils";
 import type { Student, Class, SchoolSettings } from "@/lib/data";
 import { ArrowLeft, Printer } from "lucide-react";
-import { Button, Alert, Skeleton } from "@/components/ui";
-
-function initials(name: string): string {
-  return name
-    .split(/\s+/)
-    .map((w) => w[0])
-    .filter(Boolean)
-    .slice(0, 2)
-    .join("")
-    .toUpperCase();
-}
+import { Button, Alert, Select, Skeleton } from "@/components/ui";
 
 function formatDate(iso: string) {
   const d = new Date(iso + "T00:00:00");
@@ -34,6 +25,9 @@ export default function CharacterCertificatePage() {
   const [settings, setSettings] = useState<SchoolSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [conduct, setConduct] = useState("");
+  const [attendance, setAttendance] = useState<{ present: number; late: number; total: number } | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -47,6 +41,21 @@ export default function CharacterCertificatePage() {
           listClasses(),
           getSchoolSettings(),
         ]);
+        // Attendance from records (current academic year, April start);
+        // omitted from the certificate when there are no records.
+        try {
+          const now = todayLocal();
+          const y = Number(now.slice(0, 4));
+          const apr = `${Number(now.slice(5, 7)) >= 4 ? y : y - 1}-04-01`;
+          const recs = (await attendanceSince(apr)).filter((r) => r.student_id === id);
+          if (!cancelled && recs.length > 0) {
+            setAttendance({
+              present: recs.filter((r) => r.status === "present").length,
+              late: recs.filter((r) => r.status === "late").length,
+              total: recs.length,
+            });
+          }
+        } catch { /* attendance line is optional; certificate stays neutral */ }
         if (cancelled) return;
         setStudent(s);
         setClasses(c);
@@ -61,7 +70,7 @@ export default function CharacterCertificatePage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadKey]);
 
   const classOf = classes.find((c) => c.id === student?.class_id);
   const className = classOf ? `${classOf.name} ${classOf.section}` : "";
@@ -76,8 +85,24 @@ export default function CharacterCertificatePage() {
   }
 
   if (error || !student) {
-    return <Alert message={error || "Student not found."} type="error" />;
+    return (
+      <div className="space-y-3">
+        <Alert message={error || "Student not found."} type="error" />
+        <div className="flex gap-2">
+          <Button variant="ghost" onClick={() => { setLoading(true); setReloadKey((k) => k + 1); }}>Retry</Button>
+          <Link href="/dashboard/documents"><Button variant="ghost">Back to Documents</Button></Link>
+        </div>
+      </div>
+    );
   }
+
+  const missing = [
+    !student.name?.trim() && "student name",
+    !student.roll_number?.trim() && "roll number",
+    !className && "class",
+    !settings?.school_name?.trim() && "school name (Settings)",
+  ].filter(Boolean) as string[];
+  const pct = attendance ? attendancePct(attendance.present, attendance.late, attendance.total) : null;
 
   return (
     <div className="space-y-6">
@@ -95,29 +120,38 @@ export default function CharacterCertificatePage() {
             Character and conduct certificate for {student.name}
           </p>
         </div>
-        <div className="flex gap-2">
-          <Button variant="primary" onClick={() => window.print()}>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="text-xs text-muted">
+            Conduct (issuer-selected)
+            <Select value={conduct} onChange={(e) => setConduct(e.target.value)} aria-label="Conduct wording">
+              <option value="">Not stated</option>
+              <option value="excellent">Excellent</option>
+              <option value="good">Good</option>
+              <option value="satisfactory">Satisfactory</option>
+            </Select>
+          </label>
+          <Button variant="primary" onClick={() => window.print()} disabled={missing.length > 0}
+            title={missing.length > 0 ? `Missing: ${missing.join(", ")}` : undefined}>
             <Printer className="h-4 w-4" aria-hidden="true" />
             Print Character Certificate
           </Button>
         </div>
       </header>
 
+      {missing.length > 0 && (
+        <Alert message={`Cannot print yet — missing: ${missing.join(", ")}. Fix the student record or Settings first.`} type="error" />
+      )}
       <div className="relative mx-auto max-w-3xl">
 
         <div className="char-doc print-doc relative overflow-hidden rounded-lg border-2 border-slate-900 p-8 shadow-lg sm:p-12">
           <div className="flex items-center justify-between mb-8">
             <div className="flex items-center gap-4">
-              {settings?.logo_url ? (
+              {settings?.logo_url && (
                 <img
                   src={settings.logo_url}
                   alt={`${settings?.school_name} logo`}
                   className="w-[80px] h-[80px] rounded-full object-cover border border-slate-200"
                 />
-              ) : (
-                <div className="w-[80px] h-[80px] rounded-full bg-teal-700 text-white flex items-center justify-center font-bold text-3xl">
-                  {initials(settings?.school_name ?? "S")}
-                </div>
               )}
               <div>
                 <h1 className="text-2xl font-black text-slate-900 uppercase tracking-wider">
@@ -133,7 +167,7 @@ export default function CharacterCertificatePage() {
                   Ref: CC/{student.roll_number}
                 </div>
                 <div className="text-xs text-slate-500">
-                  Date: {formatDate(new Date().toISOString().slice(0, 10))}
+                  Date: {formatDate(todayLocal())}
                 </div>
               </div>
             </div>
@@ -144,16 +178,23 @@ export default function CharacterCertificatePage() {
               To Whom It May Concern,
             </p>
             <p className="text-lg text-slate-800 leading-relaxed mt-4">
-              This is to certify that <span className="font-bold">{student.name}</span>, Roll No.
-              <span className="font-bold">{student.roll_number}</span>, Admission No.
-              <span className="font-bold">{student.admission_number || "—"}</span>, was a student of this school in
+              This is to certify that <span className="font-bold">{student.name}</span>, Roll No.{" "}
+              <span className="font-bold">{student.roll_number}</span>, Admission No.{" "}
+              <span className="font-bold">{student.admission_number || "—"}</span>, was a student of this school in{" "}
               <span className="font-bold">{className}</span>.
             </p>
-            <p className="text-lg text-slate-800 leading-relaxed mt-4">
-              During the period of association with this institution, the student&rsquo;s conduct and character have
-              been <span className="font-bold text-emerald-600">good</span>. The student has been regular in
-              attendance and has shown sincerity and dedication towards academics and co-curricular activities.
-            </p>
+            {conduct && (
+              <p className="text-lg text-slate-800 leading-relaxed mt-4">
+                During the period of association with this institution, the student&rsquo;s conduct and character have
+                been <span className="font-bold text-emerald-600">{conduct}</span>, as assessed by the issuing authority.
+              </p>
+            )}
+            {attendance && pct !== null && (
+              <p className="text-lg text-slate-800 leading-relaxed mt-4">
+                Attendance recorded this academic year: present or late on {attendance.present + attendance.late} of{" "}
+                {attendance.total} marked days ({pct}%).
+              </p>
+            )}
             <p className="text-lg text-slate-800 leading-relaxed mt-4">
               We wish the student every success in future endeavors.
             </p>
@@ -168,7 +209,7 @@ export default function CharacterCertificatePage() {
             <div className="text-right">
               <p className="text-xs text-slate-500">Date of Issue</p>
               <div className="h-1 w-32 border-t border-slate-900 mt-2"></div>
-              <p className="text-xs text-slate-500 mt-1">{formatDate(new Date().toISOString().slice(0, 10))}</p>
+              <p className="text-xs text-slate-500 mt-1">{formatDate(todayLocal())}</p>
             </div>
           </div>
 
@@ -182,7 +223,8 @@ export default function CharacterCertificatePage() {
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             Back
           </Button>
-          <Button variant="primary" onClick={() => window.print()}>
+          <Button variant="primary" onClick={() => window.print()} disabled={missing.length > 0}
+            title={missing.length > 0 ? `Missing: ${missing.join(", ")}` : undefined}>
             <Printer className="h-4 w-4" aria-hidden="true" />
             Print Character Certificate
           </Button>

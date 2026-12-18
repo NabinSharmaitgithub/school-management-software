@@ -13,11 +13,14 @@ import {
   listClasses,
   uploadStudentPhoto,
 } from "@/lib/data";
-import { Field, Button, Card, Input, Modal, PhotoUpload, Select, StatusPill, Alert } from "@/components/ui";
+import { Field, Button, Card, Input, Modal, PhotoUpload, Select, Skeleton, StatusPill, Alert } from "@/components/ui";
+import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 
 export default function StudentProfilePage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
+  const scope = useTeacherScope();
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "not_found" | "error">("loading");
   const [student, setStudent] = useState<Awaited<ReturnType<typeof getStudent>> | null>(null);
   const [classes, setClasses] = useState<Awaited<ReturnType<typeof listClasses>>>([]);
   const [className, setClassName] = useState("");
@@ -25,6 +28,7 @@ export default function StudentProfilePage() {
   const [confirm, setConfirm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
   const [form, setForm] = useState({
     name: "",
     roll_number: "",
@@ -43,7 +47,13 @@ export default function StudentProfilePage() {
 
   useEffect(() => {
     (async () => {
+      try {
       const [s, c, names] = await Promise.all([getStudent(id!), listClasses(), classNames()]);
+      if (!s) {
+        setLoadState("not_found");
+        setClasses(c);
+        return;
+      }
       if (s) {
         setStudent(s);
         setForm({
@@ -62,10 +72,15 @@ export default function StudentProfilePage() {
           photo_url: s.photo_url ?? "",
         });
         setClassName(names[s.class_id] ?? s.class_id);
+        setLoadState("ready");
       }
       setClasses(c);
+      } catch (e) {
+        setError((e as Error).message);
+        setLoadState("error");
+      }
     })();
-  }, [id]);
+  }, [id, reloadKey]);
 
   function set<K extends keyof typeof form>(key: K, value: string) {
     setForm((f) => ({ ...f, [key]: value }));
@@ -102,12 +117,34 @@ export default function StudentProfilePage() {
   }
 
   if (!student) {
+    if (loadState === "loading") {
+      return (
+        <div className="space-y-3" role="status" aria-label="Loading student">
+          <Skeleton className="h-16 w-full" />
+          <Skeleton className="h-96 w-full" />
+        </div>
+      );
+    }
     return (
       <Card className="p-8 text-center text-sm text-slate-500">
-        Loading student…
+        <p>
+          {loadState === "not_found"
+            ? "Student not found. They may have been deleted, or the link is wrong."
+            : `Could not load this student. ${error}`}
+        </p>
+        <div className="mt-4 flex justify-center gap-2">
+          {loadState === "error" && <Button variant="ghost" onClick={() => { setLoadState("loading"); setReloadKey((k) => k + 1); }}>Retry</Button>}
+          <Link href="/dashboard/students"><Button variant="ghost">Back to Students</Button></Link>
+        </div>
       </Card>
     );
   }
+
+  // Editing/archiving: admin, or the class teacher of this student's
+  // class (mirrors firestore.rules). Other teachers get a read-only view.
+  const canEdit =
+    scope.ready &&
+    (scope.isAdmin || scope.classIds.includes(student.class_id));
 
   return (
     <div className="max-w-3xl space-y-6">
@@ -140,18 +177,18 @@ export default function StudentProfilePage() {
           </div>
         </div>
         <div className="flex gap-2">
-          {!editing && (
+          {!editing && canEdit && (
             <Button variant="ghost" onClick={() => setEditing(true)}>
               <Icon name="edit" className="h-5 w-5" />
               Edit
             </Button>
           )}
-          {!student.archived && (
+          {!student.archived && canEdit && (
             <Button variant="ghost" onClick={() => setConfirm(true)}>
               <Icon name="archive" className="h-5 w-5" />
             </Button>
           )}
-          {student.archived && (
+          {student.archived && canEdit && (
             <Button variant="ghost" onClick={() => setConfirm(true)}>
               <Icon name="restore" className="h-5 w-5" />
             </Button>

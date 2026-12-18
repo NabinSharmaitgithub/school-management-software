@@ -5,11 +5,11 @@
  * summary, finance/grants form (saved on the Flash II submission doc), and
  * marking manual portal entry as done. No portal automation, no passwords.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Download, Printer } from "lucide-react";
 import {
-  buildExportTables, computeIemisReport, FLASH_LABELS, printableSummary,
-  summarizeFinance,
+  buildExportTables, computeIemisReport, exportTablesForFlash, FLASH_LABELS,
+  isValidBsDate, printableSummary, summarizeFinance,
 } from "@/lib/iemis";
 import type { FlashKind, IemisFinance } from "@/lib/iemis";
 import {
@@ -17,8 +17,9 @@ import {
   Skeleton, StatusPill,
 } from "@/components/ui";
 import {
-  defaultExamTerm, downloadTable, IEMIS_COLLECTIONS, IemisGate, IemisNav,
-  numOrUndef, saveIemisDoc, SessionSelect, useIemisData, useIemisSession,
+  defaultExamTerm, downloadTable, downloadTables, IEMIS_COLLECTIONS,
+  IemisGate, IemisNav, numOrUndef, saveIemisDoc, SessionScopeNote,
+  SessionSelect, useIemisData, useIemisSession,
 } from "@/components/iemis/shared";
 
 const FINANCE_FIELDS: [string, string][] = [
@@ -52,37 +53,30 @@ function financeValue(f: IemisFinance | null | undefined, path: string): string 
 function ExportPage({ email }: { email: string }) {
   const [session, setSession] = useIemisSession();
   const data = useIemisData(session);
+  // "" = auto (final term, same default as overview/dashboard card);
+  // "__all__" = all terms; otherwise a specific term.
   const [examTerm, setExamTerm] = useState<string>("");
   const [finance, setFinance] = useState<Record<string, string>>({});
-  const [auditDone, setAuditDone] = useState(false);
+  const [auditDone, setAuditDone] = useState(""); // "" | "yes" | "no"
   const [auditDateBs, setAuditDateBs] = useState("");
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Sync the finance form from Firestore once per session; reloads (e.g.
+  // after marking portal entry) must not wipe unsaved finance edits.
+  const syncedSession = useRef<string | null>(null);
   useEffect(() => {
-    if (!examTerm && data.examTerms.length) {
-      setExamTerm(defaultExamTerm(data.examTerms) ?? "");
-    }
-  }, [data.examTerms, examTerm]);
-
-  useEffect(() => {
-    if (data.loading) return;
+    if (data.loading || syncedSession.current === session) return;
+    syncedSession.current = session;
     const f = data.submissions.flash2?.finance;
     const values: Record<string, string> = {};
     for (const [path] of FINANCE_FIELDS) values[path] = financeValue(f, path);
     setFinance(values);
-    setAuditDone(Boolean(f?.auditDone));
+    setAuditDone(f?.auditDone === undefined ? "" : f.auditDone ? "yes" : "no");
     setAuditDateBs(f?.auditDateBs ?? "");
-    // Sync once per load/session.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data.loading, session]);
-
-  const dataset = useMemo(
-    () => data.dataset(examTerm || undefined), [data, examTerm]);
-  const report = useMemo(() => computeIemisReport(dataset), [dataset]);
-  const tables = useMemo(() => buildExportTables(dataset, report), [dataset, report]);
-  const summary = useMemo(() => printableSummary(dataset, report), [dataset, report]);
 
   const draftFinance = useMemo<IemisFinance>(() => {
     const f: IemisFinance = { session, grants: {}, income: {}, expenditure: {} };
@@ -95,13 +89,45 @@ function ExportPage({ email }: { email: string }) {
         f.openingBalance = value;
       }
     }
-    f.auditDone = auditDone;
-    f.auditDateBs = auditDateBs || undefined;
+    f.auditDone = auditDone === "" ? undefined : auditDone === "yes";
+    f.auditDateBs = auditDateBs.trim() || undefined;
     return f;
   }, [finance, auditDone, auditDateBs, session]);
   const financeSummary = summarizeFinance(draftFinance);
+  const financeDirty = useMemo(() => {
+    const saved = data.submissions.flash2?.finance;
+    return FINANCE_FIELDS.some(
+      ([path]) => (finance[path] ?? "") !== financeValue(saved, path))
+      || auditDone !== (saved?.auditDone === undefined ? "" : saved.auditDone ? "yes" : "no")
+      || auditDateBs.trim() !== (saved?.auditDateBs ?? "");
+  }, [finance, auditDone, auditDateBs, data.submissions.flash2]);
+
+  // Exports/summary always reflect the CURRENT edited finance draft, never
+  // a stale saved copy; unsaved state is labelled in the UI below.
+  const dataset = useMemo(() => ({
+    ...data.dataset(examTerm === "__all__" ? "" : examTerm || undefined),
+    finance: draftFinance,
+  }), [data, examTerm, draftFinance]);
+  const report = useMemo(() => computeIemisReport(dataset), [dataset]);
+  const tables = useMemo(() => buildExportTables(dataset, report), [dataset, report]);
+  const summary = useMemo(() => printableSummary(dataset, report), [dataset, report]);
+  const submissionTables = tables.filter((t) => t.submission);
+  const workingTables = tables.filter((t) => !t.submission);
+  const errorCount = report.issues.filter((i) => i.severity === "error").length;
 
   async function saveFinance() {
+    const invalid = FINANCE_FIELDS.filter(([path]) => {
+      const v = (finance[path] ?? "").trim();
+      return v !== "" && (!Number.isFinite(Number(v)) || Number(v) < 0);
+    });
+    if (invalid.length) {
+      setError(`Finance amounts cannot be negative or invalid: ${invalid.map(([, label]) => label).join(", ")}.`);
+      return;
+    }
+    if (auditDateBs.trim() && !isValidBsDate(auditDateBs.trim())) {
+      setError(`Audit date "${auditDateBs}" is not a real BS date (YYYY-MM-DD).`);
+      return;
+    }
     setSaving(true); setMessage(null); setError(null);
     try {
       await saveIemisDoc(
@@ -118,6 +144,14 @@ function ExportPage({ email }: { email: string }) {
   }
 
   async function markPortalDone(flash: FlashKind) {
+    if (errorCount > 0) {
+      setError(`Cannot mark ${FLASH_LABELS[flash]} entered: ${errorCount} validation error(s) are outstanding. Fix them first.`);
+      return;
+    }
+    if (financeDirty) {
+      setError("Finance has unsaved edits. Save finance before marking portal entry done, so the record matches what was entered.");
+      return;
+    }
     setSaving(true); setMessage(null); setError(null);
     try {
       await saveIemisDoc(
@@ -143,13 +177,17 @@ function ExportPage({ email }: { email: string }) {
     <div className="space-y-6">
       <PageHeader
         title="IEMIS export & finance"
-        description="Download submission-ready CSVs, print the summary, then enter the figures manually at emis.cehrd.gov.np. Aggregate files contain no student names; only the missing-fields working list does."
+        description="Download submission-ready CSVs, print the summary, then enter the figures manually at emis.cehrd.gov.np. Aggregate files contain no student names; the committees file contains committee members' names and the profile the head teacher's name, as the portal requires — treat those as personal data. Admin working lists name students/teachers and are separate from submission downloads."
         actions={
           <div className="flex flex-wrap items-end gap-3">
             <FormField label="Final exam term" htmlFor="iemis-exam-term" className="w-48">
               <Select id="iemis-exam-term" value={examTerm}
                 onChange={(e) => setExamTerm(e.target.value)}>
-                <option value="">All terms</option>
+                <option value="">
+                  Final term (auto{defaultExamTerm(data.examTerms)
+                    ? `: ${defaultExamTerm(data.examTerms)}` : ""})
+                </option>
+                <option value="__all__">All terms</option>
                 {data.examTerms.map((t) => <option key={t} value={t}>{t}</option>)}
               </Select>
             </FormField>
@@ -162,30 +200,77 @@ function ExportPage({ email }: { email: string }) {
       {data.docsError && <Alert type="warning" message={data.docsError} />}
       {message && <Alert type="success" message={message} />}
       {error && <Alert message={error} />}
-      {report.issues.some((i) => i.severity === "error") && (
+      <SessionScopeNote report={report} />
+      {errorCount > 0 && (
         <Alert type="warning" message={
-          `There are ${report.issues.filter((i) => i.severity === "error").length} validation error(s). `
-          + "Fix them before portal entry — see the validation-issues CSV."} />
+          `There are ${errorCount} validation error(s). `
+          + "Fix them before portal entry — see the validation-issues working list below."} />
+      )}
+      {financeDirty && (
+        <Alert type="warning" message="Finance has unsaved edits. The finance CSV and printable summary below already include these edits — save finance so the stored record matches what you enter in the portal." />
       )}
 
       <Card className="no-print space-y-3 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-bold text-on-surface">Section CSV files</h2>
-          <Button variant="ghost" size="sm"
-            onClick={() => tables.forEach((t, i) =>
-              window.setTimeout(() => downloadTable(t), i * 250))}>
-            <Download className="h-4 w-4" aria-hidden="true" /> Download all
-          </Button>
+          <h2 className="text-base font-bold text-on-surface">Submission CSV files</h2>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="ghost" size="sm"
+              onClick={() => downloadTables(exportTablesForFlash(tables, "flash1"))}>
+              <Download className="h-4 w-4" aria-hidden="true" /> Flash I tables
+            </Button>
+            <Button variant="ghost" size="sm"
+              onClick={() => downloadTables(exportTablesForFlash(tables, "flash2"))}>
+              <Download className="h-4 w-4" aria-hidden="true" /> Flash II tables
+            </Button>
+            <Button variant="ghost" size="sm"
+              onClick={() => downloadTables(submissionTables)}>
+              <Download className="h-4 w-4" aria-hidden="true" /> All submission tables
+            </Button>
+          </div>
         </div>
         <DataTable
-          caption="IEMIS export files"
+          caption="IEMIS submission export files"
           columns={[
             { key: "title", header: "Section" },
+            { key: "flash", header: "Return" },
             { key: "rows", header: "Rows", align: "right" },
             { key: "file", header: "File" },
             { key: "action", header: "", hideLabelOnMobile: true },
           ]}
-          rows={tables.map((t) => ({
+          rows={submissionTables.map((t) => ({
+            key: t.id,
+            cells: {
+              title: t.title,
+              flash: t.flash === "both" ? "Flash I + II" : FLASH_LABELS[t.flash as FlashKind],
+              rows: t.rows.length,
+              file: <code className="text-xs">{t.filename}</code>,
+              action: (
+                <Button variant="ghost" size="sm" onClick={() => downloadTable(t)}
+                  aria-label={`Download ${t.title} CSV`}>
+                  <Download className="h-4 w-4" aria-hidden="true" /> CSV
+                </Button>
+              ),
+            },
+          }))}
+        />
+        <p className="text-sm text-muted">
+          CSV opens in Excel/LibreOffice/Google Sheets. Cells are escaped
+          against spreadsheet formula injection. Attendance is bucketed by
+          BS month; achievement counts published marks only, including
+          practical marks.
+        </p>
+        <h3 className="text-sm font-bold text-on-surface">
+          Admin working lists (not for submission — contain names)
+        </h3>
+        <DataTable
+          caption="IEMIS working lists"
+          columns={[
+            { key: "title", header: "Working list" },
+            { key: "rows", header: "Rows", align: "right" },
+            { key: "file", header: "File" },
+            { key: "action", header: "", hideLabelOnMobile: true },
+          ]}
+          rows={workingTables.map((t) => ({
             key: t.id,
             cells: {
               title: t.title,
@@ -200,10 +285,6 @@ function ExportPage({ email }: { email: string }) {
             },
           }))}
         />
-        <p className="text-sm text-muted">
-          CSV opens in Excel/LibreOffice/Google Sheets. Cells are escaped
-          against spreadsheet formula injection.
-        </p>
       </Card>
 
       <Card className="space-y-4 p-5">
@@ -246,17 +327,20 @@ function ExportPage({ email }: { email: string }) {
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {FINANCE_FIELDS.map(([path, label]) => (
             <FormField key={path} label={label} htmlFor={`finance-${path}`}>
-              <Input id={`finance-${path}`} inputMode="numeric" min={0}
+              <Input id={`finance-${path}`} type="number" inputMode="numeric" min={0} step="any"
                 value={finance[path] ?? ""}
                 onChange={(e) => setFinance((f) => ({ ...f, [path]: e.target.value }))} />
             </FormField>
           ))}
-          <label className="flex min-h-11 items-center gap-2 text-sm text-on-surface-v2">
-            <input type="checkbox" className="h-5 w-5 accent-teal-700"
-              checked={auditDone} onChange={(e) => setAuditDone(e.target.checked)} />
-            Audit done
-          </label>
-          <FormField label="Audit date (BS)" htmlFor="finance-audit-date">
+          <FormField label="Audit done" htmlFor="finance-audit-done">
+            <Select id="finance-audit-done" value={auditDone}
+              onChange={(e) => setAuditDone(e.target.value)}>
+              <option value="">Not recorded</option>
+              <option value="yes">Yes</option>
+              <option value="no">No</option>
+            </Select>
+          </FormField>
+          <FormField label="Audit date (BS, YYYY-MM-DD)" htmlFor="finance-audit-date">
             <Input id="finance-audit-date" value={auditDateBs}
               onChange={(e) => setAuditDateBs(e.target.value)} />
           </FormField>
@@ -271,7 +355,9 @@ function ExportPage({ email }: { email: string }) {
             NPR {financeSummary.closingBalance.toLocaleString("en-IN")}
           </strong>
         </p>
-        <Button onClick={saveFinance} loading={saving}>Save finance</Button>
+        <Button onClick={saveFinance} loading={saving}>
+          Save finance{financeDirty ? " (unsaved edits)" : ""}
+        </Button>
       </Card>
 
       <Card className="no-print space-y-4 p-5">
@@ -287,6 +373,7 @@ function ExportPage({ email }: { email: string }) {
             return (
               <div key={flash} className="flex items-center gap-2">
                 <Button variant="ghost" loading={saving}
+                  disabled={errorCount > 0 || financeDirty}
                   onClick={() => markPortalDone(flash)}>
                   Mark {FLASH_LABELS[flash]} entered
                 </Button>

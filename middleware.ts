@@ -31,6 +31,9 @@ export function middleware(_req: NextRequest) {
       "https://identitytoolkit.googleapis.com",
       "https://securetoken.googleapis.com",
       "https://firebaseinstallations.googleapis.com",
+      // FCM web-push registration (getToken) + send endpoints
+      "https://fcmregistrations.googleapis.com",
+      "https://fcm.googleapis.com",
       "https://www.googleapis.com",
       "https://api.cloudinary.com",
       // Firebase Auth popup/redirect handler + App Check (reCAPTCHA) if enabled

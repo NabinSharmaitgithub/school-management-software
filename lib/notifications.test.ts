@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   channelAllowed,
   dedupeKey,
+  deliveryRetryable,
+  dispatchOutcome,
+  hrefForRole,
+  isPhoneOptedOut,
   maskPhone,
   mergePreferences,
   nepalLocalPhone,
@@ -154,7 +158,7 @@ describe("preference filtering", () => {
     const prefs = mergePreferences(null);
     expect(channelAllowed(prefs, null, "attendance", "sms")).toBe(true);
     expect(channelAllowed(prefs, null, "fee", "push")).toBe(true);
-    expect(channelAllowed(prefs, null, "system", "sms")).toBe(false);
+    expect(channelAllowed(prefs, null, "system", "sms")).toBe(true); // test SMS can send
   });
   it("master opt-outs win", () => {
     const prefs = mergePreferences({ sms_enabled: false });
@@ -172,5 +176,61 @@ describe("preference filtering", () => {
     expect(channelAllowed(prefs, { categories: { fee: { sms: false } } }, "fee", "sms")).toBe(false);
     expect(channelAllowed(prefs, { channels: { push: false } }, "fee", "push")).toBe(false);
     expect(channelAllowed(prefs, { enabled: false }, "fee", "push")).toBe(false);
+  });
+});
+
+describe("broadcast guardian phones", () => {
+  it("Parents role: account gets guardian phone, unprovisioned guardians included", () => {
+    const r = resolveRecipients({ roles: ["Parent"] }, directory);
+    const parent = r.find((x) => x.uid === "uid-parent")!;
+    expect(parent.phone).toBe("+9779812345678");
+    // stu-2 has no parent account: guardian-only recipient with phone.
+    expect(r.some((x) => x.student_id === "stu-2" && x.phone === "+9779851112222")).toBe(true);
+    expect(r.some((x) => x.student_id === "stu-3")).toBe(false); // archived
+  });
+  it("Students role resolves guardian phones too", () => {
+    const r = resolveRecipients({ roles: ["Student"] }, directory);
+    expect(r.find((x) => x.uid === "uid-student")?.phone).toBe("+9779812345678");
+    expect(r.some((x) => x.student_id === "stu-2" && x.phone)).toBe(true);
+  });
+});
+
+describe("role-appropriate deep links + opt-out", () => {
+  it("family never gets staff-only hrefs", () => {
+    expect(hrefForRole("attendance", "Parent", "/dashboard/my-attendance")).toBe("/dashboard");
+    expect(hrefForRole("results", "Student", "/dashboard/report-cards")).toBe("/dashboard");
+    expect(hrefForRole("broadcast", "Parent", "/dashboard/communications")).toBe("/dashboard");
+    expect(hrefForRole("fee", "Parent", "/dashboard/my-fees")).toBe("/dashboard/my-fees");
+    expect(hrefForRole("broadcast", "Teacher", "/dashboard/communications")).toBe("/dashboard/communications");
+  });
+  it("office opt-out list matches normalised numbers", () => {
+    expect(isPhoneOptedOut("+9779812345678", ["9812345678"])).toBe(true);
+    expect(isPhoneOptedOut("+9779812345678", ["9851112222"])).toBe(false);
+    expect(isPhoneOptedOut(null, ["9812345678"])).toBe(false);
+  });
+});
+
+describe("dedupe retry + honest outcome", () => {
+  it("failed/not_configured deliveries retry, sent never does", () => {
+    expect(deliveryRetryable("failed")).toBe(true);
+    expect(deliveryRetryable("not_configured")).toBe(true);
+    expect(deliveryRetryable("skipped_cap")).toBe(true);
+    expect(deliveryRetryable("sent")).toBe(false);
+    expect(deliveryRetryable("queued", new Date().toISOString())).toBe(false);
+    expect(
+      deliveryRetryable("queued", new Date(Date.now() - 20 * 60_000).toISOString())
+    ).toBe(true);
+  });
+  it("all-skipped is failed, not sent", () => {
+    const base = { configured: true, recipients: 3, inapp: 0, push: { skipped_no_token: 3 }, sms: { skipped_opt_out: 3 } };
+    expect(dispatchOutcome(base, { push: true, sms: true }).status).toBe("failed");
+    expect(dispatchOutcome({ ...base, recipients: 0 }, {}).status).toBe("failed");
+    expect(dispatchOutcome({ ...base, configured: false }, {}).status).toBe("queued_not_configured");
+    expect(
+      dispatchOutcome({ ...base, inapp: 3, sms: { sent: 2 } }, { push: true, sms: true }).status
+    ).toBe("sent");
+    expect(
+      dispatchOutcome({ ...base, inapp: 3 }, { push: true, sms: true }).status
+    ).toBe("partial");
   });
 });

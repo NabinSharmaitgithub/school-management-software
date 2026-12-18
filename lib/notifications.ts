@@ -58,7 +58,7 @@ export const DEFAULT_PREFERENCES: NotificationPreferences = {
     results: { push: true, sms: true },
     broadcast: { push: true, sms: true },
     leave: { push: true, sms: true },
-    system: { push: true, sms: false },
+    system: { push: true, sms: true },
   },
 };
 
@@ -84,7 +84,21 @@ export type SchoolNotificationSettings = {
   enabled?: boolean;
   channels?: Partial<Record<"push" | "sms", boolean>>;
   categories?: Partial<Record<NotificationCategory, Partial<ChannelPrefs>>>;
+  /** Guardian numbers opted out of SMS by the office (e.g. a STOP reply
+   *  relayed to staff). E.164 or local form; compared normalised. This is
+   *  the opt-out path for guardians who have no portal account. */
+  sms_opt_out_phones?: string[];
 };
+
+/** True when this phone is on the office-managed SMS opt-out list. */
+export function isPhoneOptedOut(
+  phone: string | null | undefined,
+  optOuts: string[] | null | undefined
+): boolean {
+  const target = normalizeNepalPhone(phone ?? "");
+  if (!target || !optOuts?.length) return false;
+  return optOuts.some((o) => normalizeNepalPhone(o) === target);
+}
 
 export function channelAllowed(
   prefs: NotificationPreferences,
@@ -223,6 +237,58 @@ export function smsText(msg: NotificationMessage, maxChars = 480): string {
   return text.length <= maxChars ? text : `${text.slice(0, maxChars - 1)}…`;
 }
 
+export type NotificationEventKind =
+  | "attendance_absent"
+  | "fee_invoice"
+  | "fee_reminders"
+  | "results_published"
+  | "leave_decision"
+  | "broadcast"
+  | "test";
+
+export function categoryForEventKind(kind: NotificationEventKind): NotificationCategory {
+  switch (kind) {
+    case "attendance_absent":
+      return "attendance";
+    case "fee_invoice":
+    case "fee_reminders":
+      return "fee";
+    case "results_published":
+      return "results";
+    case "leave_decision":
+      return "leave";
+    case "broadcast":
+      return "broadcast";
+    case "test":
+      return "system";
+  }
+}
+
+/**
+ * Deep link a recipient of this role can actually open. Template hrefs
+ * point at staff pages (my-attendance is the teacher's own register,
+ * report-cards/communications are staff-only in nav), so Parent/Student
+ * recipients get the dashboard / my-fees instead of a restricted bounce.
+ */
+export function hrefForRole(
+  category: NotificationCategory,
+  role: string | null | undefined,
+  fallback: string
+): string {
+  if (role === "Parent" || role === "Student") {
+    if (category === "fee") return "/dashboard/my-fees";
+    if (category === "system") return "/dashboard/my-account";
+    return "/dashboard";
+  }
+  if (role === "Teacher") {
+    if (category === "attendance") return "/dashboard/attendance";
+    if (category === "results") return "/dashboard/marks";
+    if (category === "leave") return "/dashboard/staff";
+    if (category === "fee") return "/dashboard";
+  }
+  return fallback;
+}
+
 // ---------- recipients ----------
 
 export type Recipient = {
@@ -243,6 +309,9 @@ export type AudienceSpec = {
   roles?: string[];
   staff_ids?: string[];
   user_emails?: string[];
+  /** Direct phone recipients (admin test-send to an entered number only;
+   *  the route layer never accepts this from a broadcast audience). */
+  phones?: string[];
   /** Guardians + student accounts for the students (default true for student audiences). */
   include_guardians?: boolean;
 };
@@ -364,16 +433,48 @@ export function resolveRecipients(
     for (const u of dir.users) {
       if (u.role !== role) continue;
       const staffRec = dir.staff.find((s) => lower(s.email) === lower(u.email));
+      // Parent/Student accounts carry no phone of their own: SMS for a
+      // Parents/Students broadcast goes to the guardian number on the
+      // linked student record.
+      const linkedIds = [u.student_id, ...(u.student_ids ?? [])].filter(
+        (x): x is string => Boolean(x)
+      );
+      const guardianPhone = linkedIds
+        .map((id) => normalizeNepalPhone(dir.students.find((s) => s.id === id)?.phone))
+        .find(Boolean);
       add({
         key: u.id,
         uid: u.id,
         email: u.email,
         role: u.role,
         name: u.name ?? staffRec?.name,
-        student_id: u.student_id,
+        student_id: u.student_id ?? linkedIds[0],
         staff_id: u.staff_id ?? staffRec?.id,
-        phone: normalizeNepalPhone(staffRec?.phone) ?? undefined,
+        phone: normalizeNepalPhone(staffRec?.phone) ?? guardianPhone ?? undefined,
       });
+    }
+    // Guardians/students with no provisioned account are still part of a
+    // Parents/Students broadcast: reach them on the guardian number.
+    if (role === "Parent" || role === "Student") {
+      for (const s of dir.students) {
+        if (s.archived || s.graduated) continue;
+        const phone = normalizeNepalPhone(s.phone) ?? undefined;
+        if (!phone) continue;
+        const existing = [...byKey.values()].find(
+          (x) => x.student_id === s.id && x.role === role
+        );
+        if (existing) {
+          existing.phone = existing.phone ?? phone;
+        } else {
+          add({
+            key: `guardian:${s.id}`,
+            role,
+            name: s.guardian,
+            student_id: s.id,
+            phone,
+          });
+        }
+      }
     }
     // Staff without a provisioned account can still get SMS.
     if (role === "Teacher" || role === "Admin") {
@@ -416,6 +517,11 @@ export function resolveRecipients(
     }
   }
 
+  for (const raw of audience.phones ?? []) {
+    const phone = normalizeNepalPhone(raw) ?? undefined;
+    if (phone) add({ key: `phone:${phone}`, phone });
+  }
+
   return [...byKey.values()];
 }
 
@@ -433,4 +539,67 @@ export function dedupeKey(parts: (string | number | undefined | null)[]): string
   }
   const slug = raw.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80);
   return `${slug}-${h1.toString(16)}${h2.toString(16)}`;
+}
+
+// ---------- delivery retry / honest outcome ----------
+
+/** Delivery statuses that may be re-attempted on a later dispatch. A
+ *  `sent` delivery is never repeated; a fresh `queued` one is assumed
+ *  in-flight, but a stale queued row (crash mid-send) may retry. */
+export function deliveryRetryable(
+  status: string | null | undefined,
+  createdAt?: string | null,
+  now: Date = new Date()
+): boolean {
+  if (!status || status === "sent") return false;
+  if (status === "queued") {
+    const t = createdAt ? Date.parse(createdAt) : NaN;
+    return Number.isFinite(t) && now.getTime() - t > 15 * 60 * 1000;
+  }
+  return [
+    "failed",
+    "not_configured",
+    "skipped_cap",
+    "skipped_no_token",
+    "skipped_no_account",
+    "skipped_no_phone",
+    "skipped_opt_out",
+  ].includes(status);
+}
+
+export type DispatchLike = {
+  configured: boolean;
+  recipients: number;
+  inapp: number;
+  push: Record<string, number>;
+  sms: Record<string, number>;
+  deduped?: number;
+};
+
+/** Honest one-line outcome for a dispatch: never "sent" when every
+ *  channel was skipped/failed or nobody was reached. */
+export function dispatchOutcome(
+  result: DispatchLike,
+  channels: { push?: boolean; sms?: boolean } = {}
+): { status: "sent" | "partial" | "failed" | "queued_not_configured"; message: string } {
+  if (!result.configured)
+    return {
+      status: "queued_not_configured",
+      message: "Queued in the outbox — server notifications are not configured; nothing was sent yet.",
+    };
+  const sentPush = result.push.sent ?? 0;
+  const sentSms = result.sms.sent ?? 0;
+  const delivered = result.inapp + sentPush + sentSms;
+  const detail = `${result.recipients} recipient(s) · ${result.inapp} in-app · push ${JSON.stringify(result.push)} · SMS ${JSON.stringify(result.sms)}${result.deduped ? ` · ${result.deduped} already delivered (deduped)` : ""}`;
+  if (result.recipients === 0)
+    return { status: "failed", message: `Nobody matched that audience, so nothing was sent. ${detail}` };
+  if (delivered === 0 && !result.deduped)
+    return { status: "failed", message: `Nothing was delivered — every channel was skipped or failed. ${detail}` };
+  const wantedSms = channels.sms === true;
+  const wantedPush = channels.push !== false;
+  const channelMissed =
+    (wantedSms && sentSms === 0) || (wantedPush && sentPush === 0 && result.inapp === 0);
+  if (channelMissed)
+    return { status: "partial", message: `Partly delivered. ${detail}` };
+  return { status: "sent", message: `Sent. ${detail}` };
 }

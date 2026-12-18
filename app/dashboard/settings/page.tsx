@@ -12,7 +12,7 @@ import {
   uploadSchoolLogo,
   listUsers,
   listStudents,
-  setUserStudent,
+  setUserStudents,
 } from "@/lib/data";
 import type { SchoolSettings, FeeStructure, FeeItem, UserRecord, Student } from "@/lib/data";
 import {
@@ -31,6 +31,7 @@ import {
   Wallet,
   type LucideIcon,
 } from "lucide-react";
+import { todayLocal } from "@/lib/utils";
 import {
   Alert,
   Button,
@@ -49,20 +50,13 @@ import {
 type Tab = "general" | "fees";
 
 const TIMEZONES = [
-  "(GMT+05:30) India Standard Time",
-  "(GMT+08:00) Singapore / Hong Kong",
-  "(GMT+00:00) UTC",
-  "(GMT-05:00) Eastern Time",
-  "(GMT-08:00) Pacific Time",
+  { value: "Asia/Kathmandu", label: "Asia/Kathmandu (GMT+05:45) Nepal" },
+  { value: "Asia/Kolkata", label: "Asia/Kolkata (GMT+05:30) India" },
+  { value: "UTC", label: "UTC" },
 ];
 
-const CURRENCIES = ["NPR (रु)", "USD ($)", "EUR (€)", "GBP (£)", "AUD ($)"];
-
-const CURRENT_YEAR = new Date().getFullYear();
-const YEARS = [0, -1, -2].map((offset) => `${CURRENT_YEAR + offset} - ${CURRENT_YEAR + offset + 1}`);
-
 const emptyFeeItem = (): FeeItem => ({ name: "", kind: "Tuition Fee", amount: 0, frequency: "Monthly" });
-const emptyStructure = () => ({ class_id: "", name: "", fees: [emptyFeeItem()] });
+const emptyStructure = () => ({ class_id: "", name: "", academic_year: "", fees: [emptyFeeItem()] });
 
 const FREQ_MULT: Record<FeeItem["frequency"], number> = { Monthly: 12, Quarterly: 4, Annual: 1 };
 
@@ -88,11 +82,11 @@ export default function SettingsPage() {
   const [error, setError] = useState("");
   const [savedAt, setSavedAt] = useState("");
 
-  const [form, setForm] = useState({ school_name: "", school_address: "", timezone: TIMEZONES[0], currency: CURRENCIES[0], fee_clearance_date: "" });
+  const [form, setForm] = useState({ school_name: "", school_address: "", timezone: "Asia/Kathmandu", currency: "NPR (रु)", fee_clearance_date: "", school_email: "", school_phone: "", school_website: "", school_motto: "", bank_name: "", pass_mark: "35", id_card_valid_months: "12" });
   const [logoName, setLogoName] = useState("");
   const [uploading, setUploading] = useState(false);
 
-  const [year, setYear] = useState(YEARS[0]);
+  const [year, setYear] = useState("");
   const [structOpen, setStructOpen] = useState(false);
   const [editing, setEditing] = useState<FeeStructure | null>(null);
   const [structForm, setStructForm] = useState(emptyStructure());
@@ -105,7 +99,7 @@ export default function SettingsPage() {
     try {
       const [s, fs, c, u, st] = await Promise.all([getSchoolSettings(), listFeeStructures(), listClasses(), listUsers(), listStudents()]);
       setSettings(s);
-      setForm({ school_name: s.school_name, school_address: s.school_address, timezone: s.timezone, currency: s.currency, fee_clearance_date: s.fee_clearance_date ?? "" });
+      setForm({ school_name: s.school_name, school_address: s.school_address, timezone: s.timezone, currency: "NPR (रु)", fee_clearance_date: s.fee_clearance_date ?? "", school_email: s.school_email ?? "", school_phone: s.school_phone ?? "", school_website: s.school_website ?? "", school_motto: s.school_motto ?? "", bank_name: s.bank_name ?? "", pass_mark: String(s.pass_mark ?? 35), id_card_valid_months: String(s.id_card_valid_months ?? 12) });
       setLogoName(s.logo_url ? "Logo uploaded" : "");
       setStructures(fs);
       setClasses(c.map((x) => ({ id: x.id, label: `${x.name} ${x.section}`.trim() })));
@@ -125,10 +119,12 @@ export default function SettingsPage() {
 
   const className = (id: string) => classes.find((c) => c.id === id)?.label ?? id;
 
-  const yearOptions = useMemo(
-    () => [...new Set([...YEARS, ...structures.map((s) => s.academic_year).filter(Boolean)])],
-    [structures]
-  );
+  const yearOptions = useMemo(() => {
+    const start = Number(todayLocal().slice(0, 4));
+    const dynamic = [1, 0, -1, -2].map((o) => `${start + o}-${String((start + o + 1) % 100).padStart(2, "0")}`);
+    return [...new Set([...dynamic, ...structures.map((s) => s.academic_year).filter(Boolean)])];
+  }, [structures]);
+  useEffect(() => { if (!year && yearOptions.length) setYear(yearOptions[1] ?? yearOptions[0]); }, [year, yearOptions]);
 
   const visibleStructures = useMemo(
     () => structures.filter((s) => yearFilter === "All Years" || s.academic_year === yearFilter),
@@ -161,14 +157,25 @@ export default function SettingsPage() {
       return;
     }
     try {
+      const passMark = Number(form.pass_mark);
+      const idMonths = Number(form.id_card_valid_months);
+      if (!Number.isFinite(passMark) || passMark < 0 || passMark > 100) { setError("Pass mark must be between 0 and 100."); return; }
+      if (!Number.isFinite(idMonths) || idMonths < 1 || idMonths > 60) { setError("ID card validity must be 1–60 months."); return; }
       await updateSchoolSettings({
         school_name: form.school_name.trim(),
         school_address: form.school_address.trim(),
         timezone: form.timezone,
-        currency: form.currency,
+        currency: "NPR (रु)",
         fee_clearance_date: form.fee_clearance_date,
+        school_email: form.school_email.trim(),
+        school_phone: form.school_phone.trim(),
+        school_website: form.school_website.trim(),
+        school_motto: form.school_motto.trim(),
+        bank_name: form.bank_name.trim(),
+        pass_mark: passMark,
+        id_card_valid_months: idMonths,
       });
-      setSettings((s) => (s ? { ...s, ...form } : s));
+      setSettings((s) => (s ? { ...s, ...form, pass_mark: Number(form.pass_mark), id_card_valid_months: Number(form.id_card_valid_months) } : s));
       setSavedAt("General settings saved.");
       setError("");
     } catch (err) {
@@ -179,14 +186,14 @@ export default function SettingsPage() {
   function openCreate() {
     setError("");
     setEditing(null);
-    setStructForm({ class_id: classes[0]?.id ?? "", name: "", fees: [emptyFeeItem()] });
+    setStructForm({ class_id: classes[0]?.id ?? "", name: "", academic_year: year, fees: [emptyFeeItem()] });
     setStructOpen(true);
   }
 
   function openEdit(s: FeeStructure) {
     setError("");
     setEditing(s);
-    setStructForm({ class_id: s.class_id, name: s.name, fees: s.fees.length ? s.fees.map((f) => ({ ...f })) : [emptyFeeItem()] });
+    setStructForm({ class_id: s.class_id, name: s.name, academic_year: s.academic_year, fees: s.fees.length ? s.fees.map((f) => ({ ...f })) : [emptyFeeItem()] });
     setStructOpen(true);
   }
 
@@ -207,7 +214,7 @@ export default function SettingsPage() {
       return;
     }
     try {
-      const payload = { class_id: structForm.class_id, name: structForm.name.trim(), academic_year: year, fees: fees.map((f) => ({ ...f, amount: Number(f.amount) || 0 })) };
+      const payload = { class_id: structForm.class_id, name: structForm.name.trim(), academic_year: structForm.academic_year || year, fees: fees.map((f) => ({ ...f, amount: Number(f.amount) || 0 })) };
       if (editing) await updateFeeStructure(editing.id, payload);
       else await addFeeStructure(payload);
       setStructOpen(false);
@@ -220,10 +227,14 @@ export default function SettingsPage() {
 
   async function onDeleteStructure() {
     if (!confirmDel) return;
-    await deleteFeeStructure(confirmDel);
-    setConfirmDel("");
-    setSavedAt("Fee structure deleted.");
-    load();
+    try {
+      await deleteFeeStructure(confirmDel);
+      setConfirmDel("");
+      setSavedAt("Fee structure deleted.");
+      load();
+    } catch (err) {
+      setError((err as Error).message || "Could not delete the fee structure.");
+    }
   }
 
   const setFee = (i: number, patch: Partial<FeeItem>) =>
@@ -247,7 +258,12 @@ export default function SettingsPage() {
         }
       />
 
-      {error && <Alert message={error} type="error" />}
+      {error && (
+        <div className="space-y-2">
+          <Alert message={error} type="error" />
+          <Button variant="ghost" onClick={() => { setLoading(true); load(); }}>Retry</Button>
+        </div>
+      )}
       {savedAt && !error && <Toast message={savedAt} onClose={() => setSavedAt("")} />}
 
       {loading ? (
@@ -294,14 +310,30 @@ export default function SettingsPage() {
                             />
                           </label>
                         )}
-                        {logoName && !uploading && (
-                          <Button variant="ghost" onClick={() => setLogoName("")}>Remove</Button>
+                        {(logoName || settings?.logo_url) && !uploading && (
+                          <Button variant="ghost" onClick={async () => {
+                            try {
+                              await updateSchoolSettings({ logo_url: "" });
+                              setLogoName("");
+                              setSettings((s) => (s ? { ...s, logo_url: "" } : s));
+                              setSavedAt("Logo removed.");
+                            } catch (err) { setError((err as Error).message); }
+                          }}>Remove</Button>
                         )}
                       </div>
                     </div>
                     <Field label="School Address">
                       <Input value={form.school_address} onChange={(e) => setForm((f) => ({ ...f, school_address: e.target.value }))} />
                     </Field>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <Field label="School Email"><Input type="email" value={form.school_email} onChange={(e) => setForm((f) => ({ ...f, school_email: e.target.value }))} /></Field>
+                      <Field label="School Phone"><Input value={form.school_phone} onChange={(e) => setForm((f) => ({ ...f, school_phone: e.target.value }))} /></Field>
+                      <Field label="Website"><Input value={form.school_website} onChange={(e) => setForm((f) => ({ ...f, school_website: e.target.value }))} /></Field>
+                      <Field label="Motto"><Input value={form.school_motto} onChange={(e) => setForm((f) => ({ ...f, school_motto: e.target.value }))} /></Field>
+                      <Field label="Bank Name (shown on invoices)"><Input value={form.bank_name} onChange={(e) => setForm((f) => ({ ...f, bank_name: e.target.value }))} placeholder="Leave blank to omit" /></Field>
+                      <Field label="Pass Mark % (report cards)"><Input type="number" min="0" max="100" value={form.pass_mark} onChange={(e) => setForm((f) => ({ ...f, pass_mark: e.target.value }))} /></Field>
+                      <Field label="ID Card Validity (months)"><Input type="number" min="1" max="60" value={form.id_card_valid_months} onChange={(e) => setForm((f) => ({ ...f, id_card_valid_months: e.target.value }))} /></Field>
+                    </div>
                     <Field label="Admit Card Fee Clearance Date">
                       <Input type="date" value={form.fee_clearance_date} onChange={(e) => setForm((f) => ({ ...f, fee_clearance_date: e.target.value }))} />
                     </Field>
@@ -314,22 +346,21 @@ export default function SettingsPage() {
                     <Field label="Timezone">
                       <Select value={form.timezone} onChange={(e) => setForm((f) => ({ ...f, timezone: e.target.value }))}>
                         {TIMEZONES.map((t) => (
-                          <option key={t}>{t}</option>
+                          <option key={t.value} value={t.value}>{t.label}</option>
                         ))}
                       </Select>
                     </Field>
                     <Field label="System Currency">
-                      <Select value={form.currency} onChange={(e) => setForm((f) => ({ ...f, currency: e.target.value }))}>
-                        {CURRENCIES.map((c) => (
-                          <option key={c}>{c}</option>
-                        ))}
+                      <Select value="NPR (रु)" disabled title="Currency is fixed to Nepali rupees (रु) across the portal">
+                        <option value="NPR (रु)">NPR (रु)</option>
                       </Select>
+                      <p className="mt-1 text-xs text-muted">Fixed to Nepali rupees so every screen shows रु consistently.</p>
                     </Field>
                   </div>
                 </div>
 
                 <div className="flex justify-end gap-3 pt-2 border-t border-border">
-                  <Button type="button" variant="ghost" onClick={() => setForm((s) => s && ({ school_name: settings?.school_name ?? "", school_address: settings?.school_address ?? "", timezone: settings?.timezone ?? "", currency: settings?.currency ?? "", fee_clearance_date: settings?.fee_clearance_date ?? "" }))}>
+                  <Button type="button" variant="ghost" onClick={() => load()}>
                     Cancel
                   </Button>
                   <Button type="submit">Save Changes</Button>
@@ -365,7 +396,7 @@ export default function SettingsPage() {
 
               <div className="flex flex-wrap gap-2 mb-5">
                 <Select className="!w-auto" value={year} onChange={(e) => setYear(e.target.value)}>
-                  {YEARS.map((y) => (
+                  {yearOptions.map((y) => (
                     <option key={y} value={y}>Academic Year: {y}</option>
                   ))}
                 </Select>
@@ -433,7 +464,7 @@ export default function SettingsPage() {
               <div className="mb-4">
                 <h2 className="text-base font-semibold">Portal Access</h2>
                 <p className="text-xs text-on-surface/60">
-                  Link a login (Student/Parent) to a student so they can view their fee statement on &ldquo;My Fees&rdquo;.
+                  Link a login (Student/Parent) to one or more children so they can view fee statements on &ldquo;My Fees&rdquo;. Use × on a chip to unlink.
                 </p>
               </div>
               {users.length === 0 ? (
@@ -442,7 +473,18 @@ export default function SettingsPage() {
                 </p>
               ) : (
                 <div className="space-y-2">
-                  {users.map((usr) => (
+                  {users.map((usr) => {
+                    const linkedIds = [...new Set([...(usr.student_ids ?? []), ...(usr.student_id ? [usr.student_id] : [])])];
+                    const updateLinks = async (ids: string[]) => {
+                      try {
+                        await setUserStudents(usr.id, ids);
+                        setUsers((list) => list.map((x) => (x.id === usr.id ? { ...x, student_ids: ids, student_id: ids[0] } : x)));
+                        setError("");
+                      } catch (err) {
+                        setError((err as Error).message || "Could not update portal access.");
+                      }
+                    };
+                    return (
                     <div
                       key={usr.id}
                       className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-surface-muted/60 border border-border px-3 py-2 text-sm"
@@ -450,26 +492,35 @@ export default function SettingsPage() {
                       <div className="min-w-0">
                         <p className="font-medium text-on-surface truncate">{usr.email}</p>
                         <p className="text-[11px] text-on-surface/50">Role: {usr.role}</p>
+                        <div className="mt-1 flex flex-wrap gap-1.5">
+                          {linkedIds.length === 0 && <span className="text-xs text-muted">No student linked</span>}
+                          {linkedIds.map((id) => {
+                            const st = studentList.find((x) => x.id === id);
+                            return (
+                              <span key={id} className="inline-flex items-center gap-1 rounded-full bg-surface px-2.5 py-1 text-xs">
+                                {st ? `${st.name} (${className(st.class_id)})` : id}
+                                <button type="button" aria-label={`Unlink ${st?.name ?? id} from ${usr.email}`}
+                                  className="grid h-6 w-6 place-items-center rounded-full text-muted hover:text-rose-700"
+                                  onClick={() => void updateLinks(linkedIds.filter((x) => x !== id))}>×</button>
+                              </span>
+                            );
+                          })}
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <Select
-                          className="!w-auto min-w-[200px]"
-                          value={usr.student_id ?? ""}
-                          onChange={async (e) => {
-                            const val = e.target.value;
-                            if (!val) return;
-                            await setUserStudent(usr.id, val);
-                            setUsers((list) => list.map((x) => (x.id === usr.id ? { ...x, student_id: val } : x)));
-                          }}
-                        >
-                          <option value="">— No student —</option>
-                          {studentList.map((s) => (
-                            <option key={s.id} value={s.id}>{s.name}</option>
-                          ))}
-                        </Select>
-                      </div>
+                      <Select
+                        className="!w-auto min-w-[220px]"
+                        value=""
+                        aria-label={`Link a student to ${usr.email}`}
+                        onChange={(e) => { if (e.target.value) void updateLinks([...linkedIds, e.target.value]); }}
+                      >
+                        <option value="">— Link a student —</option>
+                        {studentList.filter((st) => !linkedIds.includes(st.id)).map((st) => (
+                          <option key={st.id} value={st.id}>{st.name} ({className(st.class_id)})</option>
+                        ))}
+                      </Select>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </Card>
@@ -492,6 +543,11 @@ export default function SettingsPage() {
                 {classes.map((c) => (
                   <option key={c.id} value={c.id}>{c.label}</option>
                 ))}
+              </Select>
+            </Field>
+            <Field label="Academic Year *">
+              <Select value={structForm.academic_year} onChange={(e) => setStructForm((f) => ({ ...f, academic_year: e.target.value }))}>
+                {yearOptions.map((y) => (<option key={y} value={y}>{y}</option>))}
               </Select>
             </Field>
             <Field label="Structure Name *">

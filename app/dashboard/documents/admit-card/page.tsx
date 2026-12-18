@@ -15,16 +15,6 @@ import type { Student, Class, ExamSession, Exam, Subject, SchoolSettings } from 
 import { ArrowLeft, Printer } from "lucide-react";
 import { Button, Alert, Select, Skeleton } from "@/components/ui";
 
-function initials(name: string): string {
-  return name
-    .split(/\s+/)
-    .map((w) => w[0])
-    .filter(Boolean)
-    .slice(0, 2)
-    .join("")
-    .toUpperCase();
-}
-
 function monthLabel(month: string) {
   const [y, m] = month.split("-");
   if (!m) return month;
@@ -45,6 +35,7 @@ export default function AdmitCardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [examId, setExamId] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -79,7 +70,7 @@ export default function AdmitCardPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadKey]);
 
   const classOf = classes.find((c) => c.id === student?.class_id);
   const className = classOf ? `${classOf.name} ${classOf.section}` : "";
@@ -111,10 +102,23 @@ export default function AdmitCardPage() {
   }
 
   if (error || !student) {
-    return <Alert message={error || "Student not found."} type="error" />;
+    return (
+      <div className="space-y-3">
+        <Alert message={error || "Student not found."} type="error" />
+        <div className="flex gap-2">
+          <Button variant="ghost" onClick={() => { setLoading(true); setReloadKey((k) => k + 1); }}>Retry</Button>
+          <Link href="/dashboard/documents"><Button variant="ghost">Back to Documents</Button></Link>
+        </div>
+      </div>
+    );
   }
 
-  const canGenerate = missingInfo.length === 0 && settings && classOf;
+  const examMissing = !examId
+    ? "No exam exists yet — create one under Exam Schedules first."
+    : visibleSessions.length === 0
+      ? "This exam has no sessions for the student's class yet — add sessions under Exam Schedules."
+      : "";
+  const canGenerate = missingInfo.length === 0 && settings && classOf && !examMissing;
 
   return (
     <div className="space-y-6">
@@ -150,6 +154,7 @@ export default function AdmitCardPage() {
           <Button
             variant="primary"
             disabled={!canGenerate}
+            title={missingInfo.length > 0 ? `Missing: ${missingInfo.join(", ")}` : examMissing || undefined}
             onClick={() => {
               // Trigger print via browser
               window.print();
@@ -161,6 +166,9 @@ export default function AdmitCardPage() {
         </div>
       </header>
 
+      {examMissing && missingInfo.length === 0 && (
+        <Alert message={`Cannot generate admit card: ${examMissing}`} type="error" />
+      )}
       {missingInfo.length > 0 && (
         <Alert
           message={`Cannot generate admit card: missing ${missingInfo.join(", ")}. Please complete the student record first.`}
@@ -174,16 +182,12 @@ export default function AdmitCardPage() {
           <div className="admit-card print-doc relative overflow-hidden rounded-lg border-2 border-slate-900 p-8 shadow-lg sm:p-12">
             <div className="flex items-center justify-between mb-6">
               <div className="flex items-center gap-4">
-                {settings.logo_url ? (
+                {settings.logo_url && (
                   <img
                     src={settings.logo_url}
                     alt={`${settings.school_name} logo`}
                     className="w-[80px] h-[80px] rounded-full object-cover border border-slate-200"
                   />
-                ) : (
-                  <div className="w-[80px] h-[80px] rounded-full bg-teal-700 text-white flex items-center justify-center font-bold text-3xl">
-                    {initials(settings.school_name)}
-                  </div>
                 )}
                 <div>
                   <h1 className="text-2xl font-black text-slate-900 uppercase tracking-wider">
@@ -256,7 +260,7 @@ export default function AdmitCardPage() {
                   <tbody>
                     {visibleSessions.map((s) => (
                       <tr key={s.id} className="border-b border-slate-100">
-                        <td className="py-3 px-4">{new Date(s.date).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</td>
+                        <td className="py-3 px-4">{new Date(`${s.date}T00:00:00`).toLocaleDateString("en-GB", { month: "short", day: "numeric", timeZone: "Asia/Kathmandu" })}</td>
                         <td className="py-3 px-4">{subjectName(s.subject_id)}</td>
                         <td className="py-3 px-4">{s.start} – {s.end}</td>
                         <td className="py-3 px-4">{s.room || "—"}</td>
@@ -290,7 +294,7 @@ export default function AdmitCardPage() {
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
               Back
             </Button>
-            <Button variant="primary" onClick={() => window.print()}>
+            <Button variant="primary" onClick={() => window.print()} disabled={!canGenerate} title={!canGenerate ? examMissing || "Missing information" : undefined}>
               <Printer className="h-4 w-4" aria-hidden="true" />
               Print Admit Card
             </Button>

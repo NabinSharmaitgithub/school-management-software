@@ -12,11 +12,13 @@ import {
   listMarks,
   listAttendance,
   listExams,
+  getAdminSettings,
   getSchoolSettings,
 } from "@/lib/data";
+import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 import type { Class, Subject, Mark, AttendanceEntry, SchoolSettings, Exam } from "@/lib/data";
-import { Field, GlassButton, GlassCard, Select } from "@/components/ui";
-import { academicYearsEqual, gradeFor, gpaFor, num } from "@/lib/utils";
+import { Alert, Field, GlassButton, GlassCard, Select, Skeleton } from "@/components/ui";
+import { academicYearsEqual, gradeFor, gradeFromBands, gpaFor, num, parseAcademicYearStart, parseGradeBands, rankFor, resultLabel } from "@/lib/utils";
 
 function grade(pct: number) {
   return gradeFor(pct);
@@ -26,6 +28,9 @@ function gpa(pct: number) {
 }
 
 export default function ReportCardsPage() {
+  const scope = useTeacherScope();
+  const [bands, setBands] = useState<{ grade: string; min: number; gpa: number }[]>([]);
+  const [reload, setReload] = useState(0);
   const [classes, setClasses] = useState<Class[]>([]);
   const [students, setStudents] = useState<{ id: string; name: string; roll_number: string; class_id: string; guardian?: string; phone?: string; gender?: string; father_name?: string; mother_name?: string; dob?: string; address?: string }[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
@@ -48,7 +53,7 @@ export default function ReportCardsPage() {
   useEffect(() => {
     const load = async () => {
       try {
-        const [c, st, su, m, a, e, set] = await Promise.all([
+        const [c, st, su, m, a, e, set, admin] = await Promise.all([
           listClasses(),
           listStudents(),
           listSubjects(),
@@ -56,7 +61,10 @@ export default function ReportCardsPage() {
           listAttendance(),
           listExams(),
           getSchoolSettings(),
+          getAdminSettings().catch(() => ({})),
         ]);
+        const storedGrades = (admin as { academic?: { grades?: { grade: string; range: string; gpa?: number }[] } }).academic?.grades;
+        if (storedGrades?.length) setBands(parseGradeBands(storedGrades));
         setClasses(c);
         setStudents(
           st.map((s) => ({ id: s.id, name: s.name, roll_number: s.roll_number, class_id: s.class_id, guardian: s.guardian, phone: s.phone, gender: s.gender, father_name: s.father_name, mother_name: s.mother_name, dob: s.dob, address: s.address }))
@@ -82,8 +90,12 @@ export default function ReportCardsPage() {
       }
     };
     load();
-  }, []);
+  }, [reload]);
 
+  const visibleClasses = useMemo(
+    () => (scope.isAdmin ? classes : classes.filter((c) => c.id in scope.subjectByClass || scope.classIds.includes(c.id))),
+    [classes, scope.isAdmin, scope.subjectByClass, scope.classIds]
+  );
   const classStudents = useMemo(
     () => students.filter((s) => s.class_id === classId),
     [students, classId]
@@ -101,8 +113,13 @@ export default function ReportCardsPage() {
   const student = classStudents.find((s) => s.id === studentId) ?? classStudents[0];
 
   useEffect(() => {
-    if (classStudents[0]?.id !== studentId) setStudentId(classStudents[0]?.id ?? "");
-  }, [classId]);
+    // Only reset when the selected student is not in this class — never
+    // clobber a ?id= preselection.
+    if (!classStudents.some((s) => s.id === studentId)) {
+      setStudentId(classStudents[0]?.id ?? "");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [classId, classStudents.length]);
 
   // Only marks for the selected exam's academic year, and never explicitly
   // unpublished ones. Legacy marks with no year/published flag are included
@@ -150,10 +167,11 @@ export default function ReportCardsPage() {
         const practical = m.has_practical ? num(m.practical_marks) : 0;
         const total = theory + practical;
         const pct = maxT > 0 ? (total / maxT) * 100 : 0;
-        return { subject: sub.name, status: "marked", theory, practical, total, max: maxT, pct, grade: gradeFor(pct), gpa: gpaFor(pct) };
+        const band = gradeFromBands(pct, bands);
+        return { subject: sub.name, status: "marked", theory, practical, total, max: maxT, pct, grade: band?.grade ?? gradeFor(pct), gpa: band?.gpa ?? gpaFor(pct) };
       })
       .filter((r): r is Row => r !== null);
-  }, [student, subjects, usableMarks]);
+  }, [student, subjects, usableMarks, bands]);
 
   const counted = rows.filter((r) => r.status !== "exempt");
   const sumTotal = counted.reduce((s, r) => s + r.total, 0);
@@ -164,15 +182,20 @@ export default function ReportCardsPage() {
     ? Math.round((counted.reduce((s, r) => s + r.gpa, 0) / counted.length) * 100) / 100
     : 0;
   const hasMarks = counted.length > 0;
-  const passed = hasMarks && counted.every((r) => r.status === "marked" && r.pct >= 35);
+  const passMark = settings?.pass_mark ?? 35;
+  const passed = hasMarks && counted.every((r) => r.status === "marked" && r.pct >= passMark);
 
   const attendancePct = useMemo<number | null>(() => {
     if (!student) return null;
-    const recs = attendance.filter((a) => a.student_id === student.id);
+    const startYear = examYear ? parseAcademicYearStart(examYear) : null;
+    const recs = attendance.filter((a) =>
+      a.student_id === student.id &&
+      (startYear == null || (a.date >= `${startYear}-04-01` && a.date <= `${startYear + 1}-03-31`))
+    );
     if (!recs.length) return null; // no records != 100%
     const attended = recs.filter((a) => a.status !== "absent").length;
     return Math.round((attended / recs.length) * 1000) / 10;
-  }, [attendance, student]);
+  }, [attendance, student, examYear]);
 
   // Single rank calculation: the tabulation below is the only place ranks
   // are computed; the individual card reads its rank from there.
@@ -199,26 +222,27 @@ export default function ReportCardsPage() {
         const t = num(m.marks_obtained) + (m.has_practical ? num(m.practical_marks) : 0);
         total += t; max += mx; n++;
         const pct = mx > 0 ? (t / mx) * 100 : 0;
-        gpaSum += gpaFor(pct);
-        if (pct < 35) pass = false;
+        gpaSum += gradeFromBands(pct, bands)?.gpa ?? gpaFor(pct);
+        if (pct < passMark) pass = false;
         return t;
       });
       const pct = max > 0 ? (total / max) * 100 : null;
       return {
         st, cells, total, max, pct,
-        grade: pct === null ? "—" : gradeFor(pct),
+        grade: pct === null ? "—" : gradeFromBands(pct, bands)?.grade ?? gradeFor(pct),
         gpa: n ? gpaSum / n : 0,
         pass: any && pass,
       };
     });
     return {
       columns,
+      scoredCount: base.filter((x) => x.pct !== null).length,
       rows: base.map((r) => ({
         ...r,
-        rank: r.pct === null ? null : base.filter((x) => x.pct !== null && x.pct > (r.pct as number)).length + 1,
+        rank: rankFor(r.pct, base.map((x) => x.pct))?.rank ?? null,
       })),
     };
-  }, [classStudents, subjects, usableMarks]);
+  }, [classStudents, subjects, usableMarks, bands, passMark]);
 
   const classRank = student
     ? tabulation.rows.find((r) => r.st.id === student.id)?.rank ?? null
@@ -235,7 +259,7 @@ export default function ReportCardsPage() {
     const lines = [csvRow(head)];
     for (const r of rows)
       lines.push(
-csvRow([r.st.roll_number, r.st.name, ...r.cells, r.total, r.pct === null ? "" : `${r.pct.toFixed(2)}%`, r.grade, r.gpa.toFixed(2), r.rank ?? "", r.pass ? "PASS" : "FAIL"])
+csvRow([r.st.roll_number, r.st.name, ...r.cells, r.pct === null ? "" : r.total, r.pct === null ? "" : `${r.pct.toFixed(2)}%`, r.grade, r.pct === null ? "" : r.gpa.toFixed(2), r.rank ?? "", r.pct === null ? resultLabel(null, passMark) : r.pass ? "PASS" : "FAIL"])
       );
     const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
@@ -298,11 +322,11 @@ csvRow([r.st.roll_number, r.st.name, ...r.cells, r.total, r.pct === null ? "" : 
           <p className="text-sm text-on-surface/60">School profile, and generate class reports</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <GlassButton onClick={onPrint} disabled={downloading}>
+          <GlassButton onClick={onPrint} disabled={downloading || !student || !term} title={!student ? "Pick a student first" : !term ? "Pick an exam term first" : downloading ? "Generating…" : undefined}>
             <Icon name="download" className="h-5 w-5" />
             {downloading ? "Generating…" : "Download PDF"}
           </GlassButton>
-          <GlassButton variant="ghost" onClick={exportCsv} disabled={!tabulation.rows.length}>
+          <GlassButton variant="ghost" onClick={exportCsv} disabled={!tabulation.rows.length} title={!tabulation.rows.length ? "No students in this class to export" : undefined}>
             <Icon name="grid_on" className="h-5 w-5" />
             Export Class CSV
           </GlassButton>
@@ -310,7 +334,10 @@ csvRow([r.st.roll_number, r.st.name, ...r.cells, r.total, r.pct === null ? "" : 
       </header>
 
       {error && (
-        <p className="text-xs text-error bg-rose/10 border border-rose/20 rounded-lg px-3 py-2 print:hidden">{error}</p>
+        <div className="space-y-2 print:hidden">
+          <Alert message={error} type="error" />
+          <GlassButton variant="ghost" onClick={() => { setError(""); setLoading(true); setReload((r) => r + 1); }}>Retry</GlassButton>
+        </div>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-9 gap-6">
@@ -324,7 +351,7 @@ csvRow([r.st.roll_number, r.st.name, ...r.cells, r.total, r.pct === null ? "" : 
             <div className="grid grid-cols-2 gap-3">
               <Field label="Class">
                 <Select value={classId} onChange={(e) => setClassId(e.target.value)}>
-                  {classes.map((c) => (
+                  {visibleClasses.map((c) => (
                     <option key={c.id} value={c.id}>{c.name} {c.section}</option>
                   ))}
                 </Select>
@@ -380,10 +407,10 @@ csvRow([r.st.roll_number, r.st.name, ...r.cells, r.total, r.pct === null ? "" : 
 
         {/* ── Preview ───────────────────────────────────────── */}
         <div className="lg:col-span-6">
-          {!student ? (
+          {loading || !scope.ready ? (
+            <div className="space-y-3" role="status" aria-label="Loading report card"><Skeleton className="h-72 w-full" /></div>
+          ) : !student ? (
             <GlassCard className="p-8 text-center text-sm text-on-surface/60">No students in this selection.</GlassCard>
-          ) : loading ? (
-            <GlassCard className="p-8 text-center text-sm text-on-surface/60">Loading…</GlassCard>
           ) : (
             <div ref={reportRef} key={`print-${student.id}`} className="print-doc bg-white text-slate-900 rounded-xl border border-slate-200 shadow-lg p-8 max-w-[850px] mx-auto print:shadow-none print:border-0 print:p-0">
               {/* Header */}
@@ -392,11 +419,7 @@ csvRow([r.st.roll_number, r.st.name, ...r.cells, r.total, r.pct === null ? "" : 
                   {settings?.logo_url ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={settings.logo_url} alt="logo" className="w-[70px] h-[70px] rounded-full object-cover shadow" />
-                  ) : (
-                    <div className="w-[70px] h-[70px] rounded-full bg-slate-800 text-white flex items-center justify-center font-bold text-2xl">
-                      {(settings?.school_name ?? "S").trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase() || "S"}
-                    </div>
-                  )}
+                  ) : null}
                   <div>
                     <h1 className="text-[26px] font-bold text-slate-900 leading-tight">{settings?.school_name ?? "School"}</h1>
                     <p className="text-sm text-slate-500">{settings?.school_address ?? ""} · Academic Session {examYear ?? ""}</p>
@@ -500,12 +523,30 @@ csvRow([r.st.roll_number, r.st.name, ...r.cells, r.total, r.pct === null ? "" : 
 
               {inclAttendance && (
                 <div className="flex justify-center mb-4 text-sm text-slate-600">
-                  Attendance: <span className="font-semibold ml-1">{attendancePct === null ? "—" : `${attendancePct}%`}</span>
+                  Attendance{examYear ? ` (${examYear})` : ""}: <span className="font-semibold ml-1">{attendancePct === null ? "—" : `${attendancePct}%`}</span>
                 </div>
               )}
               {inclRank && (
-                <p className="text-center text-sm text-slate-600 mb-4">Class Rank: <span className="font-semibold">{classRank === null ? "—" : `#${classRank} of ${classStudents.length || 1}`}</span></p>
+                <p className="text-center text-sm text-slate-600 mb-4">Class Rank: <span className="font-semibold">{classRank === null ? "—" : `#${classRank} of ${tabulation.scoredCount} with marks`}</span></p>
               )}
+
+              {inclRemarks && (() => {
+                const remarks = usableMarks
+                  .filter((m) => m.student_id === student.id && m.remarks?.trim())
+                  .map((m) => ({ subject: subjects.find((x) => x.id === m.subject_id)?.name ?? "Subject", text: m.remarks!.trim() }));
+                return (
+                  <div className="mb-4 text-sm text-slate-600">
+                    <p className="font-semibold text-slate-800">Remarks</p>
+                    {remarks.length ? (
+                      <ul className="mt-1 list-disc pl-5">
+                        {remarks.map((r, i) => <li key={i}><span className="font-medium">{r.subject}:</span> {r.text}</li>)}
+                      </ul>
+                    ) : (
+                      <p className="mt-1">No remarks recorded for this term.</p>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Signatures */}
               <div className="flex justify-between mt-8 pt-5">

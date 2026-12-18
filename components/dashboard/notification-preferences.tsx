@@ -65,12 +65,14 @@ export function NotificationPreferencesPanel() {
   }, []);
 
   async function update(next: NotificationPreferences) {
+    const previous = prefs;
     setPrefs(next);
     setError("");
     try {
       await saveMyPreferences(next);
       setMessage("Preferences saved.");
     } catch (err) {
+      setPrefs(previous); // roll back the optimistic toggle
       setError((err as Error).message || "Could not save preferences.");
     }
   }
@@ -177,7 +179,7 @@ export function NotificationPreferencesPanel() {
             </tr>
           </thead>
           <tbody>
-            {NOTIFICATION_CATEGORIES.filter((c) => c.key !== "system").map(({ key: cat }) => (
+            {NOTIFICATION_CATEGORIES.map(({ key: cat }) => (
               <tr key={cat} className="border-t border-border">
                 <td className="py-2 pr-4">
                   <span className="block font-medium text-on-surface">{CATEGORY_LABELS[cat]}</span>

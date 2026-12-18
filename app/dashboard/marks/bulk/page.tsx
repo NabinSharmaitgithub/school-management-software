@@ -11,9 +11,9 @@ import {
   listExams,
   studentsInClass,
 } from "@/lib/data";
-import { academicYearsEqual, canonicalAcademicYear, currentAcademicYear, gradeFor, parseAcademicYearStart } from "@/lib/utils";
+import { academicYearsEqual, buildBulkRows, canonicalAcademicYear, currentAcademicYear, detectCsvColumns, gradeFor, parseAcademicYearStart } from "@/lib/utils";
 import type { BulkMarkStatus, Class, Subject, Student } from "@/lib/data";
-import { Field, GlassButton, GlassCard, Input, Select, StatusPill } from "@/components/ui";
+import { Alert, Field, GlassButton, GlassCard, Input, Select, Skeleton, StatusPill } from "@/components/ui";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 
 const YEARS = (() => {
@@ -88,8 +88,10 @@ export default function BulkMarksPage() {
             : ""
         );
       })
+      .catch((e: Error) => setError(e.message || "Could not load classes/subjects."))
       .finally(() => setLoading(false));
-  }, [scope]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scope.ready, scope.isAdmin, Object.keys(scope.subjectByClass).join(",")]);
 
   const gradeSections = useMemo(
     () => Array.from(new Set(classes.filter((c) => c.name === grade).map((c) => c.section))),
@@ -149,7 +151,11 @@ export default function BulkMarksPage() {
   // Preload existing marks for the chosen subject/term/year so re-entry
   // edits what's there instead of starting blank (and overwriting blind).
   useEffect(() => {
-    if (!classId || !subjectId || !examTerm || rows.length === 0) return;
+    if (!classId || rows.length === 0) return;
+    // Switching subject/term/year clears entered values immediately so a
+    // previous selection can never contaminate the new one.
+    setRows((rs) => rs.map((r) => ({ ...r, marks: "", practical: "", status: "marked" as BulkMarkStatus, remarks: "", published: false })));
+    if (!subjectId || !examTerm) return;
     let cancelled = false;
     listMarksForSubjectTerm(subjectId, examTerm)
       .then((existing) => {
@@ -159,22 +165,21 @@ export default function BulkMarksPage() {
             (!m.academic_year || academicYearsEqual(m.academic_year, academicYear)) &&
             (!m.class_id || m.class_id === classId)
         );
+        setRows((rs) => {
+          const built = buildBulkRows(
+            rs.map((r) => ({ id: r.student.id, name: r.student.name, roll: r.student.roll_number })),
+            mine
+          );
+          return rs.map((r, i) => ({
+            ...r,
+            marks: built[i].obtained,
+            practical: built[i].practical,
+            status: built[i].status,
+            remarks: built[i].remarks,
+            published: built[i].published,
+          }));
+        });
         if (!mine.length) return;
-        const byStudent = new Map(mine.map((m) => [m.student_id, m]));
-        setRows((rs) =>
-          rs.map((r) => {
-            const m = byStudent.get(r.student.id);
-            if (!m) return r;
-            return {
-              ...r,
-              marks: m.marks_obtained === undefined ? "" : String(m.marks_obtained),
-              practical: m.practical_marks === undefined ? "" : String(m.practical_marks),
-              status: m.status ?? "marked",
-              remarks: m.remarks ?? "",
-              published: !!m.published,
-            };
-          })
-        );
         const first = mine[0];
         if (first.max_marks) setMaxMarks(String(first.max_marks));
         if (first.has_practical) {
@@ -182,7 +187,7 @@ export default function BulkMarksPage() {
           if (first.max_practical_marks) setMaxPracticalMarks(String(first.max_practical_marks));
         }
       })
-      .catch(() => {});
+      .catch((e: Error) => { if (!cancelled) setError(`Could not load existing marks: ${e.message}`); });
     return () => { cancelled = true; };
     // rows.length: preload once the roster for the class has loaded.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -213,12 +218,9 @@ export default function BulkMarksPage() {
         setError("CSV needs a header row and at least one data row.");
         return;
       }
-      const header = parsed[0].map((h) => h.trim().toLowerCase());
-      const rollIdx = header.findIndex((h) => /roll/.test(h) && !/remarks/.test(h));
-      const nameIdx = header.findIndex((h) => /name|student/.test(h));
-      const marksIdx = header.findIndex((h) => /mark|score|obtained/.test(h));
-      const pracIdx = header.findIndex((h) => /practical|prac/.test(h));
-      const remarkIdx = header.findIndex((h) => /remark|note/.test(h));
+      const cols = detectCsvColumns(parsed[0]);
+      const rollIdx = cols.roll, nameIdx = cols.name, marksIdx = cols.marks;
+      const pracIdx = cols.practical, remarkIdx = cols.remarks;
       if (marksIdx < 0 || (rollIdx < 0 && nameIdx < 0)) {
         setError("CSV must have a Marks column and a Roll or Name column.");
         return;
@@ -237,7 +239,7 @@ export default function BulkMarksPage() {
           patchImmediate(next, idx, {
             marks: r[marksIdx] ?? "",
             practical: pracIdx >= 0 ? r[pracIdx] ?? "" : row.practical,
-            remarks: (r[remarkIdx] ?? "").trim(),
+            remarks: remarkIdx >= 0 ? (r[remarkIdx] ?? "").trim() : row.remarks,
           });
         }
         return next;
@@ -336,7 +338,11 @@ csvRow([r.student.roll_number, r.marks, ...(hasPractical ? [r.practical] : []), 
   }
 
   if (loading || !scope.ready) {
-    return <p className="text-sm text-on-surface/60 py-8 text-center">Loading…</p>;
+    return (
+      <div className="space-y-4" role="status" aria-label="Loading bulk marks">
+        <Skeleton className="h-24 w-full" /><Skeleton className="h-72 w-full" />
+      </div>
+    );
   }
 
   if (!scope.isAdmin && classes.length === 0) {
@@ -381,6 +387,7 @@ csvRow([r.student.roll_number, r.marks, ...(hasPractical ? [r.practical] : []), 
               setConfirmOpen(true);
             }}
             disabled={rows.length === 0 || invalidCount > 0 || !classId || !subjectId || max <= 0 || (hasPractical && maxPrac <= 0)}
+            title={rows.length === 0 ? "No students in this class/section" : invalidCount > 0 ? "Fix invalid cells first" : !subjectId ? "Pick a subject first" : max <= 0 ? "Max marks must be positive" : undefined}
           >
             <Icon name="save" className="h-5 w-5" />
             Save All
@@ -483,14 +490,16 @@ csvRow([r.student.roll_number, r.marks, ...(hasPractical ? [r.practical] : []), 
           {savedMsg}
         </p>
       )}
-      {error && (
-        <p className="text-xs text-error bg-rose/10 border border-rose/20 rounded-lg px-3 py-2">{error}</p>
-      )}
+      {error && <Alert message={error} type="error" />}
 
       <GlassCard className="p-4 overflow-x-auto">
         {rows.length === 0 ? (
           <p className="text-sm text-on-surface/60 py-8 text-center">
-            No students in this class/section. Pick a class to start entering marks.
+            {classes.length === 0
+              ? "No classes yet. Create classes in Academics first."
+              : visibleSubjects.length === 0
+                ? "No subjects available for this class. Assign subjects in Academics first."
+                : "No students in this class/section. Pick another class/section, or add students first."}
           </p>
         ) : (
           <div className="overflow-x-auto">

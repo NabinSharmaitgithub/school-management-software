@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { listClasses } from "@/lib/data";
-import { Field, GlassCard, Select } from "@/components/ui";
+import { Alert, Field, GlassButton, GlassCard, Select, Skeleton } from "@/components/ui";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 import { ClassAttendance } from "@/components/dashboard/class-attendance";
 
@@ -12,14 +12,19 @@ export default function AttendancePage() {
   const scope = useTeacherScope();
   const [classes, setClasses] = useState<Class[]>([]);
   const [classId, setClassId] = useState("");
+  const [error, setError] = useState("");
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
+    if (!scope.ready) return;
     listClasses()
-      .then((all) =>
-        setClasses(scope.isAdmin ? all : all.filter((c) => scope.classIds.includes(c.id)))
-      )
-      .catch(() => {});
-  }, [scope]);
+      .then((all) => {
+        setClasses(scope.isAdmin ? all : all.filter((c) => scope.classIds.includes(c.id)));
+        setError("");
+      })
+      .catch((e: Error) => setError(e.message || "Could not load classes."));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scope.ready, scope.isAdmin, scope.classIds.join(","), reload]);
 
   return (
     <div className="space-y-6">
@@ -32,8 +37,14 @@ export default function AttendancePage() {
         </div>
       </header>
 
+      {error && (
+        <div className="space-y-2">
+          <Alert message={error} type="error" />
+          <GlassButton variant="ghost" onClick={() => setReload((r) => r + 1)}>Retry</GlassButton>
+        </div>
+      )}
       {!scope.ready ? (
-        <p className="text-sm text-on-surface/60 py-8 text-center">Loading…</p>
+        <div className="space-y-3" role="status" aria-label="Loading attendance"><Skeleton className="h-40 w-full" /></div>
       ) : !scope.isAdmin && scope.classIds.length === 0 ? (
         <GlassCard className="p-8 text-center">
           <p className="text-sm text-on-surface/60">

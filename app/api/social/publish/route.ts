@@ -24,6 +24,7 @@ const ACTIONS: PostAction[] = [
   "unschedule",
   "publish_now",
   "retry",
+  "manual_complete",
 ];
 
 /**
@@ -61,6 +62,6 @@ export async function POST(req: NextRequest) {
     return jsonOk({ post });
   } catch (e) {
     if (e instanceof SocialServiceError) return jsonError(e.message, e.status);
-    return jsonError("Social post action failed.", 500);
+    return jsonError(e instanceof Error ? e.message : "Social post action failed.", 500);
   }
 }

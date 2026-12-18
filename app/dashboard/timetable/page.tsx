@@ -15,7 +15,7 @@ import {
   TIMETABLE_DEFAULTS,
 } from "@/lib/data";
 import type { Class, Subject, Staff, TimetableEntry, TimetableConfig, TimetableSlot } from "@/lib/data";
-import { Field, GlassButton, GlassCard, Input, Modal, Select, StatusPill } from "@/components/ui";
+import { Alert, Field, GlassButton, GlassCard, Input, Modal, Select, Skeleton, StatusPill } from "@/components/ui";
 
 const ALL_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -35,7 +35,7 @@ export default function TimetablePage() {
   const [staffId, setStaffId] = useState("");
 
   const [edit, setEdit] = useState<{ day: string; start: string; entry?: TimetableEntry } | null>(null);
-  const [form, setForm] = useState({ subject_id: "", teacher: "", room: "", class_id: "" });
+  const [form, setForm] = useState({ subject_id: "", teacher_id: "", room: "", class_id: "" });
   const [confirmDel, setConfirmDel] = useState<TimetableEntry | null>(null);
   const [cfgDraft, setCfgDraft] = useState<TimetableConfig | null>(null);
   const [cfgError, setCfgError] = useState("");
@@ -73,7 +73,7 @@ export default function TimetablePage() {
   const conflicts = useMemo(() => {
     const byTeacher = new Map<string, Array<TimetableEntry & { slot: string }>>();
     entries.forEach((e) => {
-      const key = `${e.teacher}|${e.day}|${e.start}`;
+      const key = `${e.teacher_id ?? e.teacher}|${e.day}|${e.start}`;
       const arr = byTeacher.get(key) ?? [];
       arr.push({ ...e, slot: key });
       byTeacher.set(key, arr);
@@ -92,7 +92,7 @@ export default function TimetablePage() {
   const staffGrid = useMemo(() => {
     const matrix: Record<string, TimetableEntry | null> = {};
     const name = staff.find((s) => s.id === staffId)?.name ?? "";
-    entries.filter((e) => e.teacher === name).forEach((e) => {
+    entries.filter((e) => e.teacher_id === staffId || (!e.teacher_id && e.teacher === name)).forEach((e) => {
       matrix[`${e.day}|${e.start}`] = e;
     });
     return matrix;
@@ -105,7 +105,7 @@ export default function TimetablePage() {
     setEdit({ day, start, entry });
     setForm({
       subject_id: entry?.subject_id ?? "",
-      teacher: entry?.teacher ?? "",
+      teacher_id: entry?.teacher_id ?? staff.find((x) => x.name === entry?.teacher)?.id ?? (tab === "staff" ? staffId : ""),
       room: entry?.room ?? "",
       class_id: entry?.class_id ?? classId,
     });
@@ -115,8 +115,13 @@ export default function TimetablePage() {
     e.preventDefault();
     setError("");
     if (!edit) return;
-    if (!form.subject_id.trim() || !form.teacher.trim()) {
+    const teacher = staff.find((x) => x.id === form.teacher_id);
+    if (!form.subject_id.trim() || !teacher) {
       setError("Subject and teacher are required.");
+      return;
+    }
+    if (tab === "staff" && !form.class_id && !edit.entry) {
+      setError("Pick a class for this period.");
       return;
     }
     try {
@@ -125,18 +130,30 @@ export default function TimetablePage() {
       const payload = {
         class_id: form.class_id || classId,
         subject_id: form.subject_id,
-        teacher: form.teacher,
+        teacher: teacher.name,
+        teacher_id: teacher.id,
         day: edit.day,
         start: edit.start,
         end: slotEnd,
         room: form.room.trim() || undefined,
       };
-      if (tab === "staff" && staffGrid[`${edit.day}|${edit.start}`]) {
-        setError("That slot is already occupied on the staff timetable.");
+      // Conflict checks exclude the entry being edited (staff-tab edit bug).
+      const selfId = edit.entry?.id;
+      const teacherClash = entries.some((x) =>
+        x.id !== selfId && x.day === edit.day && x.start === edit.start &&
+        (x.teacher_id === teacher.id || (!x.teacher_id && x.teacher === teacher.name)));
+      if (teacherClash) {
+        setError(`${teacher.name} already teaches another class at ${edit.day} ${edit.start}.`);
+        return;
+      }
+      const classClash = entries.some((x) =>
+        x.id !== selfId && x.day === edit.day && x.start === edit.start && x.class_id === payload.class_id);
+      if (classClash) {
+        setError("That class already has a period in this slot.");
         return;
       }
       if (edit.entry) {
-        const clean = { ...payload, class_id: edit.entry.class_id };
+        const clean = { ...payload, class_id: tab === "staff" ? payload.class_id : edit.entry.class_id };
         Object.keys(clean).forEach((k) => (clean as Record<string, unknown>)[k] === undefined && delete (clean as Record<string, unknown>)[k]);
         await updateTimetableEntry(edit.entry.id, clean);
       } else {
@@ -200,7 +217,7 @@ export default function TimetablePage() {
 
   return (
     <div className="space-y-6">
-      <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
+      <header className="glass-panel no-print p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold">Timetable</h1>
           <p className="text-sm text-on-surface/60">Weekly schedule builder with conflict detection</p>
@@ -220,7 +237,12 @@ export default function TimetablePage() {
         </div>
       </header>
 
-      {error && <p className="text-xs text-error bg-rose/10 border border-rose/20 rounded-lg px-3 py-2">{error}</p>}
+      {error && (
+        <div className="no-print space-y-2">
+          <Alert message={error} type="error" />
+          <GlassButton variant="ghost" onClick={() => { setLoading(true); load(); }}>Retry</GlassButton>
+        </div>
+      )}
 
       {conflicts.length > 0 && (
         <div className="rounded-lg bg-amber/10 border border-amber/30 px-3 py-2 flex items-start gap-2">
@@ -237,7 +259,7 @@ export default function TimetablePage() {
       )}
 
       <GlassCard className="p-4 sm:p-6">
-        <div className="flex flex-wrap items-center gap-3 mb-4">
+        <div className="no-print flex flex-wrap items-center gap-3 mb-4">
           {tab === "class" ? (
             <Field label="Class">
               <Select className="!w-auto" value={classId} onChange={(e) => setClassId(e.target.value)}>
@@ -265,7 +287,7 @@ export default function TimetablePage() {
         </div>
 
         {loading ? (
-          <p className="text-sm text-on-surface/60 py-10 text-center">Loading…</p>
+          <div className="space-y-2" role="status" aria-label="Loading timetable"><Skeleton className="h-64 w-full" /></div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[640px] border-separate border-spacing-1">
@@ -312,7 +334,7 @@ export default function TimetablePage() {
                                 {entry.room && <p className="text-[9px] text-on-surface/40 truncate">{entry.room}</p>}
                               </>
                             ) : (
-                              <span className="text-[10px] text-on-surface/30">+ Add</span>
+                              <span className="text-[10px] text-on-surface/30 print:hidden">+ Add</span>
                             )}
                           </button>
                         </td>
@@ -326,7 +348,7 @@ export default function TimetablePage() {
           </div>
         )}
 
-        <div className="flex justify-end mt-4">
+        <div className="no-print flex justify-end mt-4">
           <GlassButton variant="ghost" onClick={() => window.print()}>
             <Icon name="print" className="h-5 w-5" />
             Print Timetable
@@ -361,10 +383,10 @@ export default function TimetablePage() {
               </Select>
             </Field>
             <Field label="Teacher *">
-              <Select value={form.teacher} onChange={(e) => setForm((f) => ({ ...f, teacher: e.target.value }))}>
+              <Select value={form.teacher_id} onChange={(e) => setForm((f) => ({ ...f, teacher_id: e.target.value }))}>
                 <option value="">Select teacher…</option>
                 {staff.map((x) => (
-                  <option key={x.id} value={x.name}>{x.name}</option>
+                  <option key={x.id} value={x.id}>{x.name}{x.department ? ` · ${x.department}` : ""}</option>
                 ))}
               </Select>
             </Field>
@@ -410,9 +432,13 @@ export default function TimetablePage() {
           <GlassButton
             variant="danger"
             onClick={async () => {
-              if (confirmDel) await deleteTimetableEntry(confirmDel.id);
-              setConfirmDel(null);
-              load();
+              try {
+                if (confirmDel) await deleteTimetableEntry(confirmDel.id);
+                setConfirmDel(null);
+                load();
+              } catch (err) {
+                setError((err as Error).message || "Could not remove this period.");
+              }
             }}
           >
             Remove

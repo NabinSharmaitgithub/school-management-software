@@ -241,3 +241,132 @@ export function cappedPct(part: number, whole: number): number {
   if (!Number.isFinite(part) || !Number.isFinite(whole) || whole <= 0) return 0;
   return Math.min(100, Math.max(0, (part / whole) * 100));
 }
+
+/** Hour (0-23) in Asia/Kathmandu — greeting must not follow browser TZ. */
+export function nepalHour(date: Date = new Date()): number {
+  const part = new Intl.DateTimeFormat("en-GB", {
+    timeZone: SCHOOL_TIME_ZONE, hour: "2-digit", hour12: false,
+  }).formatToParts(date).find((p) => p.type === "hour")?.value ?? "0";
+  return Number(part) % 24;
+}
+export function greetingForHour(hour: number): string {
+  if (hour < 12) return "Good morning";
+  if (hour < 17) return "Good afternoon";
+  return "Good evening";
+}
+/** Weekday name in Asia/Kathmandu, e.g. "Thursday". */
+export function nepalWeekday(date: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-US", { timeZone: SCHOOL_TIME_ZONE, weekday: "long" }).format(date);
+}
+/** Long Nepal date label, e.g. "Thursday, 18 December 2026". */
+export function nepalDateLabel(date: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: SCHOOL_TIME_ZONE, weekday: "long", day: "numeric", month: "long", year: "numeric",
+  }).format(date);
+}
+/** "2026-12" -> "December 2026" without browser-TZ month shift. */
+export function monthLabel(month: string): string {
+  const [y, m] = month.split("-").map(Number);
+  if (!y || !m) return month;
+  return new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" })
+    .format(new Date(Date.UTC(y, m - 1, 1)));
+}
+/** Attendance %: late counts as attended, everywhere. Null = no records. */
+export function attendancePct(present: number, late: number, total: number): number | null {
+  if (total <= 0) return null;
+  return cappedPct(present + late, total);
+}
+/** Invoice balance (Total Due). Void invoices owe nothing. */
+export function invoiceBalance(inv: { payable: number; paid: number; status?: string }): number {
+  if (inv.status === "VOID") return 0;
+  return Math.max(0, num(inv.payable) - num(inv.paid));
+}
+export function invoiceTotals(invs: { payable: number; paid: number; status?: string }[]) {
+  const live = invs.filter((i) => i.status !== "VOID");
+  return {
+    payable: live.reduce((s, i) => s + num(i.payable), 0),
+    paid: live.reduce((s, i) => s + num(i.paid), 0),
+    balance: live.reduce((s, i) => s + invoiceBalance(i), 0),
+  };
+}
+/** Competition rank among students WITH marks; null pct = unranked. */
+export function rankFor(pct: number | null, allPcts: (number | null)[]): { rank: number; of: number } | null {
+  const scored = allPcts.filter((p): p is number => p != null && Number.isFinite(p));
+  if (pct == null || !Number.isFinite(pct) || scored.length === 0) return null;
+  return { rank: scored.filter((p) => p > pct).length + 1, of: scored.length };
+}
+export type ResultLabel = "PASS" | "FAIL" | "NO MARKS";
+export function resultLabel(pct: number | null, passMark: number): ResultLabel {
+  if (pct == null || !Number.isFinite(pct)) return "NO MARKS";
+  return pct >= passMark ? "PASS" : "FAIL";
+}
+/** Insurance/permit state from a YYYY-MM-DD expiry vs Nepal today. */
+export function expiryState(expiry: string | undefined | null, today = todayLocal()):
+  { kind: "none" | "expired" | "soon" | "valid"; days: number | null } {
+  if (!expiry || !isDateString(expiry)) return { kind: "none", days: null };
+  const days = daysBetweenDateStrings(today, expiry);
+  if (days < 0) return { kind: "expired", days };
+  if (days <= 60) return { kind: "soon", days };
+  return { kind: "valid", days };
+}
+
+/* ---- Bulk marks switch logic (pure, tested) ---- */
+export interface BulkMarkRow {
+  student_id: string; student_name: string; roll: string;
+  obtained: string; practical: string; remarks: string;
+  status: "marked" | "absent" | "exempt"; published: boolean;
+}
+export function blankBulkRow(s: { id: string; name: string; roll?: string }): BulkMarkRow {
+  return { student_id: s.id, student_name: s.name, roll: s.roll ?? "", obtained: "", practical: "", remarks: "", status: "marked", published: false };
+}
+/**
+ * Rebuild rows for a new class/subject/term selection from scratch.
+ * Students without an existing mark for THIS selection get blank rows —
+ * previous selection values never leak across a switch.
+ */
+export function buildBulkRows(
+  students: { id: string; name: string; roll?: string }[],
+  existing: { student_id: string; marks_obtained?: number; practical_marks?: number; remarks?: string; status?: string; published?: boolean }[]
+): BulkMarkRow[] {
+  const byId = new Map(existing.map((m) => [m.student_id, m]));
+  return students.map((s) => {
+    const m = byId.get(s.id);
+    if (!m) return blankBulkRow(s);
+    return {
+      ...blankBulkRow(s),
+      obtained: m.marks_obtained != null ? String(m.marks_obtained) : "",
+      practical: m.practical_marks != null ? String(m.practical_marks) : "",
+      remarks: m.remarks ?? "",
+      status: m.status === "absent" || m.status === "exempt" ? m.status : "marked",
+      published: !!m.published,
+    };
+  });
+}
+/** CSV header detection. "Remarks" must never match the marks column. */
+export function detectCsvColumns(header: string[]): { roll: number; name: number; marks: number; practical: number; remarks: number } {
+  const h = header.map((c) => c.trim().toLowerCase());
+  const remarks = h.findIndex((c) => /remark|note|comment/.test(c));
+  const find = (re: RegExp) => h.findIndex((c, i) => i !== remarks && re.test(c));
+  return {
+    roll: find(/roll|admission|id/),
+    name: find(/name|student/),
+    marks: find(/^(marks?|score|obtained|theory)$|marks obtained|obtained marks|theory marks?/),
+    practical: find(/practical/),
+    remarks,
+  };
+}
+/** Parse admin grade-band rows ("90-100") into descending bands. */
+export function parseGradeBands(rows: { grade: string; range: string; gpa?: number }[]):
+  { grade: string; min: number; gpa: number }[] {
+  const bands = rows.map((r) => {
+    const nums = (r.range.match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
+    return { grade: r.grade.trim(), min: nums.length ? Math.min(...nums) : NaN, gpa: num(r.gpa) };
+  }).filter((b) => b.grade && Number.isFinite(b.min));
+  return bands.sort((a, b) => b.min - a.min);
+}
+export function gradeFromBands(pct: number, bands: { grade: string; min: number; gpa: number }[]):
+  { grade: string; gpa: number } | null {
+  if (!bands.length || !Number.isFinite(pct)) return null;
+  const band = bands.find((b) => pct >= b.min) ?? bands[bands.length - 1];
+  return { grade: band.grade, gpa: band.gpa };
+}

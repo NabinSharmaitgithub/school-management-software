@@ -7,6 +7,7 @@ import {
   requireCaller,
 } from "@/lib/server/notification-route";
 import {
+  NotificationDispatchError,
   processNotificationEvent,
   processOutbox,
 } from "@/lib/server/notifications";
@@ -33,7 +34,7 @@ export async function POST(req: NextRequest) {
     if (typeof body.outbox_id === "string" && body.outbox_id.length <= 300) {
       // The outbox doc was created under Firestore rules that already
       // enforced category/role; re-check the embedded event here too.
-      const result = await processOutbox(body.outbox_id, caller);
+      const result = await processOutbox(body.outbox_id, caller, { force: body.retry === true });
       return jsonOk(result);
     }
     const event = parseEvent(body.event);
@@ -44,6 +45,7 @@ export async function POST(req: NextRequest) {
     const result = await processNotificationEvent(event, caller);
     return jsonOk(result);
   } catch (err) {
+    if (err instanceof NotificationDispatchError) return jsonError(err.message, err.status);
     return jsonError((err as Error).message || "Notification dispatch failed.", 500);
   }
 }

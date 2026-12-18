@@ -17,27 +17,24 @@ import {
   listFeeStructures,
   listDiscounts,
   addDiscount,
+  updateDiscount,
+  deleteDiscount,
+  getLateFee,
   setLateFee,
+  voidInvoice,
   writeFeeAuditLog,
 } from "@/lib/data";
 import type { Class, Student, FeeInvoice, Discount, LateFee } from "@/lib/data";
 import { auth } from "@/lib/firebase";
-import { Field, GlassButton, GlassCard, Input, Modal, Select, Alert } from "@/components/ui";
+import { Field, GlassButton, GlassCard, Input, Modal, Select, Alert, Skeleton, Toast } from "@/components/ui";
 import PayrollSection from "@/components/payroll/PayrollSection";
-import { monthOptions, todayLocal } from "@/lib/utils";
+import { invoiceTotals, monthLabel, monthOptions, todayLocal } from "@/lib/utils";
 
 type Payment = { id: string; student_id: string; description: string; amount: number; date: string; method: string };
 
 function today() { return todayLocal(); }
 
 const CURR = (n: number) => `रु${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
-
-function monthLabel(month: string) {
-  const [y, m] = month.split("-");
-  if (!m) return month;
-  const d = new Date(Number(y), Number(m) - 1, 1);
-  return d.toLocaleDateString("en-US", { month: "long", year: "numeric" });
-}
 
 const MONTHS = monthOptions(12);
 
@@ -46,7 +43,9 @@ const STATUS_STYLE: Record<string, string> = {
   PARTIAL: "text-amber-600",
   PENDING: "text-on-surface/50",
   OVERDUE: "text-rose",
+  VOID: "text-on-surface/40 line-through",
 };
+const METHODS = ["Cash", "eSewa", "Khalti", "Bank Transfer", "Card", "Cheque"];
 
 export default function FinancePage() {
   const [payments, setPayments] = useState<Payment[]>([]);
@@ -69,7 +68,13 @@ export default function FinancePage() {
     amount: "",
     date: today(),
     method: "Cash",
+    invoice_id: "",
   });
+  const [loadError, setLoadError] = useState("");
+  const [toast, setToast] = useState("");
+  const [voidTarget, setVoidTarget] = useState<FeeInvoice | null>(null);
+  const [editingDiscount, setEditingDiscount] = useState<Discount | null>(null);
+  const [feeError, setFeeError] = useState("");
 
   const [tab, setTab] = useState<"collections" | "payroll" | "fees">("collections");
 
@@ -99,14 +104,16 @@ export default function FinancePage() {
 
   async function load() {
     try {
-      const [p, s, c, inv, fs, d] = await Promise.all([
+      const [p, s, c, inv, fs, d, lf] = await Promise.all([
         listPayments(),
         listStudents(),
         listClasses(),
         listInvoicesHydrated(),
         listFeeStructures(),
         listDiscounts(),
+        getLateFee(),
       ]);
+      setLateFeeState(lf);
       setPayments(p);
       setAllStudents(s);
       setStudents(Object.fromEntries(s.map((st) => [st.id, st.name])));
@@ -114,8 +121,10 @@ export default function FinancePage() {
       setInvoices(inv);
       setFeeStructures(fs);
       setDiscounts(d);
-      setLoading(false);
-    } catch {
+      setLoadError("");
+    } catch (e) {
+      setLoadError((e as Error).message || "Could not load finance data.");
+    } finally {
       setLoading(false);
     }
   }
@@ -136,6 +145,14 @@ export default function FinancePage() {
     }
     setSaving(true);
     try {
+      if (form.invoice_id) {
+        await recordInvoicePayment(form.invoice_id, amount, form.method, form.date, undefined, auth?.currentUser?.email ?? undefined);
+        setAddOpen(false);
+        setForm({ student_id: "", description: "", amount: "", date: today(), method: "Cash", invoice_id: "" });
+        setToast("Payment recorded against the invoice; its balance is updated.");
+        load();
+        return;
+      }
       await addPayment({
         student_id: form.student_id,
         description: form.description.trim(),
@@ -152,10 +169,10 @@ export default function FinancePage() {
           reason: `Manual payment: ${form.description.trim()}`,
         });
       } catch {
-        /* audit log failure must not roll back the payment */
+        setToast("Payment saved, but the audit log entry could not be written.");
       }
       setAddOpen(false);
-      setForm({ student_id: "", description: "", amount: "", date: today(), method: "Cash" });
+      setForm({ student_id: "", description: "", amount: "", date: today(), method: "Cash", invoice_id: "" });
       load();
     } catch (err) {
       setError((err as Error).message);
@@ -166,10 +183,14 @@ export default function FinancePage() {
 
   async function onDelete() {
     if (!confirm) return;
-    const p = payments.find((x) => x.id === confirm);
-    await deletePayment(confirm, auth?.currentUser?.email ?? undefined);
-    setConfirm(null);
-    load();
+    try {
+      await deletePayment(confirm, auth?.currentUser?.email ?? undefined);
+      setConfirm(null);
+      setToast("Payment deleted; any invoice balance was reversed.");
+      load();
+    } catch (err) {
+      setError((err as Error).message || "Could not delete the payment.");
+    }
   }
 
   async function onGenerate(e: React.FormEvent) {
@@ -218,21 +239,29 @@ export default function FinancePage() {
 
   async function onAddDiscount(e: React.FormEvent) {
     e.preventDefault();
+    setFeeError("");
     const value = Number(discountValue);
-    if (!discountStudent || !isFinite(value) || value < 0) return;
-    await addDiscount({
-      student_id: discountStudent,
-      type: discountType,
-      value,
-      reason: discountReason.trim(),
-      approved_by: auth?.currentUser?.email ?? "admin",
-      active: true,
-    });
-    setDiscountStudent("");
-    setDiscountType("PERCENT");
-    setDiscountValue("");
-    setDiscountReason("");
-    load();
+    if (!discountStudent) { setFeeError("Pick a student for the discount."); return; }
+    if (!isFinite(value) || value <= 0) { setFeeError("Discount value must be greater than zero."); return; }
+    if (discountType === "PERCENT" && value > 100) { setFeeError("A percent discount cannot exceed 100%."); return; }
+    try {
+      if (editingDiscount) {
+        await updateDiscount(editingDiscount.id, { student_id: discountStudent, type: discountType, value, reason: discountReason.trim() });
+        setToast("Discount updated.");
+      } else {
+        await addDiscount({
+          student_id: discountStudent, type: discountType, value,
+          reason: discountReason.trim(),
+          approved_by: auth?.currentUser?.email ?? "admin", active: true,
+        });
+        setToast("Discount added.");
+      }
+      setEditingDiscount(null);
+      setDiscountStudent(""); setDiscountType("PERCENT"); setDiscountValue(""); setDiscountReason("");
+      load();
+    } catch (err) {
+      setFeeError((err as Error).message || "Could not save the discount.");
+    }
   }
 
   function downloadReceipt(r: { number: string; inv: FeeInvoice; paid: number; method: string; date: string }) {
@@ -252,7 +281,11 @@ export default function FinancePage() {
       foot: [
         ["Total", CURR(r.inv.total)],
         ["Discount", `-${CURR(r.inv.discount)}`],
-        ["Amount Paid", CURR(r.paid)],
+        ["Late fee", CURR(r.inv.late_fee)],
+        ["Payable", CURR(r.inv.payable)],
+        ["Amount Paid (this receipt)", CURR(r.paid)],
+        ["Paid in total", CURR(r.inv.paid)],
+        ["Remaining balance", CURR(Math.max(0, r.inv.payable - r.inv.paid))],
       ],
     });
     doc.text(`Payment Method: ${r.method}`, 14, (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 10);
@@ -332,10 +365,19 @@ export default function FinancePage() {
         </div>
       </header>
 
+      {loadError && (
+        <div className="space-y-2">
+          <Alert message={loadError} type="error" />
+          <GlassButton variant="ghost" onClick={() => { setLoading(true); load(); }}>Retry</GlassButton>
+        </div>
+      )}
+      {toast && <Toast message={toast} onClose={() => setToast("")} />}
+      {error && !addOpen && !confirm && <Alert message={error} type="error" />}
+
       {tab === "collections" && (
       <GlassCard className="p-4">
         {loading ? (
-          <p className="text-sm text-on-surface/60 py-8 text-center">Loading…</p>
+          <div className="space-y-3" role="status" aria-label="Loading payments"><Skeleton className="h-10 w-full" /><Skeleton className="h-40 w-full" /></div>
         ) : payments.length === 0 ? (
           <p className="text-sm text-on-surface/60 py-8 text-center">
             No payments yet. Click “Record Payment” to add the first one.
@@ -371,7 +413,7 @@ export default function FinancePage() {
                       <button
                         onClick={() => setConfirm(p.id)}
                         className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose"
-                       aria-label="Delete">
+                       aria-label={`Delete payment for ${students[p.student_id] ?? "student"}`}>
                         <Icon name="delete" className="h-5 w-5" />
                       </button>
                     </td>
@@ -410,7 +452,7 @@ export default function FinancePage() {
             <Field label="Status">
               <Select className="!w-auto" value={invStatus} onChange={(e) => setInvStatus(e.target.value)}>
                 <option value="">All statuses</option>
-                {["PAID", "PARTIAL", "PENDING", "OVERDUE"].map((s) => (
+                {["PAID", "PARTIAL", "PENDING", "OVERDUE", "VOID"].map((s) => (
                   <option key={s} value={s}>{s}</option>
                 ))}
               </Select>
@@ -426,7 +468,10 @@ export default function FinancePage() {
             const rows = invoices
               .filter((b) => b.month === invMonth && (!invClass || b.class_id === invClass) && (!invStatus || b.status === invStatus))
               .sort((a, b) => a.student_name.localeCompare(b.student_name));
-            return rows.length === 0 ? (
+            const totals = invoiceTotals(rows);
+            return loading ? (
+              <div className="space-y-3" role="status" aria-label="Loading invoices"><Skeleton className="h-10 w-full" /><Skeleton className="h-40 w-full" /></div>
+            ) : rows.length === 0 ? (
               <p className="text-sm text-on-surface/60 py-8 text-center">
                 No invoices for {monthLabel(invMonth)}. Click “Generate Invoices” to create them.
               </p>
@@ -451,7 +496,7 @@ export default function FinancePage() {
                         <td className="py-3 pr-2 hidden md:table-cell text-on-surface/70">{b.class_name}</td>
                         <td className="py-3 pr-2 hidden lg:table-cell text-on-surface/70">{b.due_date}</td>
                         <td className="py-3 pr-2 text-right">{CURR(b.payable)}
-                          {b.late_fee > 0 && <span className="block text-[11px] text-rose">+{CURR(b.late_fee)} late</span>}
+                          {b.late_fee > 0 && <span className="block text-[11px] text-rose">incl. {CURR(b.late_fee)} late fee</span>}
                         </td>
                         <td className="py-3 pr-2 text-right text-on-surface/70">
                           {b.paid > 0 ? CURR(b.paid) : "—"}
@@ -465,9 +510,15 @@ export default function FinancePage() {
                               <Icon name="receipt_long" className="h-5 w-5" />
                               View
                             </Link>
+                            {b.status !== "VOID" && b.paid === 0 && (
+                              <GlassButton variant="ghost" onClick={() => setVoidTarget(b)} title="Void this invoice (excluded from totals)">
+                                Void
+                              </GlassButton>
+                            )}
                             <GlassButton
                               variant="ghost"
-                              disabled={b.status === "PAID"}
+                              disabled={b.status === "PAID" || b.status === "VOID"}
+                              title={b.status === "PAID" ? "Already fully paid" : b.status === "VOID" ? "Void invoices cannot take payments" : undefined}
                               onClick={() => { setPayInv(b); setPayAmount(String(b.payable - b.paid > 0 ? b.payable - b.paid : "")); setPayDate(today()); setPayError(""); }}
                             >
                               <Icon name="payments" className="h-5 w-5" />
@@ -480,10 +531,13 @@ export default function FinancePage() {
                   </tbody>
                   <tfoot>
                     <tr className="font-semibold text-on-surface">
-                      <td className="py-2 pr-2 pt-3" colSpan={2}>Due this month (all classes)</td>
+                      <td className="py-2 pr-2 pt-3" colSpan={2}>
+                        Totals for {monthLabel(invMonth)}{invClass ? ` · ${classOptions.find((c) => c.id === invClass)?.name ?? ""}` : " · all classes"}{invStatus ? ` · ${invStatus}` : ""} (void excluded)
+                      </td>
                       <td className="hidden lg:table-cell" />
-                      <td className="py-2 pr-2 pt-3 text-right">{CURR(rows.reduce((s, b) => s + (b.payable - b.paid), 0))}</td>
-                      <td colSpan={3} />
+                      <td className="py-2 pr-2 pt-3 text-right">{CURR(totals.payable)}</td>
+                      <td className="py-2 pr-2 pt-3 text-right">{CURR(totals.paid)}</td>
+                      <td className="py-2 pr-2 pt-3" colSpan={2}>Balance {CURR(totals.balance)}</td>
                     </tr>
                   </tfoot>
                 </table>
@@ -515,7 +569,7 @@ export default function FinancePage() {
             <Alert type="error" message="This class has no fee structure yet. Set one up in Settings → Fee Structure first." />
           )}
           <Field label="Single student (optional)">
-            <Select value={genStudent} onChange={(e) => setGenStudent(e.target.value)} disabled={!invClass}>
+            <Select value={genStudent} onChange={(e) => setGenStudent(e.target.value)} disabled={!invClass} title={!invClass ? "Pick a class first" : undefined}>
               <option value="">All students in class</option>
               {allStudents
                 .filter((s) => s.class_id === invClass)
@@ -540,7 +594,7 @@ export default function FinancePage() {
             <GlassButton type="button" variant="ghost" onClick={() => { setGenOpen(false); setGenMsg(""); }}>
               Cancel
             </GlassButton>
-            <GlassButton type="submit" disabled={!!invClass && !selectedClassHasFees}>
+            <GlassButton type="submit" disabled={!!invClass && !selectedClassHasFees} title={invClass && !selectedClassHasFees ? "This class has no fee structure yet" : undefined}>
               <Icon name="receipt_long" className="h-5 w-5" />
               Generate
             </GlassButton>
@@ -562,7 +616,7 @@ export default function FinancePage() {
             <div className="grid grid-cols-2 gap-4">
               <Field label="Method">
                 <Select value={payMethod} onChange={(e) => setPayMethod(e.target.value)}>
-                  {["Cash", "Card", "Bank Transfer", "UPI", "Cheque"].map((m) => (
+                  {METHODS.map((m) => (
                     <option key={m}>{m}</option>
                   ))}
                 </Select>
@@ -572,7 +626,7 @@ export default function FinancePage() {
               </Field>
             </div>
             <Field label="Transaction ref (optional)">
-              <Input placeholder="Cheque no / UPI id…" value={payRef} onChange={(e) => setPayRef(e.target.value)} />
+              <Input placeholder="Cheque no / eSewa / Khalti ref…" value={payRef} onChange={(e) => setPayRef(e.target.value)} />
             </Field>
             {payError && <Alert message={payError} type="error" />}
             <div className="flex justify-end gap-3">
@@ -616,7 +670,17 @@ export default function FinancePage() {
             <h3 className="text-sm font-medium text-on-surface mb-2">Late fee</h3>
             <form
               className="space-y-3"
-              onSubmit={(e) => { e.preventDefault(); setLateFee(lateFee); setSettingsOpen(false); }}
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setFeeError("");
+                try {
+                  await setLateFee(lateFee);
+                  setToast("Late fee settings saved.");
+                  load();
+                } catch (err) {
+                  setFeeError((err as Error).message || "Could not save late fee settings.");
+                }
+              }}
             >
               <div className="grid grid-cols-3 gap-3">
                 <Field label="Grace (days)">
@@ -629,7 +693,7 @@ export default function FinancePage() {
                   </Select>
                 </Field>
                 <Field label="Penalty">
-                  <Input type="number" min="0" value={lateFee.penalty_value} onChange={(e) => setLateFeeState({ ...lateFee, penalty_value: Number(e.target.value) || 0 })} />
+                  <Input type="number" min="0" max={lateFee.penalty_type === "PERCENT" ? 100 : undefined} value={lateFee.penalty_value} onChange={(e) => setLateFeeState({ ...lateFee, penalty_value: Number(e.target.value) || 0 })} />
                 </Field>
               </div>
               <p className="text-xs text-on-surface/60">Applied to unpaid invoices past the due date + grace period.</p>
@@ -667,17 +731,29 @@ export default function FinancePage() {
                 <Input placeholder="e.g. Sibling concession" value={discountReason} onChange={(e) => setDiscountReason(e.target.value)} />
               </Field>
               <div className="flex justify-end">
-                <GlassButton type="submit">Add discount</GlassButton>
+                <GlassButton type="submit">{editingDiscount ? "Save discount" : "Add discount"}</GlassButton>
               </div>
             </form>
+            {feeError && <Alert message={feeError} type="error" />}
             {discounts.length === 0 ? (
               <p className="text-xs text-on-surface/60">No discounts yet.</p>
             ) : (
               <ul className="space-y-1 text-sm">
                 {discounts.map((d) => (
-                  <li key={d.id} className="flex justify-between text-on-surface/80">
+                  <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 text-on-surface/80">
                     <span>{students[d.student_id] ?? d.student_id} — {d.type === "PERCENT" ? `${d.value}%` : CURR(d.value)} {d.reason && `(${d.reason})`}</span>
-                    <span className="text-on-surface/50">{d.active ? "Active" : "Inactive"}</span>
+                    <span className="flex items-center gap-2">
+                      <span className="text-on-surface/50">{d.active ? "Active" : "Inactive"}</span>
+                      <GlassButton variant="ghost" onClick={() => { setEditingDiscount(d); setDiscountStudent(d.student_id); setDiscountType(d.type); setDiscountValue(String(d.value)); setDiscountReason(d.reason ?? ""); }}>Edit</GlassButton>
+                      <GlassButton variant="ghost" onClick={async () => {
+                        try { await updateDiscount(d.id, { active: !d.active }); load(); }
+                        catch (err) { setFeeError((err as Error).message); }
+                      }}>{d.active ? "Deactivate" : "Activate"}</GlassButton>
+                      <GlassButton variant="ghost" onClick={async () => {
+                        try { await deleteDiscount(d.id); setToast("Discount deleted."); load(); }
+                        catch (err) { setFeeError((err as Error).message); }
+                      }}>Delete</GlassButton>
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -700,13 +776,13 @@ export default function FinancePage() {
                 <option value="">All classes</option>
                 {classOptions.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.name}
+                    {c.name}{c.section ? ` - ${c.section}` : ""}
                   </option>
                 ))}
               </Select>
             </Field>
             <Field label="Section">
-              <Select value={section} onChange={(e) => setSection(e.target.value)} disabled={!classId}>
+              <Select value={section} onChange={(e) => setSection(e.target.value)} disabled={!classId} title={!classId ? "Pick a class first" : undefined}>
                 <option value="">{classId ? "All sections" : "Select class"}</option>
                 {sectionOptions.map((s) => (
                   <option key={s} value={s}>{s}</option>
@@ -737,6 +813,28 @@ export default function FinancePage() {
               ))}
             </Select>
           </Field>
+          <Field label="Apply to invoice (optional)">
+            <Select
+              value={form.invoice_id}
+              onChange={(e) => setForm((f) => ({ ...f, invoice_id: e.target.value }))}
+              disabled={!form.student_id}
+              title={!form.student_id ? "Pick a student first" : undefined}
+            >
+              <option value="">Standalone payment (does not reduce an invoice balance)</option>
+              {invoices
+                .filter((i) => i.student_id === form.student_id && i.status !== "PAID" && i.status !== "VOID")
+                .map((i) => (
+                  <option key={i.id} value={i.id}>
+                    {monthLabel(i.month)} — balance {CURR(Math.max(0, i.payable - i.paid))}
+                  </option>
+                ))}
+            </Select>
+            <p className="mt-1 text-xs text-on-surface/60">
+              {form.invoice_id
+                ? "This payment will reduce that invoice's balance."
+                : "Standalone payments are recorded in Collections only and do not change any invoice balance — pick an invoice to apply it."}
+            </p>
+          </Field>
           <Field label="Description *">
             <Input
               placeholder="e.g. Tuition fee — March"
@@ -762,7 +860,7 @@ export default function FinancePage() {
                 value={form.method}
                 onChange={(e) => setForm((f) => ({ ...f, method: e.target.value }))}
               >
-                {["Cash", "Card", "Bank Transfer", "UPI", "Cheque"].map((m) => (
+                {METHODS.map((m) => (
                   <option key={m}>{m}</option>
                 ))}
               </Select>
@@ -787,6 +885,29 @@ export default function FinancePage() {
             </GlassButton>
           </div>
         </form>
+      </Modal>
+
+      <Modal open={!!voidTarget} onClose={() => setVoidTarget(null)} title="Void invoice?">
+        <p className="text-sm text-on-surface/70 mb-6">
+          Void the {voidTarget ? monthLabel(voidTarget.month) : ""} invoice for {voidTarget?.student_name}?
+          It will be excluded from all totals and cannot take payments. This is for invoices
+          issued in error.
+        </p>
+        <div className="flex justify-end gap-3">
+          <GlassButton variant="ghost" onClick={() => setVoidTarget(null)}>Cancel</GlassButton>
+          <GlassButton variant="danger" onClick={async () => {
+            if (!voidTarget) return;
+            try {
+              await voidInvoice(voidTarget.id, auth?.currentUser?.email ?? undefined);
+              setVoidTarget(null);
+              setToast("Invoice voided.");
+              load();
+            } catch (err) {
+              setError((err as Error).message || "Could not void the invoice.");
+              setVoidTarget(null);
+            }
+          }}>Void invoice</GlassButton>
+        </div>
       </Modal>
 
       <Modal open={!!confirm} onClose={() => setConfirm(null)} title="Delete payment?">

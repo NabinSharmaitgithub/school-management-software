@@ -7,15 +7,15 @@ import { Users } from "lucide-react";
 import { computeIemisReport } from "@/lib/iemis";
 import { Alert, Card, DataTable, PageHeader, Skeleton, StatCard } from "@/components/ui";
 import {
-  CategoryTable, defaultExamTerm, IemisGate, IemisNav, ImportPanel,
-  IssuesList, MissingList, SessionSelect, useIemisData, useIemisSession,
+  CategoryTable, IemisGate, IemisNav, ImportPanel,
+  IssuesList, MissingList, SessionScopeNote, SessionSelect, useIemisData, useIemisSession,
 } from "@/components/iemis/shared";
 
 function Teachers() {
   const [session, setSession] = useIemisSession();
   const data = useIemisData(session);
   const report = useMemo(
-    () => computeIemisReport(data.dataset(defaultExamTerm(data.examTerms))),
+    () => computeIemisReport(data.dataset()),
     [data]
   );
   if (data.loading) return <Skeleton className="h-96 w-full" />;
@@ -26,15 +26,16 @@ function Teachers() {
     <div className="space-y-6">
       <PageHeader
         title="IEMIS teachers"
-        description="Aggregated from staff records (active + on leave). Fill iemis_* fields per teacher — employment type, qualification, training, teaching level — via bulk CSV import below."
+        description="Teaching staff only (teachers, principal/head, facilitators; active + on leave) — non-teaching staff are not counted. Fill iemis_* fields per teacher — employment type, qualification, training, teaching level — via bulk CSV import below."
         actions={<SessionSelect session={session} onChange={setSession} />}
       />
       <IemisNav current="/dashboard/iemis/teachers" />
       {data.error && <Alert message={data.error} />}
       {data.docsError && <Alert type="warning" message={data.docsError} />}
+      <SessionScopeNote report={report} />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard icon={Users} label="Teachers / staff counted"
+        <StatCard icon={Users} label="Teachers counted (teaching staff)"
           value={String(teachers.total)}
           sub={`${teachers.byGender.female} female · ${teachers.byGender.male} male · ${teachers.byGender.unknown} gender not recorded`} />
         <StatCard icon={Users} label="Permanent"
@@ -105,7 +106,7 @@ function Teachers() {
         <h2 className="text-base font-bold text-on-surface">Missing fields</h2>
         <MissingList missing={teachers.missing} />
       </Card>
-      <ImportPanel kind="staff" students={data.students} staff={data.staff}
+      <ImportPanel kind="staff" students={data.students} staff={data.staff} classes={data.classes}
         onApplied={data.reload} />
     </div>
   );

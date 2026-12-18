@@ -11,7 +11,8 @@ import {
   onForegroundPush,
   type InboxNotification,
 } from "@/lib/notification-client";
-import { CATEGORY_LABELS } from "@/lib/notifications";
+import { CATEGORY_LABELS, dispatchOutcome, hrefForRole } from "@/lib/notifications";
+import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 import { Button, FormField, Input, Modal, Textarea } from "@/components/ui";
 import { cn } from "@/lib/cn";
 
@@ -44,16 +45,19 @@ export function NotificationBell({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [toast, setToast] = useState<{ title: string; body: string; href?: string } | null>(null);
+  const [notice, setNotice] = useState("");
+  const [limit, setLimit] = useState(50);
+  const scope = useTeacherScope();
   const boxRef = useRef<HTMLDivElement>(null);
   const studentKey = studentIds.join(",");
 
   const load = useCallback(async () => {
     try {
-      setItems(await listMyNotifications(studentKey ? studentKey.split(",") : []));
+      setItems(await listMyNotifications(studentKey ? studentKey.split(",") : [], limit));
     } catch {
       /* rules/auth handle access; keep the bell quiet */
     }
-  }, [studentKey]);
+  }, [studentKey, limit]);
 
   useEffect(() => {
     load();
@@ -106,14 +110,18 @@ export function NotificationBell({
         body: body.trim() || title.trim(),
         audience: { roles: ["Admin", "Teacher", "Student", "Parent"] },
         channels: { push: true, sms },
-        dedupe_key: `bell:${title.trim()}:${body.trim()}:${new Date().toISOString().slice(0, 13)}`,
+        dedupe_key: `bell:${Date.now()}`,
       });
-      if (!result.configured) {
+      const outcome = dispatchOutcome(result, { push: true, sms });
+      if (outcome.status === "failed" || outcome.status === "queued_not_configured") {
         setError(
-          "Queued, but server notifications are not configured yet (service account). Nothing was sent — see Admin Settings → Notifications."
+          outcome.status === "queued_not_configured"
+            ? "Queued, but server notifications are not configured yet (service account). Nothing was sent — see Admin Settings → Notifications."
+            : outcome.message
         );
         return;
       }
+      setNotice(outcome.message);
       setTitle("");
       setBody("");
       setSms(false);
@@ -186,6 +194,11 @@ export function NotificationBell({
             </div>
           </div>
 
+          {notice && (
+            <p role="status" className="px-1 pb-2 text-xs font-medium text-teal-800 dark:text-teal-200">
+              {notice}
+            </p>
+          )}
           <div className="max-h-80 space-y-2 overflow-y-auto">
             {items.length === 0 ? (
               <p className="py-6 text-center text-sm text-muted">
@@ -222,8 +235,11 @@ export function NotificationBell({
                   }
                   setOpen(false);
                 };
-                return n.href ? (
-                  <Link key={n.id} href={n.href} className={cls} onClick={onClick}>
+                const href = n.href
+                  ? hrefForRole(n.category ?? "broadcast", scope.role, n.href)
+                  : undefined;
+                return href ? (
+                  <Link key={n.id} href={href} className={cls} onClick={onClick}>
                     {inner}
                   </Link>
                 ) : (
@@ -234,6 +250,15 @@ export function NotificationBell({
               })
             )}
           </div>
+          {items.length >= limit && (
+            <button
+              type="button"
+              onClick={() => setLimit((l) => l + 50)}
+              className="mt-2 w-full rounded-md px-2 py-2 text-xs font-medium text-primary hover:underline"
+            >
+              Show more (latest {limit} shown)
+            </button>
+          )}
         </div>
       )}
 

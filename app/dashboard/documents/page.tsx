@@ -15,8 +15,10 @@ import {
 } from "lucide-react";
 import { listStudents, listClasses, getSchoolSettings } from "@/lib/data";
 import type { Student, Class, SchoolSettings } from "@/lib/data";
+import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 import {
   Alert,
+  Button,
   Card,
   EmptyState,
   FormField,
@@ -77,12 +79,14 @@ const DOCUMENT_TYPES: {
 ];
 
 export default function DocumentsPage() {
+  const scope = useTeacherScope();
   const [students, setStudents] = useState<Student[]>([]);
   const [classes, setClasses] = useState<Class[]>([]);
   const [settings, setSettings] = useState<SchoolSettings | null>(null);
   const [selectedStudent, setSelectedStudent] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -107,7 +111,7 @@ export default function DocumentsPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadKey]);
 
   const student = students.find((s) => s.id === selectedStudent);
   const canGenerate = Boolean(student && !student.archived && settings);
@@ -126,7 +130,14 @@ export default function DocumentsPage() {
     );
   }
 
-  if (error) return <Alert message={error} type="error" />;
+  if (error) {
+    return (
+      <div className="space-y-3">
+        <Alert message={error} type="error" />
+        <Button variant="ghost" onClick={() => { setLoading(true); setReloadKey((k) => k + 1); }}>Retry</Button>
+      </div>
+    );
+  }
 
   if (students.length === 0) {
     return (
@@ -175,7 +186,10 @@ export default function DocumentsPage() {
 
       {student && (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {DOCUMENT_TYPES.map((doc) => {
+          {DOCUMENT_TYPES.filter(
+            // Fee slips are admin-only (fee/payment data; rules deny teachers).
+            (doc) => doc.key !== "fee-slip" || scope.isAdmin
+          ).map((doc) => {
             const Icon = doc.icon;
             const card = (
               <Card

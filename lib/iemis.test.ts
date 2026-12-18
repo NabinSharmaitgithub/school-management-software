@@ -1,26 +1,38 @@
 import { describe, expect, it } from "vitest";
 import {
+  adToBs,
   aggregateAchievement,
   aggregateAttendance,
   aggregateEnrolment,
   aggregateTeachers,
   aggregateTransitions,
   buildExportTables,
+  canCompleteChecklistTask,
   checklistProgress,
   computeIemisReport,
   currentBsYear,
   exportTableToCsv,
+  exportTablesForFlash,
   importTemplateCsv,
+  isTeachingRole,
+  isValidBsDate,
+  normalizeQualification,
+  normalizeTraining,
+  overallCompleteness,
   internalEfficiency,
   normalizeEthnicity,
   parseCsv,
   parseGrade,
   parseIemisImportCsv,
   printableSummary,
+  resolveImportMatches,
   summarizeFinance,
   survivalRate,
   validateEnrolment,
+  validateFinance,
+  validateStudentRecords,
   validateTransitions,
+  withClearedFields,
   type IemisClassInput,
   type IemisDataset,
   type IemisStaffInput,
@@ -173,7 +185,8 @@ describe("attendance and achievement", () => {
       { date: "2026-05-02", class_id: "c1a", student_id: "s2", status: "present" },
       { date: "2026-06-01", class_id: "c1a", student_id: "s1", status: "present" },
     ], students, classes);
-    const may = agg.monthly.find((r) => r.period === "2026-05" && r.level === "ALL")!;
+    const may = agg.monthly.find((r) => r.period === "2083-01" && r.level === "ALL")!;
+    expect(may.periodLabel).toBe("Baisakh 2083 BS");
     expect(may.schoolDays).toBe(2);
     expect(may.attendancePct).toBe(75);
     expect(may.late).toBe(1);
@@ -184,11 +197,11 @@ describe("attendance and achievement", () => {
 
   it("aggregates final-exam achievement per grade", () => {
     const rows = aggregateAchievement([
-      { student_id: "s1", subject_id: "math", exam_term: "Final", marks_obtained: 90, max_marks: 100 },
-      { student_id: "s1", subject_id: "eng", exam_term: "Final", marks_obtained: 80, max_marks: 100 },
-      { student_id: "s2", subject_id: "math", exam_term: "Final", marks_obtained: 30, max_marks: 100 },
-      { student_id: "s2", subject_id: "eng", exam_term: "Final", marks_obtained: 30, max_marks: 100 },
-      { student_id: "s1", subject_id: "math", exam_term: "Mid", marks_obtained: 0, max_marks: 100 },
+      { student_id: "s1", subject_id: "math", exam_term: "Final", marks_obtained: 90, max_marks: 100, published: true },
+      { student_id: "s1", subject_id: "eng", exam_term: "Final", marks_obtained: 80, max_marks: 100, published: true },
+      { student_id: "s2", subject_id: "math", exam_term: "Final", marks_obtained: 30, max_marks: 100, published: true },
+      { student_id: "s2", subject_id: "eng", exam_term: "Final", marks_obtained: 30, max_marks: 100, published: true },
+      { student_id: "s1", subject_id: "math", exam_term: "Mid", marks_obtained: 0, max_marks: 100, published: true },
     ], students, classes, { examTerm: "Final" });
     const g1 = rows.find((r) => r.level === "1")!;
     expect(g1.studentsAssessed).toBe(2);
@@ -229,6 +242,7 @@ describe("finance", () => {
 
 const dataset: IemisDataset = {
   session: "2083",
+  currentSession: "2083",
   profile: {
     iemisCode: "123456789", schoolName: "=HACK() School", schoolType: "community",
     levelsOffered: ["ECED", "1", "5"], establishedYearBs: 2040,
@@ -252,7 +266,7 @@ const dataset: IemisDataset = {
     { date: "2026-05-01", class_id: "c1a", student_id: "s1", status: "present" },
   ],
   marks: [
-    { student_id: "s1", subject_id: "math", exam_term: "Final", marks_obtained: 90, max_marks: 100 },
+    { student_id: "s1", subject_id: "math", exam_term: "Final", marks_obtained: 90, max_marks: 100, published: true },
   ],
   examTerm: "Final",
   refDate,
@@ -276,14 +290,20 @@ describe("report, completeness and export", () => {
   it("shapes export tables with safe filenames and headers", () => {
     const tables = buildExportTables(dataset, report);
     const enrolment = tables.find((t) => t.id === "enrolment-by-grade")!;
-    expect(enrolment.filename).toBe("iemis-2083-enrolment-by-grade.csv");
+    expect(enrolment.filename).toBe("iemis-2083-flash1-enrolment-by-grade.csv");
+    expect(enrolment.flash).toBe("flash1");
     expect(enrolment.headers).toContain("Female");
     expect(enrolment.rows[enrolment.rows.length - 1][0]).toBe("TOTAL");
     // Aggregate tables must not leak student names.
     const aggregateCsv = tables
-      .filter((t) => t.id !== "missing-fields")
+      .filter((t) => t.submission && t.id !== "committees" && t.id !== "school-profile")
       .map(exportTableToCsv).join("");
     expect(aggregateCsv).not.toContain("Asha");
+    // Working lists are never submission tables; Flash separation holds.
+    expect(tables.find((t) => t.id === "missing-fields")!.submission).toBe(false);
+    expect(exportTablesForFlash(tables, "flash1").some((t) => t.id === "finance")).toBe(false);
+    expect(exportTablesForFlash(tables, "flash2").some((t) => t.id === "finance")).toBe(true);
+    expect(exportTablesForFlash(tables, "flash2").some((t) => t.id === "enrolment-by-grade")).toBe(false);
   });
 
   it("escapes spreadsheet formula injection in CSV export", () => {
@@ -349,5 +369,232 @@ describe("CSV import", () => {
     expect(staffResult.errors[0].line).toBe(3);
     expect(importTemplateCsv("students")).toContain("admission_number");
     expect(importTemplateCsv("staff")).toContain("iemis_employment_type");
+  });
+});
+
+describe("QA regressions: BS calendar and session scoping", () => {
+  it("converts AD dates to BS months", () => {
+    expect(adToBs("2025-04-14")).toMatchObject({ year: 2082, month: 1, day: 1 });
+    expect(adToBs("2026-05-01")).toMatchObject({ year: 2083, month: 1, monthName: "Baisakh" });
+    expect(adToBs("2026-06-01")).toMatchObject({ year: 2083, month: 2, monthName: "Jestha" });
+    expect(adToBs("2026-02-30")).toBeNull();
+    expect(isValidBsDate("2083-02-31")).toBe(true);
+    expect(isValidBsDate("2083-02-32")).toBe(false); // Jestha 2083 has 31 days
+    expect(isValidBsDate("2083-13-01")).toBe(false);
+  });
+
+  it("scopes attendance to the BS session and excludes archived/duplicates", () => {
+    const agg = aggregateAttendance([
+      { date: "2026-05-01", class_id: "c1a", student_id: "s1", status: "present" },
+      { date: "2026-05-01", class_id: "c1a", student_id: "s1", status: "absent" }, // duplicate day
+      { date: "2025-05-01", class_id: "c1a", student_id: "s1", status: "present" }, // 2082 BS
+      { date: "2026-05-01", class_id: "c1a", student_id: "s7", status: "present" }, // archived
+      { date: "2026-05-01", class_id: "c1a", student_id: "ghost", status: "present" },
+    ], students, classes, { session: "2083" });
+    const annual = agg.annual.find((r) => r.level === "ALL")!;
+    expect(annual.records).toBe(1);
+    expect(annual.absent).toBe(1); // last duplicate wins
+    expect([...new Set(agg.monthly.map((r) => r.period))]).toEqual(["2083-01"]);
+  });
+
+  it("past session: current snapshot labelled and omitted from submission export", () => {
+    const report = computeIemisReport({ ...dataset, session: "2082" });
+    expect(report.currentDataOnly).toBe(true);
+    expect(report.readyToSubmit).toBe(false);
+    expect(report.issues.some((i) => i.code === "current-data-only")).toBe(true);
+    const tables = buildExportTables({ ...dataset, session: "2082" }, report);
+    expect(tables.some((t) => t.id === "enrolment-by-grade")).toBe(false);
+    expect(tables.some((t) => t.id === "teachers-by-qualification")).toBe(false);
+    expect(tables.some((t) => t.id === "attendance-monthly")).toBe(true);
+    // 2082 attendance: dataset record is 2026-05-01 (2083 BS), so none.
+    expect(report.attendance.annual).toHaveLength(0);
+  });
+});
+
+describe("QA regressions: achievement", () => {
+  const mark = (over: Record<string, unknown>) => ({
+    student_id: "s1", subject_id: "math", exam_term: "Final",
+    marks_obtained: 40, max_marks: 75, published: true, ...over,
+  }) as never;
+
+  it("includes practical marks in obtained and max", () => {
+    const rows = aggregateAchievement([
+      mark({ has_practical: true, practical_marks: 20, max_practical_marks: 25 }),
+    ], students, classes, { examTerm: "Final" });
+    expect(rows.find((r) => r.level === "ALL")!.avgPct).toBe(60); // 60/100
+  });
+
+  it("excludes unpublished, archived-student, duplicate and other-year marks", () => {
+    const rows = aggregateAchievement([
+      mark({ marks_obtained: 75, academic_year: "2083" }),
+      mark({ marks_obtained: 0, academic_year: "2083" }), // duplicate: last wins
+      mark({ student_id: "s2", published: false, marks_obtained: 75 }),
+      mark({ student_id: "s7", marks_obtained: 75 }), // archived
+      mark({ student_id: "s3", subject_id: "eng", marks_obtained: 75, academic_year: "2082" }),
+    ], students, classes, { examTerm: "Final", session: "2083", currentSession: "2083" });
+    const all = rows.find((r) => r.level === "ALL")!;
+    expect(all.studentsAssessed).toBe(1);
+    expect(all.avgPct).toBe(0);
+  });
+
+  it("untagged marks are not claimed for a past session", () => {
+    const rows = aggregateAchievement([mark({})], students, classes,
+      { examTerm: "Final", session: "2082", currentSession: "2083" });
+    expect(rows).toHaveLength(0);
+  });
+});
+
+describe("QA regressions: teachers", () => {
+  it("counts teaching staff only; gender-missing teachers stay in totals", () => {
+    const pool: IemisStaffInput[] = [
+      { id: "a", name: "A", role: "Teacher", department: "Maths", status: "active" },
+      { id: "b", name: "B", role: "Principal", department: "Office", status: "active", iemis_gender: "female" },
+      { id: "c", name: "C", role: "Accountant", department: "Finance", status: "active", iemis_gender: "male" },
+      { id: "d", name: "D", role: "Librarian", department: "Library", status: "active" },
+      { id: "e", name: "E", role: "ECED Facilitator", department: "ECED", status: "on_leave", iemis_gender: "female" },
+    ];
+    expect(isTeachingRole("Head Teacher")).toBe(true);
+    expect(isTeachingRole("Accountant")).toBe(false);
+    const agg = aggregateTeachers(pool, { refDate, teachersOnly: true });
+    expect(agg.total).toBe(3);
+    expect(agg.byGender).toMatchObject({ female: 2, unknown: 1, total: 3 });
+    for (const rows of [agg.byQualification, agg.byEmployment, agg.byTraining]) {
+      expect(rows.reduce((sum, r) => sum + r.counts.total, 0)).toBe(3);
+    }
+    // Report path passes teachersOnly too.
+    const report = computeIemisReport({ ...dataset, staff: pool });
+    expect(report.teachers.total).toBe(3);
+  });
+});
+
+describe("QA regressions: completeness", () => {
+  it("untouched infrastructure (legacy all-false) is 0%, not ~45%", () => {
+    const report = computeIemisReport({
+      ...dataset,
+      infrastructure: {
+        library: false, scienceLab: false, computerLab: false,
+        playground: false, electricity: false,
+      },
+    });
+    expect(report.completeness.find((c) => c.id === "infrastructure")!.pct).toBe(0);
+  });
+
+  it("overall is the shared weighted computation; ready needs no errors", () => {
+    const report = computeIemisReport(dataset);
+    expect(report.overallPct).toBe(overallCompleteness(report.completeness));
+    expect(report.readyToSubmit).toBe(false); // unmapped-class error exists
+    const blocked = canCompleteChecklistTask("f1-validate", report.issues);
+    expect(blocked.ok).toBe(false);
+    expect(canCompleteChecklistTask("f1-profile", report.issues).ok).toBe(true);
+    expect(canCompleteChecklistTask("f1-export", []).ok).toBe(true);
+  });
+
+  it("export TOTAL rows reconcile including unmapped students", () => {
+    const report = computeIemisReport(dataset);
+    const tables = buildExportTables(dataset, report);
+    const grade = tables.find((t) => t.id === "enrolment-by-grade")!;
+    const unmapped = grade.rows.find((r) => String(r[0]).startsWith("Unmapped"))!;
+    const total = grade.rows[grade.rows.length - 1];
+    expect(unmapped[5]).toBe(1);
+    expect(total[5]).toBe(report.enrolment.total);
+    const ethnicity = tables.find((t) => t.id === "enrolment-by-ethnicity")!;
+    expect(ethnicity.rows[ethnicity.rows.length - 1][5]).toBe(report.enrolment.total);
+    const finance = tables.find((t) => t.id === "finance")!;
+    expect(finance.rows.some((r) => r[0] === "Grant — teacher salary" && r[1] === 100)).toBe(true);
+  });
+});
+
+describe("QA regressions: import safety", () => {
+  it("rejects substring-trap categories and invalid DOBs", () => {
+    expect(normalizeTraining("not trained")).toBe("untrained");
+    expect(normalizeTraining("no training")).toBe("untrained");
+    expect(normalizeQualification("Basic")).toBe("other");
+    const staffResult = parseIemisImportCsv(
+      "email,iemis_training,iemis_qualification\n"
+      + "a@example.com,not trained,Basic\n"
+      + "b@example.com,trained,Bachelor's",
+      "staff");
+    expect(staffResult.updates).toHaveLength(1);
+    expect(staffResult.updates[0].fields.iemis_training).toBe("trained");
+    expect(staffResult.errors[0].line).toBe(2);
+    const studentResult = parseIemisImportCsv(
+      "admission_number,dob\nADM-1,2019-02-30\nADM-2,2019-02-28", "students");
+    expect(studentResult.updates).toHaveLength(1);
+    expect(studentResult.errors[0].line).toBe(2);
+  });
+
+  it("detects duplicate headers; '-' clears, blank leaves unchanged", () => {
+    expect(parseIemisImportCsv(
+      "admission_number,gender,gender\nADM-1,female,female", "students")
+      .errors.some((e) => e.message.includes("Duplicate column"))).toBe(true);
+    const result = parseIemisImportCsv(
+      "admission_number,iemis_ethnicity,iemis_scholarship\nADM-1,-,", "students");
+    expect(result.updates[0].fields).toEqual({ iemis_ethnicity: null });
+  });
+
+  it("ambiguous roll-number matches are rejected, class-scoped ones resolve", () => {
+    const roster: IemisStudentInput[] = [
+      { id: "x1", name: "X1", class_id: "c1a", roll_number: "1" },
+      { id: "x2", name: "X2", class_id: "c5", roll_number: "1" },
+    ];
+    const ambiguous = parseIemisImportCsv(
+      "roll_number,iemis_ethnicity\n1,dalit", "students");
+    const [match] = resolveImportMatches(ambiguous.updates, "students", roster, [], classes);
+    expect(match.id).toBeNull();
+    expect(match.error).toContain("ambiguous");
+    const scoped = parseIemisImportCsv(
+      "roll_number,class_name,section,iemis_ethnicity\n1,Grade 5,A,dalit", "students");
+    const [scopedMatch] = resolveImportMatches(scoped.updates, "students", roster, [], classes);
+    expect(scopedMatch.id).toBe("x2");
+    const dupEmail = resolveImportMatches(
+      parseIemisImportCsv("email,iemis_training\na@example.com,trained", "staff").updates,
+      "staff", [], [
+        { id: "t1", name: "T1", role: "Teacher", department: "", status: "active", email: "a@example.com" },
+        { id: "t2", name: "T2", role: "Teacher", department: "", status: "active", email: "A@example.com" },
+      ]);
+    expect(dupEmail[0].id).toBeNull();
+  });
+
+  it("cleared fields become delete sentinels, arrays strip instead", () => {
+    const DEL = Symbol("delete");
+    const payload = withClearedFields(
+      { phone: undefined, eced: { type: undefined, facilitators: 2 },
+        members: [{ name: "Sita", gender: undefined }] }, DEL) as never as {
+          phone: unknown; eced: Record<string, unknown>;
+          members: Record<string, unknown>[];
+        };
+    expect(payload.phone).toBe(DEL);
+    expect(payload.eced.type).toBe(DEL);
+    expect(payload.eced.facilitators).toBe(2);
+    expect("gender" in payload.members[0]).toBe(false);
+  });
+});
+
+describe("QA regressions: validation and parseGrade", () => {
+  it("flags invalid DOB and garbage categories", () => {
+    const issues = validateStudentRecords([
+      { id: "z1", name: "Zed", class_id: "c1a", dob: "2019-02-30",
+        iemis_ethnicity: "not-a-group", iemis_status: "vanished" },
+    ], refDate);
+    expect(issues.some((i) => i.code === "dob-invalid" && i.severity === "error")).toBe(true);
+    expect(issues.some((i) => i.code === "category-unrecognised")).toBe(true);
+    expect(issues.some((i) => i.code === "status-unrecognised")).toBe(true);
+  });
+
+  it("rejects negative finance", () => {
+    const issues = validateFinance({ grants: { teacherSalary: -5 }, auditDateBs: "2083-02-32" });
+    expect(issues.some((i) => i.code === "finance-negative" && i.severity === "error")).toBe(true);
+    expect(issues.some((i) => i.code === "bs-date-invalid")).toBe(true);
+  });
+
+  it("parseGrade does not turn room/section numbers into grades", () => {
+    expect(parseGrade("Room 101")).toBeNull();
+    expect(parseGrade("Section 2")).toBeNull();
+    expect(parseGrade("Grade 5 - Room 101")).toBe("5");
+    expect(parseGrade("5A")).toBe("5");
+    expect(parseGrade("5th Grade")).toBe("5");
+    expect(parseGrade("Class X")).toBe("10");
+    expect(parseGrade("LKG")).toBe("ECED");
+    expect(parseGrade("Grade 13")).toBeNull();
   });
 });

@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { staffAttendanceFor, staffByEmail } from "@/lib/data";
 import { currentMonthLocal, shiftMonth } from "@/lib/utils";
 import type { StaffAttendance } from "@/lib/data";
-import { GlassCard, GlassButton, StatusPill } from "@/components/ui";
+import { Alert, GlassCard, GlassButton, Skeleton, StatusPill } from "@/components/ui";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 
 const MONTH_LABELS = [
@@ -27,6 +27,8 @@ export default function MyAttendancePage() {
   const [records, setRecords] = useState<StaffAttendance[] | null>(null);
   const [staffId, setStaffId] = useState<string>("");
   const [staffResolved, setStaffResolved] = useState(false);
+  const [error, setError] = useState("");
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     if (!scope.ready) return; // wait for auth before deciding anything
@@ -37,26 +39,27 @@ export default function MyAttendancePage() {
     let cancelled = false;
     // Scoped lookup by email — no download-all staff.
     staffByEmail(scope.email)
-      .then((me) => { if (!cancelled) setStaffId(me?.id ?? ""); })
-      .catch(() => {})
+      .then((me) => { if (!cancelled) { setStaffId(me?.id ?? ""); setError(""); } })
+      .catch((e: Error) => { if (!cancelled) setError(e.message || "Could not load your staff profile."); })
       .finally(() => { if (!cancelled) setStaffResolved(true); });
     return () => { cancelled = true; };
-  }, [scope.ready, scope.email]);
+  }, [scope.ready, scope.email, reload]);
 
   useEffect(() => {
     if (!staffId) return;
     let cancelled = false;
+    setRecords(null);
     staffAttendanceFor(staffId, month)
       .then((r) => {
-        if (!cancelled) setRecords(r);
+        if (!cancelled) { setRecords(r); setError(""); }
       })
-      .catch(() => {
-        if (!cancelled) setRecords([]);
+      .catch((e: Error) => {
+        if (!cancelled) setError(e.message || "Could not load attendance records.");
       });
     return () => {
       cancelled = true;
     };
-  }, [staffId, month]);
+  }, [staffId, month, reload]);
 
   const byDate = new Map(records?.map((r) => [r.date, r.status]) ?? []);
   const recorded = records ?? [];
@@ -73,7 +76,7 @@ export default function MyAttendancePage() {
           <p className="text-sm text-on-surface/60">Your recorded attendance by month.</p>
         </div>
         <div className="flex items-center gap-2">
-          <GlassButton variant="ghost" onClick={() => setMonth(shift(month, -1))}>
+          <GlassButton variant="ghost" aria-label="Previous month" onClick={() => setMonth(shift(month, -1))}>
             <Icon name="chevron_left" className="h-5 w-5" />
           </GlassButton>
           <span className="text-sm font-medium text-on-surface w-36 text-center">
@@ -81,6 +84,8 @@ export default function MyAttendancePage() {
           </span>
           <GlassButton
             variant="ghost"
+            aria-label="Next month"
+            title={month >= now ? "Already at the current month" : undefined}
             disabled={month >= now}
             onClick={() => setMonth(shift(month, 1))}
           >
@@ -89,8 +94,14 @@ export default function MyAttendancePage() {
         </div>
       </header>
 
-      {!scope.ready || !staffResolved ? (
-        <p className="text-sm text-on-surface/60 py-8 text-center">Loading…</p>
+      {error && (
+        <div className="space-y-2">
+          <Alert message={error} type="error" />
+          <GlassButton variant="ghost" onClick={() => { setStaffResolved(false); setReload((r) => r + 1); }}>Retry</GlassButton>
+        </div>
+      )}
+      {!scope.ready || !staffResolved || (staffId && records === null && !error) ? (
+        <div className="space-y-3" role="status" aria-label="Loading my attendance"><Skeleton className="h-28 w-full" /><Skeleton className="h-64 w-full" /></div>
       ) : !staffId ? (
         <GlassCard className="p-8 text-center">
           <p className="text-sm text-on-surface/60">
@@ -102,7 +113,7 @@ export default function MyAttendancePage() {
       ) : (
         <>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-6">
-            <MiniStat label="Days present" value={String(present)} />
+            <MiniStat label="Days present or late" value={String(present)} />
             <MiniStat label="Days absent" value={String(recorded.length - present)} />
             <MiniStat label="Attendance rate" value={pct === null ? "–" : `${pct}%`} />
             <MiniStat label="Recorded days" value={`${recorded.length}/${total}`} />

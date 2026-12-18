@@ -20,6 +20,7 @@ import {
 } from "firebase/firestore";
 import { auth, db, firebaseApp, firebaseConfig } from "@/lib/firebase";
 import {
+  categoryForEventKind,
   dedupeKey,
   mergePreferences,
   type NotificationCategory,
@@ -64,27 +65,10 @@ export type DispatchSummary = {
   push: Record<string, number>;
   sms: Record<string, number>;
   deduped: number;
+  retryable?: number;
   note?: string;
   outboxStatus?: string;
 };
-
-function categoryForEvent(event: NotificationEvent): NotificationCategory {
-  switch (event.kind) {
-    case "attendance_absent":
-      return "attendance";
-    case "fee_invoice":
-    case "fee_reminders":
-      return "fee";
-    case "results_published":
-      return "results";
-    case "leave_decision":
-      return "leave";
-    case "broadcast":
-      return "broadcast";
-    case "test":
-      return "system";
-  }
-}
 
 async function authedFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const user = auth?.currentUser;
@@ -115,9 +99,14 @@ export async function dispatchNotification(
   const outboxId = dedupeKey([event.kind, JSON.stringify(event)]);
   const ref = doc(db, "notification_outbox", outboxId);
   const existing = await getDoc(ref).catch(() => null);
+  if (existing?.exists() && existing.data()?.status === "invalid") {
+    throw new Error(
+      "This notification was rejected as invalid (outside your sending rights) and will not be sent."
+    );
+  }
   if (!existing?.exists()) {
     await setDoc(ref, {
-      category: categoryForEvent(event),
+      category: categoryForEventKind(event.kind),
       event,
       status: "queued",
       created_by_uid: user.uid,
@@ -134,6 +123,30 @@ export async function dispatchNotification(
   return data;
 }
 
+export type OutboxEntry = {
+  id: string;
+  category?: string;
+  status?: string;
+  created_by_email?: string;
+  created_at?: string;
+  processed_at?: string;
+  summary?: string;
+  last_error?: string;
+  event?: { kind?: string; title?: string };
+};
+
+/** Admin retry of a stranded/failed outbox event (force re-dispatch;
+ *  already-sent deliveries dedupe server-side). */
+export async function retryOutbox(outboxId: string): Promise<DispatchSummary> {
+  const res = await authedFetch("/api/notifications/dispatch", {
+    method: "POST",
+    body: JSON.stringify({ outbox_id: outboxId, retry: true }),
+  });
+  const data = (await res.json().catch(() => ({}))) as DispatchSummary & { error?: string };
+  if (!res.ok) throw new Error(data.error || "Retry failed.");
+  return data;
+}
+
 /** Fire-and-forget variant: a notification failure must never break the
  *  attendance save / invoice generation / etc. that triggered it. */
 export function notifySafely(event: NotificationEvent): void {
@@ -142,25 +155,31 @@ export function notifySafely(event: NotificationEvent): void {
   });
 }
 
-export async function fetchNotificationStatus(): Promise<{
+export type NotificationStatus = {
   serviceAccountConfigured: boolean;
   push: { configured: boolean; vapidConfigured: boolean; webConfigConfigured: boolean };
   sms: { configured: boolean; provider: string | null };
   cronConfigured: boolean;
-} | null> {
-  try {
-    const res = await authedFetch("/api/notifications/status");
-    if (!res.ok) return null;
-    return await res.json();
-  } catch {
-    return null;
-  }
+};
+
+/** Throws with the server's reason (e.g. "Account not provisioned.")
+ *  instead of collapsing every failure into a misleading null. */
+export async function fetchNotificationStatus(): Promise<NotificationStatus> {
+  const res = await authedFetch("/api/notifications/status");
+  const data = (await res.json().catch(() => ({}))) as NotificationStatus & {
+    error?: string;
+  };
+  if (!res.ok) throw new Error(data.error || `Status check failed (${res.status}).`);
+  return data;
 }
 
-export async function sendTestNotification(sms: boolean): Promise<DispatchSummary> {
+export async function sendTestNotification(
+  sms: boolean,
+  phone?: string
+): Promise<DispatchSummary> {
   const res = await authedFetch("/api/notifications/test", {
     method: "POST",
-    body: JSON.stringify({ sms }),
+    body: JSON.stringify({ sms, phone: phone?.trim() || undefined }),
   });
   const data = (await res.json().catch(() => ({}))) as DispatchSummary & { error?: string };
   if (!res.ok) throw new Error(data.error || "Test notification failed.");
@@ -180,7 +199,8 @@ export async function runFeeReminders(): Promise<DispatchSummary> {
 // ---------- inbox ----------
 
 export async function listMyNotifications(
-  studentIds: string[] = []
+  studentIds: string[] = [],
+  max = 50
 ): Promise<InboxNotification[]> {
   const user = auth?.currentUser;
   if (!user || !db) return [];
@@ -212,7 +232,7 @@ export async function listMyNotifications(
   }
   const ts = (n: InboxNotification) =>
     n.created_at ? Date.parse(n.created_at) || 0 : 0;
-  return [...byId.values()].sort((a, b) => ts(b) - ts(a)).slice(0, 50);
+  return [...byId.values()].sort((a, b) => ts(b) - ts(a)).slice(0, max);
 }
 
 export async function markNotificationRead(id: string) {
@@ -272,12 +292,12 @@ export async function listDeliveryLog(max = 200): Promise<DeliveryLog[]> {
   return snap.docs.map((d) => ({ ...(d.data() as DeliveryLog), id: d.id }));
 }
 
-export async function listOutbox(max = 50) {
+export async function listOutbox(max = 50): Promise<OutboxEntry[]> {
   if (!db) return [];
   const snap = await getDocs(
     query(collection(db, "notification_outbox"), orderBy("created_at", "desc"), limit(max))
   );
-  return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }));
+  return snap.docs.map((d) => ({ ...(d.data() as OutboxEntry), id: d.id }));
 }
 
 // ---------- FCM web push ----------
@@ -376,8 +396,8 @@ export async function onForegroundPush(
     const { getMessaging, onMessage } = await import("firebase/messaging");
     return onMessage(getMessaging(firebaseApp), (payload) => {
       handler({
-        title: payload.notification?.title ?? "Notification",
-        body: payload.notification?.body ?? "",
+        title: payload.data?.title ?? payload.notification?.title ?? "Notification",
+        body: payload.data?.body ?? payload.notification?.body ?? "",
         href: payload.data?.href,
       });
     });

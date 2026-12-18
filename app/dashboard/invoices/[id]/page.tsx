@@ -4,19 +4,10 @@ import { Icon } from "@/components/ui/icon";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { listInvoicesHydrated, getSchoolSettings } from "@/lib/data";
+import { getInvoiceHydrated, getSchoolSettings } from "@/lib/data";
+import { invoiceBalance } from "@/lib/utils";
 import type { FeeInvoice, SchoolSettings } from "@/lib/data";
-import { GlassButton, StatusPill } from "@/components/ui";
-
-function initials(name: string): string {
-  return name
-    .split(/\s+/)
-    .map((w) => w[0])
-    .filter(Boolean)
-    .slice(0, 2)
-    .join("")
-    .toUpperCase();
-}
+import { GlassButton, Skeleton, StatusPill } from "@/components/ui";
 
 function monthLabel(month: string) {
   const [y, m] = month.split("-");
@@ -28,21 +19,38 @@ export default function InvoicePage({ params }: { params: { id: string } }) {
   const router = useRouter();
   const [inv, setInv] = useState<FeeInvoice | null>(null);
   const [school, setSchool] = useState<SchoolSettings | null>(null);
+  const [state, setState] = useState<"loading" | "ready" | "not_found" | "error">("loading");
+  const [error, setError] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [invs, s] = await Promise.all([listInvoicesHydrated(), getSchoolSettings()]);
-      if (cancelled) return;
-      setInv(invs.find((i) => i.id === params.id) ?? null);
-      setSchool(s);
+      try {
+        const [invoice, s] = await Promise.all([
+          getInvoiceHydrated(decodeURIComponent(params.id)),
+          getSchoolSettings(),
+        ]);
+        if (cancelled) return;
+        setSchool(s);
+        if (!invoice) {
+          setState("not_found");
+          return;
+        }
+        setInv(invoice);
+        setState("ready");
+      } catch (e) {
+        if (cancelled) return;
+        setError((e as Error).message);
+        setState("error");
+      }
     })();
     return () => {
       cancelled = true;
     };
-  }, [params.id]);
+  }, [params.id, reloadKey]);
 
-  const cur = (n: number) => `${school ? school.currency.match(/\((.+)\)/)?.[1] ?? "रु" : "रु"}${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+  const cur = (n: number) => `रु${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 
   return (
     <div className="space-y-4">
@@ -51,14 +59,27 @@ export default function InvoicePage({ params }: { params: { id: string } }) {
           <Icon name="arrow_back" className="h-5 w-5" />
           Back
         </button>
-        <GlassButton onClick={() => window.print()}>
+        <GlassButton onClick={() => window.print()} disabled={state !== "ready" || !inv} title={state !== "ready" || !inv ? "Invoice has not loaded yet" : undefined}>
           <Icon name="print" className="h-5 w-5" />
           Print Invoice
         </GlassButton>
       </div>
 
-      {!inv || !school ? (
-        <div className="glass-panel p-10 text-center text-on-surface/50 text-sm">Loading invoice…</div>
+      {state === "loading" ? (
+        <div className="space-y-3" role="status" aria-label="Loading invoice"><Skeleton className="mx-auto h-[560px] w-full max-w-3xl" /></div>
+      ) : state === "not_found" ? (
+        <div className="glass-panel p-10 text-center text-sm">
+          <p className="font-semibold text-on-surface">Invoice not found.</p>
+          <p className="mt-1 text-on-surface/60">
+            It may have been deleted, or the link is wrong.
+          </p>
+        </div>
+      ) : state === "error" || !inv || !school ? (
+        <div className="glass-panel p-10 text-center text-sm" role="alert">
+          <p className="font-semibold text-on-surface">Could not load this invoice.</p>
+          <p className="mt-1 text-on-surface/60">{error}</p>
+          <GlassButton variant="ghost" className="mt-4" onClick={() => { setState("loading"); setReloadKey((k) => k + 1); }}>Retry</GlassButton>
+        </div>
       ) : (
         <div className="print-doc max-w-3xl mx-auto relative bg-white text-[#1a1a1a] shadow-lg rounded-lg overflow-hidden print:shadow-none">
 
@@ -67,18 +88,12 @@ export default function InvoicePage({ params }: { params: { id: string } }) {
             <div className="absolute top-0 right-0 w-36 h-9 bg-[#231f20]" />
 
             <div className="flex items-center mt-6 pb-6 border-b-2 border-[#d1d1d1]">
-              {school.logo_url ? (
+              {school.logo_url && (
                 <img
                   src={school.logo_url}
                   alt={`${school.school_name} logo`}
                   className="w-[90px] h-[90px] rounded-full shrink-0 mr-6 object-cover border border-black/10"
                 />
-              ) : (
-                <div className="w-[90px] h-[90px] rounded-full shrink-0 mr-6 flex flex-col items-center justify-center"
-                  style={{ background: "linear-gradient(180deg,#d3eaf7 65%,#88a31e 65%)" }}>
-                  <span className="text-2xl font-black leading-none tracking-tight">{initials(school.school_name)}</span>
-                  <span className="text-[8px] font-bold tracking-widest mt-0.5">1919</span>
-                </div>
               )}
               <div>
                 <h1 className="text-3xl sm:text-4xl font-black tracking-widest uppercase">{school.school_name}</h1>
@@ -101,7 +116,7 @@ export default function InvoicePage({ params }: { params: { id: string } }) {
               <div className="text-right">
                 <p className="text-xs font-extrabold uppercase tracking-wide mb-3">Total Due</p>
                 <div className="flex items-center gap-2 justify-end">
-                  <p className="text-2xl sm:text-3xl font-black">{cur(inv.payable)}</p>
+                  <p className="text-2xl sm:text-3xl font-black">{cur(invoiceBalance(inv))}</p>
                   <StatusPill tone={inv.status === "PAID" ? "success" : inv.status === "OVERDUE" ? "error" : inv.status === "PARTIAL" ? "warning" : "neutral"}>{inv.status}</StatusPill>
                 </div>
                 <p className="text-xs text-[#333] leading-relaxed mt-2">
@@ -137,8 +152,7 @@ export default function InvoicePage({ params }: { params: { id: string } }) {
               <div className="max-w-[50%]">
                 <h3 className="text-sm font-extrabold mb-2">Payment Method :</h3>
                 <p className="text-xs text-[#333] leading-relaxed">
-                  Bank Name : {school.school_name}
-                  <br />
+                  {school.bank_name ? <>Bank Name : {school.bank_name}<br /></> : null}
                   Pay at the school office or via online transfer.
                   <br />
                   Kindly quote invoice <span className="font-semibold">#{inv.id}</span> when paying.
@@ -167,13 +181,16 @@ export default function InvoicePage({ params }: { params: { id: string } }) {
                       <td colSpan={2} className="py-0.5" />
                     </tr>
                     <tr className="border-2 border-[#231f20]">
-                      <td className="py-2.5 px-2.5 text-sm font-extrabold text-right">Total :</td>
+                      <td className="py-2.5 px-2.5 text-sm font-extrabold text-right">Payable :</td>
                       <td className="py-2.5 px-2.5 text-sm font-extrabold text-right">{cur(inv.payable)}</td>
                     </tr>
                     <tr>
-                      <td colSpan={2} className="py-1.5 px-2.5 text-right text-[#333]">
-                        Paid : <span className="font-semibold">{cur(inv.paid)}</span>
-                      </td>
+                      <td className="py-1.5 px-2.5 text-right text-[#333]">Paid :</td>
+                      <td className="py-1.5 px-2.5 text-right font-semibold">{cur(inv.paid)}</td>
+                    </tr>
+                    <tr className="border-t border-[#777]">
+                      <td className="py-2 px-2.5 text-sm font-extrabold text-right">Total Due :</td>
+                      <td className="py-2 px-2.5 text-sm font-extrabold text-right">{cur(invoiceBalance(inv))}</td>
                     </tr>
                   </tbody>
                 </table>

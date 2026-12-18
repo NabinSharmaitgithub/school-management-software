@@ -11,6 +11,8 @@ import {
   FileText,
   FolderOpen,
   GraduationCap,
+  HeartHandshake,
+  LifeBuoy,
   IdCard,
   Landmark,
   LayoutDashboard,
@@ -60,6 +62,7 @@ export const NAV_ITEMS: NavItem[] = [
 
   { label: "Students", icon: GraduationCap, href: "/dashboard/students", group: "People", roles: ADMIN_TEACHER },
   { label: "Staff", icon: ClipboardList, href: "/dashboard/staff", group: "People", roles: ADMIN_TEACHER },
+  { label: "Guardians", icon: HeartHandshake, href: "/dashboard/guardians", group: "People", roles: ADMIN_TEACHER },
   { label: "Assign Teachers", icon: UserCog, href: "/dashboard/assignments", group: "People", roles: ADMIN },
 
   { label: "Academics", icon: BookOpen, href: "/dashboard/academics", group: "Academics", roles: ADMIN },
@@ -68,7 +71,7 @@ export const NAV_ITEMS: NavItem[] = [
   { label: "Marks", icon: NotebookPen, href: "/dashboard/marks", group: "Academics", roles: ADMIN_TEACHER },
   { label: "Exam Schedules", icon: CalendarClock, href: "/dashboard/exam-schedules", group: "Academics", roles: ADMIN },
   { label: "Timetable", icon: CalendarDays, href: "/dashboard/timetable", group: "Academics", roles: ADMIN },
-  { label: "Report Cards", icon: FileText, href: "/dashboard/report-cards", group: "Academics", roles: ADMIN },
+  { label: "Report Cards", icon: FileText, href: "/dashboard/report-cards", group: "Academics", roles: ADMIN_TEACHER },
   { label: "Promotion", icon: TrendingUp, href: "/dashboard/promotion", group: "Academics", roles: ADMIN_TEACHER },
 
   { label: "Finance", icon: Wallet, href: "/dashboard/finance", group: "Finance", roles: ADMIN },
@@ -88,6 +91,7 @@ export const NAV_ITEMS: NavItem[] = [
   { label: "Settings", icon: Settings, href: "/dashboard/settings", group: "System", roles: ADMIN },
   { label: "Admin Settings", icon: ShieldCheck, href: "/dashboard/admin-settings", group: "System", roles: ADMIN },
   { label: "My Account", icon: User, href: "/dashboard/my-account", group: "System", roles: EVERYONE },
+  { label: "Help", icon: LifeBuoy, href: "/dashboard/help", group: "System", roles: EVERYONE },
 ];
 
 export const NAV_GROUP_ORDER = [
@@ -125,8 +129,20 @@ export function navGroupsFor(role: NavRole): { group: string; items: NavItem[] }
  * /dashboard/students/new follows Students). Unknown role: everything
  * except the dashboard root is restricted.
  */
+/** Routes with no nav item of their own, gated explicitly (fail-closed
+ *  instead of the old unknown-route = allowed fallthrough). Invoice
+ *  detail is linked only from Finance (Admin); fee data is not teacher
+ *  scope in firestore.rules either. */
+const EXTRA_ROUTE_ROLES: { prefix: string; roles: Exclude<NavRole, null>[] }[] = [
+  { prefix: "/dashboard/invoices", roles: ["Admin"] },
+];
+
 export function isRestrictedFor(role: NavRole, pathname: string): boolean {
   if (!isKnownRole(role)) return pathname !== "/dashboard";
+  const extra = EXTRA_ROUTE_ROLES.find(
+    (r) => pathname === r.prefix || pathname.startsWith(`${r.prefix}/`)
+  );
+  if (extra) return !extra.roles.includes(role);
   const match = NAV_ITEMS.filter(
     (item) => pathname === item.href || pathname.startsWith(`${item.href}/`)
   ).sort((a, b) => b.href.length - a.href.length)[0];

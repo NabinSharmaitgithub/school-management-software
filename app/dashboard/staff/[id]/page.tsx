@@ -7,7 +7,7 @@ import Link from "next/link";
 import { addLeave, deleteStaff, getStaff, listLeaves, updateStaff, uploadStaffPhoto } from "@/lib/data";
 import type { LeaveRequest, Staff } from "@/lib/data";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
-import { Field, GlassButton, GlassCard, Input, Modal, PhotoUpload, Select, StatusPill } from "@/components/ui";
+import { Field, GlassButton, GlassCard, Input, Modal, PhotoUpload, Select, Skeleton, StatusPill } from "@/components/ui";
 
 export default function StaffProfilePage() {
   const { id } = useParams<{ id: string }>();
@@ -15,6 +15,7 @@ export default function StaffProfilePage() {
   const scope = useTeacherScope();
   const isTeacher = scope.ready && scope.role === "Teacher";
   const [staff, setStaff] = useState<Staff | null>(null);
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "not_found" | "error">("loading");
   const [leaves, setLeaves] = useState<LeaveRequest[]>([]);
   const [editing, setEditing] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -30,12 +31,19 @@ export default function StaffProfilePage() {
     joined: "",
     status: "active" as Staff["status"],
     photo_url: "",
+    basic_salary: "",
+    allowances: "",
+    deductions: "",
   });
   const [leave, setLeave] = useState({ start_date: "", end_date: "", reason: "" });
 
   async function load() {
-    const [s, l] = await Promise.all([getStaff(id!), listLeaves()]);
-    if (s) {
+    try {
+      const s = await getStaff(id!);
+      if (!s) {
+        setLoadState("not_found");
+        return;
+      }
       setStaff(s);
       setForm({
         name: s.name ?? "",
@@ -46,14 +54,30 @@ export default function StaffProfilePage() {
         joined: s.joined ?? "",
         status: s.status ?? "active",
         photo_url: s.photo_url ?? "",
+        basic_salary: s.basic_salary != null ? String(s.basic_salary) : "",
+        allowances: s.allowances != null ? String(s.allowances) : "",
+        deductions: s.deductions != null ? String(s.deductions) : "",
       });
+      setLoadState("ready");
+      // Leave history is admin-or-own only in rules; don't even query it
+      // for another teacher's profile (the unscoped list used to fail
+      // the whole page load for teachers).
+      const own = s.email?.toLowerCase() === scope.email?.toLowerCase();
+      if (scope.isAdmin || own) {
+        setLeaves(await listLeaves(id!).catch(() => []));
+      } else {
+        setLeaves([]);
+      }
+    } catch (e) {
+      setError((e as Error).message);
+      setLoadState("error");
     }
-    setLeaves(l.filter((x) => x.staff_id === id).sort((a, b) => b.start_date.localeCompare(a.start_date)));
   }
 
   useEffect(() => {
-    load();
-  }, [id]);
+    if (scope.ready) load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, scope.ready]);
 
   function set<K extends keyof typeof form>(key: K, value: string) {
     setForm((f) => ({ ...f, [key]: value }));
@@ -64,8 +88,15 @@ export default function StaffProfilePage() {
     setError("");
     setSaving(true);
     try {
-      await updateStaff(id!, form);
-      setStaff((s) => (s ? { ...s, ...form } : s));
+      const { basic_salary, allowances, deductions, ...rest } = form;
+      const patch = {
+        ...rest,
+        ...(basic_salary.trim() ? { basic_salary: Math.max(0, Number(basic_salary) || 0) } : {}),
+        allowances: Math.max(0, Number(allowances) || 0),
+        deductions: Math.max(0, Number(deductions) || 0),
+      };
+      await updateStaff(id!, patch);
+      setStaff((s) => (s ? { ...s, ...patch } : s));
       setEditing(false);
     } catch (e) {
       setError((e as Error).message);
@@ -75,8 +106,12 @@ export default function StaffProfilePage() {
   }
 
   async function onDelete() {
-    await deleteStaff(id!);
-    router.push("/dashboard/staff");
+    try {
+      await deleteStaff(id!);
+      router.push("/dashboard/staff");
+    } catch (e) {
+      setError((e as Error).message || "Could not delete the staff member.");
+    }
   }
 
   async function onSubmitLeave(e: React.FormEvent) {
@@ -106,9 +141,25 @@ export default function StaffProfilePage() {
   }
 
   if (!staff) {
+    if (loadState === "loading") {
+      return (
+        <div className="space-y-3" role="status" aria-label="Loading staff member">
+          <Skeleton className="h-16 w-full" />
+          <Skeleton className="h-96 w-full" />
+        </div>
+      );
+    }
     return (
       <GlassCard className="p-8 text-center text-sm text-on-surface/60">
-        Loading staff…
+        <p>
+          {loadState === "not_found"
+            ? "Staff member not found. They may have been deleted, or the link is wrong."
+            : `Could not load this staff member. ${error}`}
+        </p>
+        <div className="mt-4 flex justify-center gap-2">
+          {loadState === "error" && <GlassButton variant="ghost" onClick={() => load()}>Retry</GlassButton>}
+          <Link href="/dashboard/staff"><GlassButton variant="ghost">Back to Staff</GlassButton></Link>
+        </div>
       </GlassCard>
     );
   }
@@ -201,6 +252,16 @@ export default function StaffProfilePage() {
                   <option value="inactive">Inactive</option>
                 </Select>
               </Field>
+
+              <Field label="Basic salary (रु/month)">
+                <Input type="number" min={0} placeholder="Leave blank if not set yet" value={form.basic_salary} onChange={(e) => set("basic_salary", e.target.value)} />
+            </Field>
+              <Field label="Allowances (रु/month)">
+                <Input type="number" min={0} placeholder="0" value={form.allowances} onChange={(e) => set("allowances", e.target.value)} />
+            </Field>
+              <Field label="Deductions (रु/month)">
+                <Input type="number" min={0} placeholder="0" value={form.deductions} onChange={(e) => set("deductions", e.target.value)} />
+            </Field>
               <Field label="Photo" className="sm:col-span-2">
                 <PhotoUpload
                   value={form.photo_url}
@@ -233,6 +294,9 @@ export default function StaffProfilePage() {
             <InfoRow label="Department" value={staff.department || "—"} />
             <InfoRow label="Joined" value={staff.joined || "—"} />
             <InfoRow label="Status" value={staff.status.replace("_", " ")} />
+            <InfoRow label="Basic salary" value={staff.basic_salary != null ? `रु${staff.basic_salary.toLocaleString()}` : "Not set"} />
+            <InfoRow label="Allowances" value={`रु${(staff.allowances ?? 0).toLocaleString()}`} />
+            <InfoRow label="Deductions" value={`रु${(staff.deductions ?? 0).toLocaleString()}`} />
           </GlassCard>
           <GlassCard className="p-6">
             <h2 className="font-semibold mb-4 text-sm text-on-surface/60 uppercase tracking-wide">

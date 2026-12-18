@@ -17,10 +17,13 @@ if (config.apiKey && config.messagingSenderId) {
   firebase.initializeApp(config);
   const messaging = firebase.messaging();
   messaging.onBackgroundMessage((payload) => {
-    const title = (payload.notification && payload.notification.title) || "School notification";
-    const href = (payload.data && payload.data.href) || "/dashboard";
+    // Server sends data-only payloads so this is the single display path
+    // (a notification payload would also auto-display = duplicates).
+    const data = payload.data || {};
+    const title = data.title || (payload.notification && payload.notification.title) || "School notification";
+    const href = data.href || "/dashboard";
     self.registration.showNotification(title, {
-      body: (payload.notification && payload.notification.body) || "",
+      body: data.body || (payload.notification && payload.notification.body) || "",
       icon: "/icon-192.png",
       badge: "/icon-192.png",
       data: { href },

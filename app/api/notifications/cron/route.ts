@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { constantTimeEqual } from "@/lib/security";
 import { jsonError, jsonOk } from "@/lib/server/notification-route";
-import { processNotificationEvent } from "@/lib/server/notifications";
+import { processNotificationEvent, processStrandedOutbox } from "@/lib/server/notifications";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,11 +19,12 @@ async function run(req: NextRequest) {
   if (!presented || !constantTimeEqual(presented, secret)) {
     return jsonError("Unauthorized.", 401);
   }
-  const result = await processNotificationEvent(
+  const feeReminders = await processNotificationEvent(
     { kind: "fee_reminders" },
     { uid: "cron", email: "", role: "Admin" }
   );
-  return jsonOk(result);
+  const outbox = await processStrandedOutbox();
+  return jsonOk({ feeReminders, outbox });
 }
 
 export async function GET(req: NextRequest) {

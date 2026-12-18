@@ -18,6 +18,7 @@ import {
   formatDateTime,
 } from "@/components/social/social-ui";
 import {
+  deleteDraft,
   disconnectAccount,
   fetchAccounts,
   listPosts,
@@ -26,7 +27,7 @@ import {
   type AccountsResponse,
   type PostAction,
 } from "@/components/social/social-client";
-import { whatsappShareUrl, type PlatformId, type SocialPost } from "@/lib/social";
+import { isStalePublishing, validateScheduleTime, whatsappShareUrl, PLATFORMS, isPlatformId, type PlatformId, type SocialPost } from "@/lib/social";
 
 const CALLBACK_ERRORS: Record<string, string> = {
   rate_limited: "Too many connect attempts. Wait a minute and try again.",
@@ -63,22 +64,39 @@ function Overview({ isAdmin }: { isAdmin: boolean }) {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState<string>("");
   const [copiedId, setCopiedId] = useState("");
+  const [accountsError, setAccountsError] = useState("");
+  const [accountsLoading, setAccountsLoading] = useState(true);
 
   const connectedParam = searchParams.get("connected");
   const errorParam = searchParams.get("social_error");
 
   const load = useCallback(async () => {
-    try {
-      const [acc, list] = await Promise.all([
-        fetchAccounts(),
-        listPosts(isAdmin).catch(() => [] as SocialPost[]),
-      ]);
-      setAccounts(acc);
-      setPosts(list);
-      setError("");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load social accounts.");
+    setAccountsLoading(true);
+    const [acc, list] = await Promise.allSettled([
+      fetchAccounts(),
+      listPosts(isAdmin),
+    ]);
+    if (acc.status === "fulfilled") {
+      setAccounts(acc.value);
+      setAccountsError("");
+    } else {
+      setAccountsError(
+        acc.reason instanceof Error
+          ? acc.reason.message
+          : "Could not load social accounts."
+      );
     }
+    if (list.status === "fulfilled") {
+      setPosts(list.value);
+      setError("");
+    } else {
+      setError(
+        list.reason instanceof Error
+          ? `Could not load posts: ${list.reason.message}`
+          : "Could not load posts."
+      );
+    }
+    setAccountsLoading(false);
   }, [isAdmin]);
 
   useEffect(() => {
@@ -112,15 +130,30 @@ function Overview({ isAdmin }: { isAdmin: boolean }) {
     }
   }
 
-  async function act(post: SocialPost, action: PostAction) {
+  async function act(post: SocialPost, action: PostAction, scheduledAt?: string) {
     setBusy(`${action}:${post.id}`);
     setError("");
     try {
-      const updated = await postAction(post.id, action);
+      const updated = await postAction(post.id, action, scheduledAt);
       setNotice(`Post is now ${updated.status.replace(/_/g, " ")}.`);
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Action failed.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function remove(post: SocialPost) {
+    if (!window.confirm("Delete this post permanently?")) return;
+    setBusy(`delete:${post.id}`);
+    setError("");
+    try {
+      await deleteDraft(post.id);
+      setNotice("Post deleted.");
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Delete failed.");
     } finally {
       setBusy("");
     }
@@ -159,9 +192,21 @@ function Overview({ isAdmin }: { isAdmin: boolean }) {
         }
       />
 
-      {connectedParam && (
-        <Alert type="success" message={`${connectedParam} connected successfully.`} />
-      )}
+      {connectedParam &&
+        isPlatformId(connectedParam) &&
+        (accountsLoading ? (
+          <Alert type="info" message={`Verifying the ${PLATFORMS[connectedParam].label} connection…`} />
+        ) : accounts?.accounts.find((a) => a.platform === connectedParam)?.connected ? (
+          <Alert
+            type="success"
+            message={`${PLATFORMS[connectedParam].label} connected successfully.`}
+          />
+        ) : (
+          <Alert
+            type="warning"
+            message={`The connect flow returned, but ${PLATFORMS[connectedParam].label} does not show as connected. Check the account card below and reconnect if needed.`}
+          />
+        ))}
       {errorParam && (
         <Alert type="error" message={CALLBACK_ERRORS[errorParam] ?? "Connecting failed."} />
       )}
@@ -184,9 +229,16 @@ function Overview({ isAdmin }: { isAdmin: boolean }) {
         <h2 id="accounts-heading" className="text-lg font-semibold text-on-surface">
           Accounts
         </h2>
-        {!accounts ? (
+        {accountsLoading && !accounts ? (
           <p role="status" className="text-sm text-muted">Loading accounts…</p>
-        ) : (
+        ) : accountsError && !accounts ? (
+          <div className="space-y-2">
+            <Alert type="error" message={`Could not load accounts: ${accountsError}`} />
+            <Button size="sm" variant="ghost" onClick={() => load()}>
+              Retry
+            </Button>
+          </div>
+        ) : !accounts ? null : (
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {accounts.accounts.map((account) => (
               <Card key={account.platform} className="flex flex-col gap-2 p-4">
@@ -275,6 +327,7 @@ function Overview({ isAdmin }: { isAdmin: boolean }) {
         copiedId={copiedId}
         onAct={act}
         onCopy={copyPost}
+        onDelete={remove}
       />
       <PostSection
         heading="History"
@@ -285,6 +338,7 @@ function Overview({ isAdmin }: { isAdmin: boolean }) {
         copiedId={copiedId}
         onAct={act}
         onCopy={copyPost}
+        onDelete={remove}
       />
     </div>
   );
@@ -299,6 +353,7 @@ function PostSection({
   copiedId,
   onAct,
   onCopy,
+  onDelete,
 }: {
   heading: string;
   posts: SocialPost[];
@@ -306,9 +361,24 @@ function PostSection({
   isAdmin: boolean;
   busy: string;
   copiedId: string;
-  onAct: (post: SocialPost, action: PostAction) => void;
+  onAct: (post: SocialPost, action: PostAction, scheduledAt?: string) => void;
   onCopy: (post: SocialPost) => void;
+  onDelete: (post: SocialPost) => void;
 }) {
+  const [scheduleAt, setScheduleAt] = useState<Record<string, string>>({});
+  const [scheduleError, setScheduleError] = useState<Record<string, string>>({});
+
+  function schedule(post: SocialPost) {
+    const value = scheduleAt[post.id];
+    const iso = value ? new Date(value).toISOString() : "";
+    const check = validateScheduleTime(iso);
+    if (!check.ok) {
+      setScheduleError((m) => ({ ...m, [post.id]: check.error! }));
+      return;
+    }
+    setScheduleError((m) => ({ ...m, [post.id]: "" }));
+    onAct(post, "schedule", iso);
+  }
   return (
     <section aria-label={heading} className="space-y-3">
       <h2 className="text-lg font-semibold text-on-surface">{heading}</h2>
@@ -366,7 +436,9 @@ function PostSection({
                   <p className="text-xs text-rose-700 dark:text-rose-300">{post.last_error}</p>
                 )}
                 <div className="flex flex-wrap gap-2 pt-1">
-                  {(post.status === "draft" || post.status === "pending_approval") && (
+                  {["draft", "pending_approval", "approved", "failed", "partial"].includes(
+                    post.status
+                  ) && (
                     <Link
                       href={`/dashboard/social/composer?post=${post.id}`}
                       className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-border bg-surface px-3 py-1.5 text-[13px] font-medium text-on-surface-v2 transition-colors hover:bg-surface-muted"
@@ -423,6 +495,77 @@ function PostSection({
                       onClick={() => onAct(post, "unschedule")}
                     >
                       Unschedule
+                    </Button>
+                  )}
+                  {isAdmin && post.status === "approved" && (
+                    <span className="inline-flex flex-wrap items-center gap-2">
+                      <input
+                        type="datetime-local"
+                        aria-label="Schedule date and time"
+                        value={scheduleAt[post.id] ?? ""}
+                        onChange={(e) =>
+                          setScheduleAt((m) => ({ ...m, [post.id]: e.target.value }))
+                        }
+                        className="min-h-9 rounded-md border border-border bg-surface px-2 text-sm text-on-surface"
+                      />
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        loading={busy === `schedule:${post.id}`}
+                        onClick={() => schedule(post)}
+                      >
+                        Schedule
+                      </Button>
+                      {scheduleError[post.id] && (
+                        <span role="alert" className="text-xs text-rose-700 dark:text-rose-300">
+                          {scheduleError[post.id]}
+                        </span>
+                      )}
+                      <span className="text-xs text-muted">
+                        Published by the daily cron run, so it can go out up to a
+                        day after the chosen time.
+                      </span>
+                    </span>
+                  )}
+                  {isAdmin && post.status === "publishing" && (
+                    isStalePublishing(post) ? (
+                      <Button
+                        size="sm"
+                        loading={busy === `retry:${post.id}`}
+                        onClick={() => onAct(post, "retry")}
+                      >
+                        Retry (stuck publishing)
+                      </Button>
+                    ) : (
+                      <span className="text-xs text-muted">
+                        Publishing in progress…
+                      </span>
+                    )
+                  )}
+                  {isAdmin &&
+                    post.platforms.includes("whatsapp") &&
+                    (post.results?.whatsapp?.status === "manual_required" ||
+                      (!post.results?.whatsapp &&
+                        ["draft", "approved"].includes(post.status))) && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        loading={busy === `manual_complete:${post.id}`}
+                        onClick={() => onAct(post, "manual_complete")}
+                      >
+                        Mark WhatsApp shared
+                      </Button>
+                    )}
+                  {(isAdmin
+                    ? ["draft", "pending_approval", "failed", "partial"].includes(post.status)
+                    : ["draft", "pending_approval"].includes(post.status)) && (
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      loading={busy === `delete:${post.id}`}
+                      onClick={() => onDelete(post)}
+                    >
+                      Delete
                     </Button>
                   )}
                   {post.platforms.includes("whatsapp") && (

@@ -16,11 +16,11 @@ import {
   sendThreadMessage,
 } from "@/lib/data";
 import type { Announcement, Broadcast, Staff, Thread } from "@/lib/data";
-import { useAuthState } from "@/components/dashboard/teacher-scope";
-import { Field, GlassButton, GlassCard, Input, Modal, Select, StatusPill } from "@/components/ui";
+import { useTeacherScope } from "@/components/dashboard/teacher-scope";
+import { Alert, Field, GlassButton, GlassCard, Input, Modal, Select, Skeleton, StatusPill } from "@/components/ui";
 import { todayLocal } from "@/lib/utils";
 import { dispatchNotification } from "@/lib/notification-client";
-import { smsSegments, smsText, type AudienceSpec } from "@/lib/notifications";
+import { dispatchOutcome, smsSegments, smsText, type AudienceSpec } from "@/lib/notifications";
 
 type Tab = "notice" | "broadcast" | "messenger";
 
@@ -72,13 +72,16 @@ const BROADCAST_TEMPLATES: Record<string, string> = {
 
 export default function CommunicationsPage() {
   const [tab, setTab] = useState<Tab>("notice");
-  const [classes, setClasses] = useState<{ id: string; name: string }[]>([]);
+  const [classes, setClasses] = useState<{ id: string; name: string; section?: string }[]>([]);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [broadcasts, setBroadcasts] = useState<Broadcast[]>([]);
   const [threads, setThreads] = useState<Thread[]>([]);
   const [staff, setStaff] = useState<Staff[]>([]);
   const [activeThread, setActiveThread] = useState<string>("");
-  const { email, ready: authReady } = useAuthState();
+  const scope = useTeacherScope();
+  const email = scope.email;
+  const authReady = scope.ready;
+  const isAdmin = scope.isAdmin;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -114,37 +117,52 @@ export default function CommunicationsPage() {
   const [draft, setDraft] = useState("");
 
   const load = async () => {
-    try {
-      const [c, a, b, t, s] = await Promise.all([
-        listClasses(),
-        listAnnouncements(),
-        listBroadcasts(),
-        listThreads(),
-        listStaff(),
-      ]);
-      setClasses(c.map((x) => ({ id: x.id, name: x.name })));
-      setAnnouncements(a);
-      setBroadcasts(b);
-      setThreads(t);
-      setStaff(s);
-      setActiveThread((cur) => (cur && t.some((th) => th.id === cur) ? cur : (t[0]?.id ?? "")));
-      setError("");
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setLoading(false);
-    }
+    if (!scope.ready) return;
+    const viewer = { role: scope.role, isAdmin: scope.isAdmin, uid: scope.uid };
+    const [c, a, b, t, s] = await Promise.allSettled([
+      listClasses(),
+      listAnnouncements(viewer),
+      listBroadcasts(viewer),
+      listThreads(scope.email ?? undefined),
+      listStaff(),
+    ]);
+    const failures: string[] = [];
+    const take = <T,>(r: PromiseSettledResult<T>, apply: (v: T) => void) => {
+      if (r.status === "fulfilled") apply(r.value);
+      else failures.push((r.reason as Error).message);
+    };
+    take(c, (v) => setClasses(v.map((x) => ({ id: x.id, name: x.name, section: x.section }))));
+    take(a, setAnnouncements);
+    take(b, setBroadcasts);
+    take(t, (v) => {
+      setThreads(v);
+      setActiveThread((cur) =>
+        cur && v.some((th) => th.id === cur) ? cur : (v[0]?.id ?? "")
+      );
+    });
+    take(s, setStaff);
+    setError(failures.join(" "));
+    setLoading(false);
   };
 
   useEffect(() => {
-    load();
-  }, []);
+    if (scope.ready) load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scope.ready, scope.role, scope.uid]);
 
   const visibleNotices = useMemo(() => {
-    if (noticeFilter === "drafts") return announcements.filter((a) => a.draft);
-    if (noticeFilter === "important") return announcements.filter((a) => a.priority === "high");
-    return announcements.filter((a) => !a.draft);
-  }, [announcements, noticeFilter]);
+    const todayStr = today();
+    const visible = announcements.filter(
+      (a) =>
+        isAdmin ||
+        a.created_by_uid === scope.uid ||
+        (!a.draft && a.date <= todayStr)
+    );
+    if (noticeFilter === "drafts") return visible.filter((a) => a.draft);
+    if (noticeFilter === "important")
+      return visible.filter((a) => !a.draft && a.priority === "high");
+    return visible.filter((a) => !a.draft);
+  }, [announcements, noticeFilter, isAdmin, scope.uid]);
 
   const active = threads.find((t) => t.id === activeThread);
 
@@ -157,9 +175,11 @@ export default function CommunicationsPage() {
   const roster = useMemo(
     () =>
       staff
+        .filter((s) => s.email)
         .map((s) => ({
-          // Stable key: email when known, else staff doc id — never the name.
-          key: (s.email ?? `staff:${s.id}`).toLowerCase(),
+          // Participant key is the lowercase email (rules scope by it);
+          // staff without an email cannot sign in to read a thread.
+          key: (s.email as string).toLowerCase(),
           name: s.name,
           role: s.role,
         }))
@@ -197,6 +217,14 @@ export default function CommunicationsPage() {
       setError("Both a title and content are required.");
       return;
     }
+    if (!isAdmin && (noticeForm.audience !== "class" || !noticeForm.class_id)) {
+      setError("Teachers post notices to their own class — choose the class.");
+      return;
+    }
+    if (noticeForm.audience === "class" && !noticeForm.class_id) {
+      setError("Choose the class this notice targets.");
+      return;
+    }
     setSaving(true);
     try {
       await addAnnouncement({
@@ -209,14 +237,14 @@ export default function CommunicationsPage() {
             : undefined,
         priority: noticeForm.priority,
         draft: noticeForm.draft,
-        author: "Principal's Office",
+        author: myName || email || "School office",
         date: noticeForm.date,
       });
       setPostOpen(false);
       setNoticeForm({
         title: "",
         body: "",
-        audience: "all",
+        audience: isAdmin ? "all" : "class",
         class_id: "",
         date: today(),
         priority: "normal",
@@ -232,9 +260,14 @@ export default function CommunicationsPage() {
 
   async function onDeleteNotice() {
     if (!confirmDelete) return;
-    await deleteAnnouncement(confirmDelete);
-    setConfirmDelete(null);
-    load();
+    try {
+      await deleteAnnouncement(confirmDelete);
+      setConfirmDelete(null);
+      load();
+    } catch (err) {
+      setError((err as Error).message);
+      setConfirmDelete(null);
+    }
   }
 
   function pickGroup(name: string) {
@@ -249,6 +282,16 @@ export default function CommunicationsPage() {
   // Recipient count reflects groups targeted (not fabricated individual counts).
   const totalRecipients = broadcastForm.groups.length;
 
+  // Groups are stored as stable values: "class:<classId>" (never the
+  // class name — two sections share names) or a role group label.
+  function groupLabel(g: string): string {
+    if (g.startsWith("class:")) {
+      const cls = classes.find((c) => c.id === g.slice(6));
+      return cls ? `${cls.name} ${cls.section ?? ""}`.trim() + " (class)" : "Class";
+    }
+    return g;
+  }
+
   function audienceForGroups(groups: string[]): AudienceSpec {
     const class_ids: string[] = [];
     const roles: string[] = [];
@@ -256,7 +299,9 @@ export default function CommunicationsPage() {
       if (g === "Staff") roles.push("Teacher", "Admin");
       else if (g === "Parents") roles.push("Parent");
       else if (g === "All Students") roles.push("Student");
+      else if (g.startsWith("class:")) class_ids.push(g.slice(6));
       else if (g.endsWith(" (class)")) {
+        // Legacy broadcasts stored the class name.
         const name = g.slice(0, -" (class)".length);
         class_ids.push(...classes.filter((c) => c.name === name).map((c) => c.id));
       }
@@ -289,15 +334,6 @@ export default function CommunicationsPage() {
         count: totalRecipients,
         status: "pending",
       });
-      await addAnnouncement({
-        title: subject,
-        body,
-        audience: "all",
-        priority: "normal",
-        draft: false,
-        author: myName || "Principal's Office",
-        date: today(),
-      });
       try {
         const result = await dispatchNotification({
           kind: "broadcast",
@@ -307,26 +343,22 @@ export default function CommunicationsPage() {
           channels: { push: broadcastForm.push, sms: broadcastForm.sms },
           dedupe_key: `broadcast:${broadcastId}`,
         });
-        await updateBroadcast(broadcastId, {
-          status: result.configured ? "sent" : "queued_not_configured",
-          count: result.recipients,
-          summary: result.configured
-            ? `${result.inapp} in-app · push ${JSON.stringify(result.push)} · SMS ${JSON.stringify(result.sms)}`
-            : "Queued in outbox — server notifications not configured; nothing sent yet.",
+        const outcome = dispatchOutcome(result, {
+          push: broadcastForm.push,
+          sms: broadcastForm.sms,
         });
-        if (!result.configured) {
-          setError(
-            "Posted to the notice board and queued, but server notifications are not configured yet, so push/SMS were not sent. See Admin Settings → Notifications."
-          );
-        }
+        await updateBroadcast(broadcastId, {
+          status: outcome.status,
+          count: result.recipients,
+          summary: outcome.message,
+        });
+        if (outcome.status !== "sent") setError(outcome.message);
       } catch (err) {
         await updateBroadcast(broadcastId, {
           status: "failed",
           summary: (err as Error).message,
         }).catch(() => {});
-        setError(
-          `Posted to the notice board, but sending failed: ${(err as Error).message}`
-        );
+        setError(`Broadcast was not sent: ${(err as Error).message}`);
       }
       setComposeOpen(false);
       setBroadcastForm({ subject: "", body: "", channel: "inapp", push: true, sms: false, groups: [] });
@@ -348,6 +380,7 @@ export default function CommunicationsPage() {
         text: draft.trim(),
         from: myName || email || "Admin",
         from_key: myKey,
+        from_uid: scope.uid ?? undefined,
         at: new Date().toISOString(),
         mine: true,
       });
@@ -360,11 +393,12 @@ export default function CommunicationsPage() {
     }
   }
 
+  const ownClasses = isAdmin
+    ? classes
+    : classes.filter((c) => scope.classIds.includes(c.id));
   const groupOptions = [
-    ...classes.map((c) => `${c.name} (class)`),
-    "Staff",
-    "Parents",
-    "All Students",
+    ...ownClasses.map((c) => `class:${c.id}`),
+    ...(isAdmin ? ["Staff", "Parents", "All Students"] : []),
   ].filter((g) => !broadcastForm.groups.includes(g));
 
   const tabClass = (t: Tab) =>
@@ -405,13 +439,14 @@ export default function CommunicationsPage() {
       </header>
 
       {error && (
-        <p className="text-xs text-error bg-rose/10 border border-rose/20 rounded-lg px-3 py-2">
-          {error}
-        </p>
+        <div className="space-y-2">
+          <Alert message={error} type="error" />
+          <GlassButton variant="ghost" onClick={() => { setLoading(true); load(); }}>Retry</GlassButton>
+        </div>
       )}
 
       {loading ? (
-        <p className="text-sm text-on-surface/60 py-8 text-center">Loading…</p>
+        <div className="space-y-3" role="status" aria-label="Loading communications"><Skeleton className="h-64 w-full" /></div>
       ) : (
         <>
           {/* ── Notice Board ───────────────────────────────────── */}
@@ -424,7 +459,17 @@ export default function CommunicationsPage() {
                     Publish and manage campus-wide announcements.
                   </p>
                 </div>
-                <GlassButton onClick={() => setPostOpen(true)}>
+                <GlassButton
+                  onClick={() => {
+                    if (!isAdmin)
+                      setNoticeForm((f) => ({
+                        ...f,
+                        audience: "class",
+                        class_id: f.class_id || ownClasses[0]?.id || "",
+                      }));
+                    setPostOpen(true);
+                  }}
+                >
                   <Icon name="campaign" className="h-5 w-5" />
                   Create Announcement
                 </GlassButton>
@@ -480,6 +525,9 @@ export default function CommunicationsPage() {
                               </StatusPill>
                               <StatusPill tone="neutral">{AUDIENCE_LABELS[n.audience]}</StatusPill>
                               {n.draft && <StatusPill tone="warning">Draft</StatusPill>}
+                              {!n.draft && n.date > today() && (
+                                <StatusPill tone="neutral">Scheduled {n.date}</StatusPill>
+                              )}
                             </div>
                             <p className="text-xs text-on-surface/50 mt-1">
                               {n.author} · {n.date}
@@ -494,13 +542,15 @@ export default function CommunicationsPage() {
                           >
                             {isOpen ? "Collapse" : "Read Full"}
                           </button>
+                          {(isAdmin || n.created_by_uid === scope.uid) && (
                           <button
                             onClick={() => setConfirmDelete(n.id)}
                             className="text-on-surface/40 hover:text-error transition"
-                            aria-label="Delete notice"
+                            aria-label={`Delete notice ${n.title ?? ""}`.trim()}
                           >
                             <Icon name="delete" className="h-[18px] w-[18px]" />
                           </button>
+                          )}
                         </div>
                       </div>
                       <p
@@ -527,7 +577,7 @@ export default function CommunicationsPage() {
                     <p className="text-xs text-on-surface/60">
                       Sends in-app alerts to the targeted groups, plus push and
                       (optionally) SMS when providers are configured in
-                      Admin Settings → Notifications. Also posted to the notice board.
+                      Admin Settings → Notifications. Targeted groups only — not posted to the public notice board.
                     </p>
                   </div>
                   <GlassButton onClick={() => setComposeOpen(true)}>
@@ -539,7 +589,7 @@ export default function CommunicationsPage() {
                 <div className="mt-5">
                   <div className="flex items-center justify-between mb-3">
                     <p className="text-sm font-medium text-on-surface">Recent Broadcasts</p>
-                    <span className="text-xs text-on-surface/50">View all</span>
+                    
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm min-w-[560px]">
@@ -582,14 +632,23 @@ export default function CommunicationsPage() {
                               </span>
                             </td>
                             <td className="py-3 pr-4 hidden md:table-cell text-on-surface/70">
-                              {b.groups.join(", ") || "—"} ({b.count})
+                              {b.groups.map(groupLabel).join(", ") || "—"} ({b.count})
                             </td>
                             <td className="py-3 text-right">
                               {b.status === "sent" && <StatusPill tone="success">Sent</StatusPill>}
                               {b.status === "queued_not_configured" && <StatusPill tone="warning">Queued — providers not configured</StatusPill>}
                               {b.status === "posted_notice_board" && <StatusPill tone="warning">Notice board only (legacy)</StatusPill>}
                               {b.status === "delivered" && <StatusPill tone="neutral">Legacy: marked delivered</StatusPill>}
-                              {b.status === "pending" && <StatusPill tone="warning">Sending…</StatusPill>}
+                              {b.status === "partial" && <StatusPill tone="warning">Partly delivered</StatusPill>}
+                              {b.status === "pending" &&
+                                (b.createdAt &&
+                                typeof b.createdAt === "object" &&
+                                "seconds" in b.createdAt &&
+                                Date.now() - Number((b.createdAt as { seconds: number }).seconds) * 1000 > 10 * 60_000 ? (
+                                  <StatusPill tone="error">Interrupted — check delivery log</StatusPill>
+                                ) : (
+                                  <StatusPill tone="warning">Sending…</StatusPill>
+                                ))}
                               {b.status === "failed" && <StatusPill tone="error">Failed</StatusPill>}
                               {b.summary && <span className="mt-1 block text-[11px] text-on-surface/50">{b.summary}</span>}
                             </td>
@@ -638,9 +697,6 @@ export default function CommunicationsPage() {
                         >
                           <span className="relative shrink-0 w-10 h-10 rounded-full bg-primary/15 text-primary flex items-center justify-center font-semibold text-sm">
                             {initials}
-                            {t.online && (
-                              <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-success border-2 border-white" />
-                            )}
                           </span>
                           <span className="min-w-0 flex-1">
                             <span className="flex items-center justify-between gap-2">
@@ -655,11 +711,7 @@ export default function CommunicationsPage() {
                               <span className="text-xs text-on-surface/50 truncate">
                                 {latestText}
                               </span>
-                              {t.unread > 0 && (
-                                <span className="shrink-0 w-5 h-5 rounded-full bg-primary text-white text-[10px] flex items-center justify-center">
-                                  {t.unread}
-                                </span>
-                              )}
+
                             </span>
                           </span>
                         </button>
@@ -711,20 +763,10 @@ export default function CommunicationsPage() {
                       <div className="flex items-center gap-3">
                         <span className="relative">
                           <Icon name="account_circle" className="h-7 w-7 text-primary/60" />
-                          {active.online && (
-                            <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-success border-2 border-white" />
-                          )}
                         </span>
                         <div>
                           <p className="font-medium text-sm text-on-surface">{active.name}</p>
-                          <p className="text-xs text-success">
-                            {active.online ? "Online" : "Offline"}
-                          </p>
                         </div>
-                      </div>
-                      <div className="flex items-center gap-1 text-on-surface/50">
-                        <Icon name="call" className="h-5 w-5" />
-                        <Icon name="videocam" className="h-5 w-5" />
                       </div>
                     </div>
 
@@ -734,54 +776,50 @@ export default function CommunicationsPage() {
                           Say hello to {active.name.split(" ")[0]} to start the conversation.
                         </p>
                       )}
-                      {active.messages.map((m, i) => (
+                      {active.messages.map((m, i) => {
+                        const mine =
+                          (m.from_uid && scope.uid
+                            ? m.from_uid === scope.uid
+                            : m.from_key
+                              ? m.from_key === myKey
+                              : false);
+                        return (
                         <div
                           key={`${m.at}-${i}`}
-                          className={`flex ${(m.from_key ? m.from_key === myKey : m.mine) ? "justify-end" : "justify-start"}`}
+                          className={`flex ${mine ? "justify-end" : "justify-start"}`}
                         >
                           <div
                             className={`max-w-[75%] rounded-2xl px-3.5 py-2 text-sm ${
-                              m.mine
+                              mine
                                 ? "bg-primary text-white rounded-br-md"
                                 : "bg-slate-50 border border-slate-200 text-on-surface rounded-bl-md"
                             }`}
                           >
                             <p
                               className={`text-[10px] font-medium mb-0.5 ${
-                                m.mine ? "text-white/70" : "text-primary"
+                                mine ? "text-white/70" : "text-primary"
                               }`}
                             >
                               {m.from}
                             </p>
                             <p>{m.text}</p>
                             <p
-                              className={`text-[10px] mt-1 flex items-center gap-1 ${
-                                m.mine ? "text-white/70" : "text-on-surface/40"
+                              className={`text-[10px] mt-1 ${
+                                mine ? "text-white/70" : "text-on-surface/40"
                               }`}
                             >
                               {clock(m.at)}
-                              {m.mine && (
-                                <Icon name="done_all" className="h-3 w-3" />
-                              )}
                             </p>
                           </div>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
 
                     <form
                       onSubmit={onSendMessage}
                       className="px-4 py-3 border-t border-slate-200 flex items-center gap-2"
                     >
-                      <button
-                        type="button"
-                        disabled
-                        title="Attachments coming soon"
-                        className="text-on-surface/30 cursor-not-allowed"
-                        aria-label="Attach (coming soon)"
-                      >
-                        <Icon name="attach_file" className="h-5 w-5" />
-                      </button>
                       <Input
                         placeholder="Type a message…"
                         className="!rounded-full flex-1"
@@ -840,10 +878,16 @@ export default function CommunicationsPage() {
                   }))
                 }
               >
-                <option value="all">All</option>
-                <option value="staff">Staff</option>
-                <option value="parents">Parents</option>
-                <option value="class">Class</option>
+                {isAdmin ? (
+                  <>
+                    <option value="all">All</option>
+                    <option value="staff">Staff</option>
+                    <option value="parents">Parents</option>
+                    <option value="class">Class</option>
+                  </>
+                ) : (
+                  <option value="class">My class</option>
+                )}
               </Select>
             </Field>
             <Field label="Publish Date">
@@ -860,9 +904,9 @@ export default function CommunicationsPage() {
                   onChange={(e) => setNoticeForm((f) => ({ ...f, class_id: e.target.value }))}
                 >
                   <option value="">Select class…</option>
-                  {classes.map((c) => (
+                  {ownClasses.map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.name}
+                      {c.name} {c.section ?? ""}
                     </option>
                   ))}
                 </Select>
@@ -920,7 +964,7 @@ export default function CommunicationsPage() {
       <Modal open={composeOpen} onClose={() => setComposeOpen(false)} title="New Broadcast" wide>
         <div className="space-y-4">
           <p className="text-xs text-on-surface/60">
-            Recipients get an in-app alert and a notice-board post. Push goes to
+            Recipients get an in-app alert. Push goes to
             devices that enabled it; SMS goes to guardian/staff numbers on file
             and is charged per recipient — use it for urgent notices.
           </p>
@@ -967,7 +1011,7 @@ export default function CommunicationsPage() {
                   key={g}
                   className="inline-flex items-center gap-1 rounded-full bg-primary/10 text-primary text-xs px-3 py-1"
                 >
-                  {g}
+                  {groupLabel(g)}
                   <button
                     type="button"
                     onClick={() => removeGroup(g)}
@@ -984,7 +1028,7 @@ export default function CommunicationsPage() {
                 <option value="">Add group…</option>
                 {groupOptions.map((g) => (
                   <option key={g} value={g}>
-                    {g}
+                    {groupLabel(g)}
                   </option>
                 ))}
               </Select>

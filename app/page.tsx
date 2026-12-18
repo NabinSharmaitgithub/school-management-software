@@ -54,12 +54,12 @@ const FEATURES = [
   {
     icon: BarChart3,
     title: "Fees, Attendance & Exams",
-    sub: "Real-time insights, less paperwork",
+    sub: "Fee, attendance and exam records in one place",
   },
   {
     icon: Landmark,
-    title: "IEMIS-Ready Reports",
-    sub: "Compliant with CDC & CEHRD formats",
+    title: "IEMIS Reporting Helpers",
+    sub: "Exports to support CDC & CEHRD reporting",
   },
 ];
 

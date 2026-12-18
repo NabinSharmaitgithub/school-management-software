@@ -6,22 +6,14 @@ import Link from "next/link";
 import {
   getStudent,
   listClasses,
-  listInvoicesHydrated,
+  listInvoicesForStudent,
   getSchoolSettings,
+  archiveStudent,
 } from "@/lib/data";
+import { invoiceBalance, todayLocal } from "@/lib/utils";
 import type { Student, Class, FeeInvoice, SchoolSettings } from "@/lib/data";
 import { ArrowLeft, Printer } from "lucide-react";
-import { Button, Alert, Skeleton } from "@/components/ui";
-
-function initials(name: string): string {
-  return name
-    .split(/\s+/)
-    .map((w) => w[0])
-    .filter(Boolean)
-    .slice(0, 2)
-    .join("")
-    .toUpperCase();
-}
+import { Button, Alert, Modal, Select, Skeleton } from "@/components/ui";
 
 function formatDate(iso: string) {
   const d = new Date(iso + "T00:00:00");
@@ -40,6 +32,10 @@ export default function TCPage() {
   const [settings, setSettings] = useState<SchoolSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [conduct, setConduct] = useState("");
+  const [confirmIssue, setConfirmIssue] = useState(false);
+  const [issuing, setIssuing] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -51,14 +47,13 @@ export default function TCPage() {
         const [s, c, invs, set] = await Promise.all([
           getStudent(id),
           listClasses(),
-          listInvoicesHydrated(),
+          listInvoicesForStudent(id),
           getSchoolSettings(),
         ]);
         if (cancelled) return;
         setStudent(s);
         setClasses(c);
-        const studentInvoices = invs.filter((i) => i.student_id === id);
-        setInvoices(studentInvoices);
+        setInvoices(invs);
         setSettings(set);
         setError("");
       } catch (err) {
@@ -70,7 +65,7 @@ export default function TCPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadKey]);
 
   const classOf = classes.find((c) => c.id === student?.class_id);
   const className = classOf ? `${classOf.name} ${classOf.section}` : "";
@@ -80,9 +75,7 @@ export default function TCPage() {
     (i) => i.status === "PENDING" || i.status === "OVERDUE" || i.status === "PARTIAL"
   );
 
-  const pendingAmount = invoices
-    .filter((i) => i.status === "PENDING" || i.status === "OVERDUE" || i.status === "PARTIAL")
-    .reduce((s, i) => s + (i.payable - i.paid), 0);
+  const pendingAmount = invoices.reduce((s, i) => s + invoiceBalance(i), 0);
 
   if (loading) {
     return (
@@ -94,7 +87,39 @@ export default function TCPage() {
   }
 
   if (error || !student) {
-    return <Alert message={error || "Student not found."} type="error" />;
+    return (
+      <div className="space-y-3">
+        <Alert message={error || "Student not found."} type="error" />
+        <div className="flex gap-2">
+          <Button variant="ghost" onClick={() => { setLoading(true); setReloadKey((k) => k + 1); }}>Retry</Button>
+          <Link href="/dashboard/documents"><Button variant="ghost">Back to Documents</Button></Link>
+        </div>
+      </div>
+    );
+  }
+
+  const issued = !!student.archived;
+  const missing = [
+    !student.name?.trim() && "student name",
+    !student.roll_number?.trim() && "roll number",
+    !className && "class",
+    !settings?.school_name?.trim() && "school name (Settings)",
+  ].filter(Boolean) as string[];
+  const canPrint = issued && !hasDues && missing.length === 0;
+
+  async function issueTc() {
+    if (!student) return;
+    setIssuing(true);
+    try {
+      await archiveStudent(student.id);
+      setStudent({ ...student, archived: true });
+      setConfirmIssue(false);
+    } catch (err) {
+      setError((err as Error).message || "Could not issue the TC.");
+      setConfirmIssue(false);
+    } finally {
+      setIssuing(false);
+    }
   }
 
   return (
@@ -113,39 +138,58 @@ export default function TCPage() {
             Official TC for {student.name}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="text-xs text-muted">
+            Conduct (issuer-selected)
+            <Select value={conduct} onChange={(e) => setConduct(e.target.value)} aria-label="Conduct wording">
+              <option value="">Not stated</option>
+              <option value="excellent">Excellent</option>
+              <option value="good">Good</option>
+              <option value="satisfactory">Satisfactory</option>
+            </Select>
+          </label>
+          {!issued && (
+            <Button variant="primary" disabled={hasDues || missing.length > 0}
+              title={hasDues ? "Clear outstanding dues first" : missing.length > 0 ? `Missing: ${missing.join(", ")}` : undefined}
+              onClick={() => setConfirmIssue(true)}>
+              Issue TC &amp; Archive Student
+            </Button>
+          )}
           <Button
-            variant={hasDues ? "ghost" : "primary"}
-            disabled={hasDues}
+            variant={canPrint ? "primary" : "ghost"}
+            disabled={!canPrint}
+            title={hasDues ? "Clear outstanding dues first" : missing.length > 0 ? `Missing: ${missing.join(", ")}` : !issued ? "Issue the TC first — issuing archives the student" : undefined}
             onClick={() => window.print()}
           >
-            {hasDues ? "Clear Dues First" : "Print TC"}
+            {issued ? "Reprint TC" : "Print TC"}
           </Button>
         </div>
       </header>
 
       {hasDues && (
         <Alert
-          message={`Cannot issue TC: outstanding fees of ${pendingAmount.toLocaleString("en-IN")} must be cleared first.`}
+          message={`Cannot issue TC: outstanding fees of रु${pendingAmount.toLocaleString("en-IN")} must be cleared first.`}
           type="error"
         />
       )}
 
+      {missing.length > 0 && (
+        <Alert message={`Cannot issue yet — missing: ${missing.join(", ")}. Fix the student record or Settings first.`} type="error" />
+      )}
+      {issued && (
+        <Alert message="This student is archived (TC issued). Printing now is a reprint." type="success" />
+      )}
       <div className="relative mx-auto max-w-3xl">
 
         <div className="tc-doc print-doc relative overflow-hidden rounded-lg border-2 border-slate-900 p-8 shadow-lg sm:p-12">
           <div className="flex items-center justify-between mb-8">
             <div className="flex items-center gap-4">
-              {settings?.logo_url ? (
+              {settings?.logo_url && (
                 <img
                   src={settings.logo_url}
                   alt={`${settings?.school_name} logo`}
                   className="w-[80px] h-[80px] rounded-full object-cover border border-slate-200"
                 />
-              ) : (
-                <div className="w-[80px] h-[80px] rounded-full bg-teal-700 text-white flex items-center justify-center font-bold text-3xl">
-                  {initials(settings?.school_name ?? "S")}
-                </div>
               )}
               <div>
                 <h1 className="text-2xl font-black text-slate-900 uppercase tracking-wider">
@@ -158,7 +202,7 @@ export default function TCPage() {
                   Transfer Certificate
                 </div>
                 <div className="text-xs text-slate-500">TC No: {student.roll_number}</div>
-                <div className="text-xs text-slate-500">Date: {formatDate(new Date().toISOString().slice(0, 10))}</div>
+                <div className="text-xs text-slate-500">Date: {formatDate(todayLocal())}</div>
               </div>
             </div>
           </div>
@@ -173,13 +217,15 @@ export default function TCPage() {
             </p>
             <p className="text-lg text-slate-800 leading-relaxed mt-4">
               The student&rsquo;s date of birth as per school records is{" "}
-              <span className="font-bold">{student.dob || "—"}</span>. The student has completed the academic year and
-              is hereby issued this Transfer Certificate for the purpose of seeking admission elsewhere.
+              <span className="font-bold">{student.dob || "—"}</span>. The student is hereby issued this Transfer
+              Certificate for the purpose of seeking admission elsewhere.
             </p>
-            <p className="text-lg text-slate-800 leading-relaxed mt-4">
-              The student&rsquo;s conduct and character during the period of stay in this school has been
-              <span className="font-bold text-emerald-600">satisfactory</span>.
-            </p>
+            {conduct && (
+              <p className="text-lg text-slate-800 leading-relaxed mt-4">
+                The student&rsquo;s conduct and character during the period of stay in this school has been{" "}
+                <span className="font-bold text-emerald-600">{conduct}</span>, as assessed by the issuing authority.
+              </p>
+            )}
           </div>
 
           <div className="mb-8">
@@ -192,12 +238,12 @@ export default function TCPage() {
               {hasDues ? (
                 <div className="flex justify-between text-sm text-rose-600 mt-1">
                   <span>Outstanding amount:</span>
-                  <span className="font-bold">{pendingAmount.toLocaleString("en-IN")}</span>
+                  <span className="font-bold">रु{pendingAmount.toLocaleString("en-IN")}</span>
                 </div>
               ) : (
                 <div className="flex justify-between text-sm text-emerald-600 mt-1">
                   <span>Outstanding amount:</span>
-                  <span className="font-bold">0</span>
+                  <span className="font-bold">रु0</span>
                 </div>
               )}
             </div>
@@ -212,7 +258,7 @@ export default function TCPage() {
             <div className="text-right">
               <p className="text-xs text-slate-500">Date of Issue</p>
               <div className="h-1 w-32 border-t border-slate-900 mt-2"></div>
-              <p className="text-xs text-slate-500 mt-1">{formatDate(new Date().toISOString().slice(0, 10))}</p>
+              <p className="text-xs text-slate-500 mt-1">{formatDate(todayLocal())}</p>
             </div>
           </div>
 
@@ -226,14 +272,25 @@ export default function TCPage() {
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             Back
           </Button>
-          {!hasDues && (
-            <Button variant="primary" onClick={() => window.print()}>
-              <Printer className="h-4 w-4" aria-hidden="true" />
-              Print Transfer Certificate
-            </Button>
-          )}
+          <Button variant="primary" onClick={() => window.print()} disabled={!canPrint}
+            title={!canPrint ? "Issue the TC (and clear dues) before printing" : undefined}>
+            <Printer className="h-4 w-4" aria-hidden="true" />
+            {issued ? "Reprint Transfer Certificate" : "Print Transfer Certificate"}
+          </Button>
         </div>
       </div>
+      <Modal open={confirmIssue} onClose={() => setConfirmIssue(false)} title="Issue Transfer Certificate?">
+        <p className="text-sm text-on-surface/70 mb-6">
+          Issuing the TC archives {student.name} — they leave active class rosters. This is the
+          school&apos;s record that the student has transferred out. You can reprint the TC afterwards.
+        </p>
+        <div className="flex justify-end gap-3">
+          <Button variant="ghost" onClick={() => setConfirmIssue(false)}>Cancel</Button>
+          <Button variant="primary" onClick={issueTc} disabled={issuing} title={issuing ? "Issuing…" : undefined}>
+            {issuing ? "Issuing…" : "Issue & Archive"}
+          </Button>
+        </div>
+      </Modal>
     </div>
   );
 }

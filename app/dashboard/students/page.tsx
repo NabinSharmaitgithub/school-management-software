@@ -141,7 +141,7 @@ export default function StudentsPage() {
     <div className="space-y-5">
       <PageHeader
         title="Students"
-        description={`Manage and view enrolled students · ${countLabel}`}
+        description={loading ? "Manage and view enrolled students · Loading…" : `Manage and view enrolled students · ${countLabel}` }
         actions={
           tab === "active" && scope.isAdmin ? (
             <Link href="/dashboard/students/new" className={buttonClasses("primary")}>
@@ -152,7 +152,12 @@ export default function StudentsPage() {
         }
       />
 
-      {error && <Alert message={error} type="error" />}
+      {error && (
+        <div className="space-y-2">
+          <Alert message={error} type="error" />
+          <Button variant="ghost" onClick={() => { setLoading(true); load(); }}>Retry</Button>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-3">
         <Tabs<Tab>

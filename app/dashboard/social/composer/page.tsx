@@ -37,6 +37,8 @@ import {
   captionForPlatform,
   consentGate,
   renderTemplate,
+  validateScheduleTime,
+  type PostStatus,
   validateCaption,
   whatsappShareUrl,
   type ConsentChecklist,
@@ -78,6 +80,11 @@ function Composer({ isAdmin }: { isAdmin: boolean }) {
   const [busy, setBusy] = useState("");
   const [copied, setCopied] = useState(false);
   const [loaded, setLoaded] = useState(!editId);
+  const [loadedStatus, setLoadedStatus] = useState<PostStatus | null>(null);
+  const [loadedSnapshot, setLoadedSnapshot] = useState("");
+  const [appliedTemplateId, setAppliedTemplateId] = useState("");
+  const [titleDirty, setTitleDirty] = useState(false);
+  const [textDirty, setTextDirty] = useState(false);
 
   useEffect(() => {
     fetchAccounts()
@@ -100,6 +107,17 @@ function Composer({ isAdmin }: { isAdmin: boolean }) {
         setMedia(post.media);
         setPlatforms(post.platforms.length ? post.platforms : ["facebook"]);
         setConsent(post.consent);
+        setLoadedStatus(post.status);
+        setLoadedSnapshot(
+          JSON.stringify({
+            text: post.text,
+            title: post.title ?? "",
+            link: post.link ?? "",
+            media: post.media,
+            platforms: post.platforms.length ? post.platforms : ["facebook"],
+            consent: post.consent,
+          })
+        );
       })
       .catch((e) => setError(e instanceof Error ? e.message : "Could not load the post."))
       .finally(() => setLoaded(true));
@@ -126,19 +144,32 @@ function Composer({ isAdmin }: { isAdmin: boolean }) {
     setPlatforms((cur) => (checked ? [...cur, p] : cur.filter((x) => x !== p)));
   }
 
-  function applyTemplate() {
-    const tpl = SOCIAL_TEMPLATES.find((t) => t.id === templateId);
+  function applyTemplate(id = templateId, values = templateValues) {
+    const tpl = SOCIAL_TEMPLATES.find((t) => t.id === id);
     if (!tpl) return;
-    const rendered = renderTemplate(tpl, templateValues);
+    const rendered = renderTemplate(tpl, values);
     setTitle(rendered.title);
     setText(rendered.text);
-    if (rendered.missing.length > 0) {
-      setNotice(
-        `Template inserted. Fill in the remaining placeholders in the text: ${rendered.missing.join(", ")}.`
-      );
-    } else {
-      setNotice("Template inserted — review before posting.");
-    }
+    setTitleDirty(false);
+    setTextDirty(false);
+    setAppliedTemplateId(id);
+    setNotice(
+      rendered.missing.length > 0
+        ? `Template inserted. Fill in: ${rendered.missing.join(", ")} — the caption and previews update as you type.`
+        : "Template inserted — review before posting."
+    );
+  }
+
+  /** Placeholder edits re-render the caption/preview live (until the
+   *  title/caption is edited by hand, which then wins). */
+  function onTemplateValue(key: string, value: string) {
+    const values = { ...templateValues, [key]: value };
+    setTemplateValues(values);
+    const tpl = SOCIAL_TEMPLATES.find((t) => t.id === appliedTemplateId);
+    if (!tpl) return;
+    const rendered = renderTemplate(tpl, values);
+    if (!titleDirty) setTitle(rendered.title);
+    if (!textDirty) setText(rendered.text);
   }
 
   async function onUpload(file: File | undefined) {
@@ -172,8 +203,18 @@ function Composer({ isAdmin }: { isAdmin: boolean }) {
     setError("");
   }
 
-  async function persist(): Promise<string> {
-    return saveDraft({ text, title, link, media, platforms, consent }, editId);
+  /** Persist before a server action — but if nothing changed since load,
+   *  skip the write entirely so an approved/scheduled post keeps its
+   *  status and schedule instead of being reset to draft. A real edit
+   *  returns the post to draft (approval no longer covers new content). */
+  async function persist(): Promise<{ id: string; changed: boolean }> {
+    const snapshot = JSON.stringify({ text, title, link, media, platforms, consent });
+    if (editId && loadedSnapshot && snapshot === loadedSnapshot)
+      return { id: editId, changed: false };
+    const id = await saveDraft({ text, title, link, media, platforms, consent }, editId);
+    setLoadedSnapshot(snapshot);
+    if (editId) setLoadedStatus("draft");
+    return { id, changed: true };
   }
 
   async function run(kind: "draft" | "submit" | "publish" | "schedule") {
@@ -190,10 +231,25 @@ function Composer({ isAdmin }: { isAdmin: boolean }) {
           throw new Error(
             "WhatsApp cannot be posted automatically. Use Copy / Share to WhatsApp instead."
           );
-        if (kind === "schedule" && !scheduleAt)
-          throw new Error("Choose a date and time to schedule.");
+        if (kind === "schedule") {
+          const check = validateScheduleTime(
+            scheduleAt ? new Date(scheduleAt).toISOString() : null
+          );
+          if (!check.ok) throw new Error(check.error);
+        }
       }
-      const id = await persist();
+      const { id, changed } = await persist();
+      if (
+        changed &&
+        loadedStatus &&
+        ["approved", "scheduled", "pending_approval"].includes(loadedStatus) &&
+        kind === "draft"
+      ) {
+        setNotice(
+          "Saved as draft. Editing returned the post to draft, so it needs approval again before publishing."
+        );
+        return;
+      }
       if (kind === "draft") {
         setNotice("Draft saved.");
         if (!editId) router.replace(`/dashboard/social/composer?post=${id}`);
@@ -207,7 +263,7 @@ function Composer({ isAdmin }: { isAdmin: boolean }) {
         router.push("/dashboard/social");
       } else {
         await postAction(id, "schedule", new Date(scheduleAt).toISOString());
-        setNotice("Post scheduled. The cron dispatcher will publish it when due.");
+        setNotice("Post scheduled. A daily cron run publishes due posts, so it can go out up to a day after the chosen time.");
         router.push("/dashboard/social/calendar");
       }
     } catch (e) {
@@ -252,6 +308,12 @@ function Composer({ isAdmin }: { isAdmin: boolean }) {
       />
       {error && <Alert type="error" message={error} />}
       {notice && <Alert type="success" message={notice} />}
+      {loadedStatus && loadedStatus !== "draft" && (
+        <Alert
+          type="info"
+          message={`This post is ${loadedStatus.replace(/_/g, " ")}. Publishing/scheduling without changes keeps that state; editing the content returns it to draft for re-approval.`}
+        />
+      )}
 
       <div className="grid gap-6 lg:grid-cols-2">
         <div className="space-y-4">
@@ -259,7 +321,14 @@ function Composer({ isAdmin }: { isAdmin: boolean }) {
             <h2 className="font-semibold text-on-surface">Template</h2>
             <div className="flex flex-wrap items-end gap-2">
               <FormField label="Start from a template" className="min-w-56 flex-1">
-                <Select value={templateId} onChange={(e) => setTemplateId(e.target.value)}>
+                <Select
+                  value={templateId}
+                  onChange={(e) => {
+                    setTemplateId(e.target.value);
+                    if (e.target.value) applyTemplate(e.target.value);
+                    else setAppliedTemplateId("");
+                  }}
+                >
                   <option value="">No template</option>
                   {SOCIAL_TEMPLATES.map((t) => (
                     <option key={t.id} value={t.id}>
@@ -268,7 +337,7 @@ function Composer({ isAdmin }: { isAdmin: boolean }) {
                   ))}
                 </Select>
               </FormField>
-              <Button variant="ghost" disabled={!templateId} onClick={applyTemplate}>
+              <Button variant="ghost" disabled={!templateId} onClick={() => applyTemplate()}>
                 Insert template
               </Button>
             </div>
@@ -278,9 +347,7 @@ function Composer({ isAdmin }: { isAdmin: boolean }) {
                   <FormField key={key} label={key.replace(/_/g, " ")}>
                     <Input
                       value={templateValues[key] ?? ""}
-                      onChange={(e) =>
-                        setTemplateValues((cur) => ({ ...cur, [key]: e.target.value }))
-                      }
+                      onChange={(e) => onTemplateValue(key, e.target.value)}
                       placeholder={`{{${key}}}`}
                     />
                   </FormField>
@@ -295,12 +362,22 @@ function Composer({ isAdmin }: { isAdmin: boolean }) {
               label="Title (YouTube/TikTok/LinkedIn article)"
               hint="Optional for most platforms; YouTube falls back to the first line."
             >
-              <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} />
+              <Input
+                value={title}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  setTitleDirty(true);
+                }}
+                maxLength={200}
+              />
             </FormField>
             <FormField label="Caption / text" required>
               <Textarea
                 value={text}
-                onChange={(e) => setText(e.target.value)}
+                onChange={(e) => {
+                  setText(e.target.value);
+                  setTextDirty(true);
+                }}
                 rows={7}
                 placeholder="Write the announcement…"
                 aria-describedby="caption-counts"
@@ -598,7 +675,7 @@ function Composer({ isAdmin }: { isAdmin: boolean }) {
             {isAdmin && (
               <FormField
                 label="Schedule for (admin)"
-                hint="Published by the cron dispatcher when due; times are your local time."
+                hint="Published by a daily cron run, so it can go out up to a day after this time. Times are your local time."
               >
                 <Input
                   type="datetime-local"
@@ -632,7 +709,11 @@ function Composer({ isAdmin }: { isAdmin: boolean }) {
                   </Button>
                 </>
               )}
-              {editId && (
+              {editId &&
+                loadedStatus &&
+                (isAdmin
+                  ? ["draft", "pending_approval", "failed", "partial"].includes(loadedStatus)
+                  : ["draft", "pending_approval"].includes(loadedStatus)) && (
                 <Button variant="danger" loading={busy === "delete"} onClick={removeDraft}>
                   <Trash2 className="h-4 w-4" aria-hidden="true" /> Delete draft
                 </Button>

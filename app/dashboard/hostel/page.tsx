@@ -5,17 +5,19 @@ import { useEffect, useMemo, useState } from "react";
 import {
   listRooms,
   addRoom,
+  updateRoom,
   deleteRoom,
   allocateBed,
   removeOccupant,
   listHostelFees,
   addHostelFee,
+  updateHostelFee,
   deleteHostelFee,
   collectHostelFee,
   listStudents,
 } from "@/lib/data";
 import type { HostelRoom, HostelFee, Student } from "@/lib/data";
-import { Field, GlassButton, GlassCard, Input, Modal, Select, StatusPill } from "@/components/ui";
+import { Alert, Field, GlassButton, GlassCard, Input, Modal, Select, Skeleton, StatusPill } from "@/components/ui";
 import { todayLocal } from "@/lib/utils";
 
 const BLOCKS: { id: "A" | "B" | "C"; label: string }[] = [
@@ -53,6 +55,11 @@ export default function HostelPage() {
   const [removeTarget, setRemoveTarget] = useState<string>("");
   const [removeRoom, setRemoveRoom] = useState("");
   const [confirmDeleteRoom, setConfirmDeleteRoom] = useState(false);
+  const [editRoomId, setEditRoomId] = useState<string | null>(null);
+  const [editFeeId, setEditFeeId] = useState<string | null>(null);
+  const [confirmDeleteFee, setConfirmDeleteFee] = useState<string | null>(null);
+  const [paidNow, setPaidNow] = useState(false);
+  const [paidMethod, setPaidMethod] = useState("Cash");
   const [roomForm, setRoomForm] = useState({ block: "A", floor: "1", room_number: "", capacity: "4" });
 
   // Fees tab
@@ -63,7 +70,7 @@ export default function HostelPage() {
   const [payMethod, setPayMethod] = useState("");
   const [recordOpen, setRecordOpen] = useState(false);
   const [feeForm, setFeeForm] = useState({
-    student_id: "", room_id: "", fee_plan: "Term", rent: "800", mess: "150", laundry: "50", due_date: today(),
+    student_id: "", room_id: "", fee_plan: "Term", rent: "", mess: "", laundry: "", due_date: today(),
   });
 
   const load = async () => {
@@ -172,13 +179,16 @@ export default function HostelPage() {
     }
     setSaving(true);
     try {
-      await addRoom({
+      const payload = {
         block: roomForm.block as "A" | "B" | "C",
         floor: Number(roomForm.floor) || 1,
         room_number: roomForm.room_number.trim(),
         capacity,
-      });
+      };
+      if (editRoomId) await updateRoom(editRoomId, payload);
+      else await addRoom(payload);
       setAddRoomOpen(false);
+      setEditRoomId(null);
       setRoomForm({ block: "A", floor: "1", room_number: "", capacity: "4" });
       await load();
       setSelectedId((cur) => cur || rooms[rooms.length - 1]?.id || "");
@@ -219,6 +229,8 @@ export default function HostelPage() {
       setRemoveTarget("");
       setRemoveRoom("");
       load();
+    } catch (err) {
+      setError((err as Error).message || "Could not remove the occupant.");
     } finally {
       setBusy(false);
     }
@@ -226,9 +238,13 @@ export default function HostelPage() {
 
   async function onDeleteRoom() {
     if (!selected) return;
-    await deleteRoom(selected.id);
-    setConfirmDeleteRoom(false);
-    load();
+    try {
+      await deleteRoom(selected.id);
+      setConfirmDeleteRoom(false);
+      load();
+    } catch (err) {
+      setError((err as Error).message || "Could not delete the room.");
+    }
   }
 
   async function onCollect() {
@@ -257,20 +273,35 @@ export default function HostelPage() {
       setError("Pick a resident and their room.");
       return;
     }
+    const rent = Number(feeForm.rent) || 0;
+    const mess = Number(feeForm.mess) || 0;
+    const laundry = Number(feeForm.laundry) || 0;
+    if (rent + mess + laundry <= 0) {
+      setError("Enter the real charge amounts — the total must be more than रु0.");
+      return;
+    }
     setSaving(true);
     try {
-      await addHostelFee({
+      const payload = {
         student_id: feeForm.student_id,
         room_id: feeForm.room_id,
         fee_plan: `${feeForm.fee_plan} (${new Date(feeForm.due_date).toLocaleString([], { month: "short" })})`,
-        rent: Number(feeForm.rent) || 0,
-        mess: Number(feeForm.mess) || 0,
-        laundry: Number(feeForm.laundry) || 0,
+        rent,
+        mess,
+        laundry,
         due_date: feeForm.due_date,
-      });
+      };
+      if (editFeeId) {
+        await updateHostelFee(editFeeId, payload);
+      } else {
+        const id = await addHostelFee(payload);
+        if (paidNow && id) await collectHostelFee(id, paidMethod);
+      }
       setRecordOpen(false);
+      setEditFeeId(null);
+      setPaidNow(false);
       setFeeForm({
-        student_id: "", room_id: "", fee_plan: "Term", rent: "800", mess: "150", laundry: "50",
+        student_id: "", room_id: "", fee_plan: "Term", rent: "", mess: "", laundry: "",
         due_date: today(),
       });
       load();
@@ -306,7 +337,7 @@ export default function HostelPage() {
         <div>
           <h1 className="text-xl font-semibold">Hostel</h1>
           <p className="text-sm text-on-surface/60">
-            {totalOccupants} of {totalCapacity} beds occupied · {occupiedRooms} rooms in use
+            {loading ? "Loading…" : `${totalOccupants} of ${totalCapacity} beds occupied · ${occupiedRooms} rooms in use`}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -328,13 +359,14 @@ export default function HostelPage() {
       </header>
 
       {error && (
-        <p className="text-xs text-error bg-rose/10 border border-rose/20 rounded-lg px-3 py-2">
-          {error}
-        </p>
+        <div className="space-y-2">
+          <Alert message={error} type="error" />
+          <GlassButton variant="ghost" onClick={() => { setLoading(true); load(); }}>Retry</GlassButton>
+        </div>
       )}
 
       {loading ? (
-        <p className="text-sm text-on-surface/60 py-8 text-center">Loading…</p>
+        <div className="space-y-3" role="status" aria-label="Loading hostel"><Skeleton className="h-64 w-full" /></div>
       ) : (
         <>
           {/* ── Room Allocation ────────────────────────────────── */}
@@ -454,13 +486,26 @@ export default function HostelPage() {
                           {blockLabel(selected.block)} · Floor {selected.floor}
                         </p>
                       </div>
-                      <button
-                        onClick={() => setConfirmDeleteRoom(true)}
-                        className="text-on-surface/40 hover:text-error transition"
-                        aria-label="Delete room"
-                      >
-                        <Icon name="delete" className="h-5 w-5" />
-                      </button>
+                      <div className="flex gap-1">
+                        <button
+                          onClick={() => {
+                            setEditRoomId(selected.id);
+                            setRoomForm({ block: selected.block, floor: String(selected.floor), room_number: selected.room_number, capacity: String(selected.capacity) });
+                            setAddRoomOpen(true);
+                          }}
+                          className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface/40 hover:text-primary transition"
+                          aria-label={`Edit room ${selected.room_number}`}
+                        >
+                          <Icon name="edit" className="h-5 w-5" />
+                        </button>
+                        <button
+                          onClick={() => setConfirmDeleteRoom(true)}
+                          className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface/40 hover:text-error transition"
+                          aria-label={`Delete room ${selected.room_number}`}
+                        >
+                          <Icon name="delete" className="h-5 w-5" />
+                        </button>
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 my-4">
@@ -502,7 +547,7 @@ export default function HostelPage() {
                               setRemoveRoom(selected.id);
                             }}
                             className="text-on-surface/40 hover:text-error transition"
-                            aria-label="Remove occupant"
+                            aria-label={`Remove ${names[sid] ?? sid} from room ${selected.room_number}`}
                           >
                             <Icon name="close" className="h-[18px] w-[18px]" />
                           </button>
@@ -513,6 +558,7 @@ export default function HostelPage() {
                     <GlassButton
                       className="w-full"
                       disabled={selected.occupants.length >= selected.capacity}
+                      title={selected.occupants.length >= selected.capacity ? "This room is full" : undefined}
                       onClick={() => {
                         setAllocOpenRoom(selected.id);
                         setAllocStudent("");
@@ -551,7 +597,7 @@ export default function HostelPage() {
                     Collection Rate
                   </p>
                   <p className="text-2xl font-bold text-on-surface mt-1">{collectionRate}%</p>
-                  <p className="text-[11px] text-on-surface/50">Target: 95% by month end</p>
+                  <p className="text-[11px] text-on-surface/50">Collected of all recorded charges</p>
                 </GlassCard>
                 <GlassCard className="p-4">
                   <p className="text-xs text-on-surface/60 flex items-center gap-1.5">
@@ -576,9 +622,9 @@ export default function HostelPage() {
                     </p>
                   </div>
                   <div className="flex gap-2">
-                    <GlassButton variant="ghost" onClick={() => setRecordOpen(true)}>
+                    <GlassButton variant="ghost" onClick={() => { setEditFeeId(null); setPaidNow(false); setRecordOpen(true); }}>
                       <Icon name="add_card" className="h-5 w-5" />
-                      Record Payment
+                      Record Fee
                     </GlassButton>
                   </div>
                 </div>
@@ -625,7 +671,7 @@ export default function HostelPage() {
                         <tr>
                           <td className="py-3 text-on-surface/60" colSpan={6}>
                             No hostel fee entries. Add a resident&apos;s charges with
-                            &ldquo;Record Payment&rdquo;.
+                            &ldquo;Record Fee&rdquo;.
                           </td>
                         </tr>
                       )}
@@ -661,15 +707,44 @@ export default function HostelPage() {
                               {st === "paid" ? (
                                 <span className="text-xs text-on-surface/40">Settled</span>
                               ) : (
-                                <GlassButton
-                                  variant="ghost"
-                                  onClick={() => {
-                                    setCollectId(f.id);
-                                    setMethod("Card");
-                                  }}
-                                >
-                                  Collect
-                                </GlassButton>
+                                <div className="flex items-center justify-end gap-1">
+                                  <GlassButton
+                                    variant="ghost"
+                                    onClick={() => {
+                                      setCollectId(f.id);
+                                      setMethod("Card");
+                                    }}
+                                  >
+                                    Collect
+                                  </GlassButton>
+                                  <button
+                                    onClick={() => {
+                                      setEditFeeId(f.id);
+                                      setPaidNow(false);
+                                      setFeeForm({
+                                        student_id: f.student_id,
+                                        room_id: f.room_id,
+                                        fee_plan: f.fee_plan.replace(/\s*\(.*\)$/, "") || "Term",
+                                        rent: String(f.rent),
+                                        mess: String(f.mess),
+                                        laundry: String(f.laundry),
+                                        due_date: f.due_date,
+                                      });
+                                      setRecordOpen(true);
+                                    }}
+                                    className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-primary"
+                                    aria-label={`Edit hostel fee for ${names[f.student_id] ?? f.student_id}`}
+                                  >
+                                    <Icon name="edit" className="h-5 w-5" />
+                                  </button>
+                                  <button
+                                    onClick={() => setConfirmDeleteFee(f.id)}
+                                    className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose"
+                                    aria-label={`Delete hostel fee for ${names[f.student_id] ?? f.student_id}`}
+                                  >
+                                    <Icon name="delete" className="h-5 w-5" />
+                                  </button>
+                                </div>
                               )}
                             </td>
                           </tr>
@@ -685,7 +760,7 @@ export default function HostelPage() {
       )}
 
       {/* ── Add room modal ────────────────────────────────────── */}
-      <Modal open={addRoomOpen} onClose={() => setAddRoomOpen(false)} title="Add Room">
+      <Modal open={addRoomOpen} onClose={() => { setAddRoomOpen(false); setEditRoomId(null); }} title={editRoomId ? "Edit Room" : "Add Room"}>
         <form className="space-y-4" onSubmit={onAddRoom}>
           <Field label="Block">
             <Select value={roomForm.block} onChange={(e) => setRoomForm((f) => ({ ...f, block: e.target.value }))}>
@@ -716,7 +791,7 @@ export default function HostelPage() {
           </div>
           <Field label="Beds">
             <Select value={roomForm.capacity} onChange={(e) => setRoomForm((f) => ({ ...f, capacity: e.target.value }))}>
-              {["2", "3", "4", "6"].map((c) => (
+              {Array.from(new Set(["1", "2", "3", "4", "5", "6", "8", roomForm.capacity])).map((c) => (
                 <option key={c} value={c}>
                   {c} beds
                 </option>
@@ -735,7 +810,7 @@ export default function HostelPage() {
               Cancel
             </GlassButton>
             <GlassButton type="submit" disabled={saving}>
-              {saving ? "Saving…" : "Add Room"}
+              {saving ? "Saving…" : editRoomId ? "Save Room" : "Add Room"}
             </GlassButton>
           </div>
         </form>
@@ -782,6 +857,7 @@ export default function HostelPage() {
 
       {/* ── Remove occupant ───────────────────────────────────── */}
       <Modal open={!!removeRoom} onClose={() => setRemoveRoom("")} title="Remove occupant?">
+        {error && <Alert message={error} type="error" />}
         <p className="text-sm text-on-surface/70 mb-6">
           This frees the bed for{" "}
           <span className="font-medium text-on-surface">{names[removeTarget] ?? removeTarget}</span>.{" "}
@@ -799,6 +875,7 @@ export default function HostelPage() {
 
       {/* ── Delete room ───────────────────────────────────────── */}
       <Modal open={confirmDeleteRoom} onClose={() => setConfirmDeleteRoom(false)} title="Delete room?">
+        {error && <Alert message={error} type="error" />}
         <p className="text-sm text-on-surface/70 mb-6">
           This permanently removes Room {selected?.room_number} from the block.
         </p>
@@ -886,7 +963,7 @@ export default function HostelPage() {
       </Modal>
 
       {/* ── Record payment modal ──────────────────────────────── */}
-      <Modal open={recordOpen} onClose={() => setRecordOpen(false)} title="Record Hostel Payment">
+      <Modal open={recordOpen} onClose={() => { setRecordOpen(false); setEditFeeId(null); }} title={editFeeId ? "Edit Hostel Fee" : "Record Hostel Fee"}>
         <form className="space-y-4" onSubmit={onRecordFee}>
           <Field label="Resident (hostel student) *">
             <Select
@@ -962,6 +1039,24 @@ export default function HostelPage() {
             </Field>
           </div>
 
+          {!editFeeId && (
+            <div className="space-y-3">
+              <label className="flex items-center gap-2 text-sm text-on-surface/80">
+                <input type="checkbox" checked={paidNow} onChange={(e) => setPaidNow(e.target.checked)} />
+                Already paid — record the payment now
+              </label>
+              {paidNow && (
+                <Field label="Payment method">
+                  <Select value={paidMethod} onChange={(e) => setPaidMethod(e.target.value)}>
+                    {["Cash", "eSewa", "Khalti", "Bank Transfer", "Card", "Cheque"].map((m) => (
+                      <option key={m}>{m}</option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
+            </div>
+          )}
+
           {error && (
             <p className="text-xs text-error bg-rose/10 border border-rose/20 rounded-lg px-3 py-2">
               {error}
@@ -969,14 +1064,34 @@ export default function HostelPage() {
           )}
 
           <div className="flex justify-end gap-3 pt-2">
-            <GlassButton type="button" variant="ghost" onClick={() => setRecordOpen(false)}>
+            <GlassButton type="button" variant="ghost" onClick={() => { setRecordOpen(false); setEditFeeId(null); }}>
               Cancel
             </GlassButton>
             <GlassButton type="submit" disabled={saving}>
-              {saving ? "Saving…" : "Save Payment Record"}
+              {saving ? "Saving…" : editFeeId ? "Save Fee" : paidNow ? "Save Fee & Payment" : "Save Fee"}
             </GlassButton>
           </div>
         </form>
+      </Modal>
+
+      <Modal open={!!confirmDeleteFee} onClose={() => setConfirmDeleteFee(null)} title="Delete hostel fee?">
+        {error && <Alert message={error} type="error" />}
+        <p className="text-sm text-on-surface/70 mb-6">
+          This deletes the unpaid hostel charge. Collected fees cannot be deleted.
+        </p>
+        <div className="flex justify-end gap-3">
+          <GlassButton variant="ghost" onClick={() => setConfirmDeleteFee(null)}>Cancel</GlassButton>
+          <GlassButton variant="danger" onClick={async () => {
+            if (!confirmDeleteFee) return;
+            try {
+              await deleteHostelFee(confirmDeleteFee);
+              setConfirmDeleteFee(null);
+              load();
+            } catch (err) {
+              setError((err as Error).message || "Could not delete the hostel fee.");
+            }
+          }}>Delete fee</GlassButton>
+        </div>
       </Modal>
     </div>
   );

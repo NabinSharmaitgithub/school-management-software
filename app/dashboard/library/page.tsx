@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   listBooks,
   addBook,
+  updateBook,
   deleteBook,
   listLoans,
   issueBook,
@@ -13,7 +14,7 @@ import {
   studentNames,
 } from "@/lib/data";
 import type { Book, Loan } from "@/lib/data";
-import { Field, GlassButton, GlassCard, Input, Modal, Select, StatusPill } from "@/components/ui";
+import { Alert, Field, GlassButton, GlassCard, Input, Modal, Select, Skeleton, StatusPill } from "@/components/ui";
 import { addDaysToDateString, daysBetweenDateStrings, num, todayLocal } from "@/lib/utils";
 
 const FINE_PER_DAY = 5; // रु
@@ -53,6 +54,7 @@ export default function LibraryPage() {
 
   // Add book modal
   const [addOpen, setAddOpen] = useState(false);
+  const [editBookId, setEditBookId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [bookForm, setBookForm] = useState({ title: "", author: "", isbn: "", genre: "Fiction", copies: "1" });
 
@@ -102,7 +104,6 @@ export default function LibraryPage() {
       if (genre !== "All Genres" && b.genre !== genre) return false;
       if (avail === "Available" && (remaining[b.id] ?? 0) <= 0) return false;
       if (avail === "Issued" && (remaining[b.id] ?? 0) >= b.copies) return false;
-      if (avail === "Reserved" && (remaining[b.id] ?? 0) <= 0 && b.copies - (remaining[b.id] ?? 0) > 0) return false;
       return true;
     });
   }, [books, search, genre, avail, remaining]);
@@ -120,7 +121,8 @@ export default function LibraryPage() {
   }, [loans]);
 
   const totalOutstanding = fines.reduce((s, f) => s + f.fine, 0);
-  const collectedThisMonth = loans.reduce(
+  // No collection date is stored on loans, so this is all-time, labelled as such.
+  const collectedAllTime = loans.reduce(
     (s, l) => s + (num(l.fine_paid_amount) || (l.fine_paid ? num(l.fine) : 0)),
     0
   );
@@ -136,14 +138,17 @@ export default function LibraryPage() {
     }
     setSaving(true);
     try {
-      await addBook({
+      const payload = {
         title: bookForm.title.trim(),
         author: bookForm.author.trim(),
         isbn: bookForm.isbn.trim() || undefined,
         genre: bookForm.genre,
         copies,
-      });
+      };
+      if (editBookId) await updateBook(editBookId, payload);
+      else await addBook(payload);
       setAddOpen(false);
+      setEditBookId(null);
       setBookForm({ title: "", author: "", isbn: "", genre: "Fiction", copies: "1" });
       load();
     } catch (err) {
@@ -232,9 +237,13 @@ export default function LibraryPage() {
 
   async function onDelete() {
     if (!confirmDelete) return;
-    await deleteBook(confirmDelete);
-    setConfirmDelete(null);
-    load();
+    try {
+      await deleteBook(confirmDelete);
+      setConfirmDelete(null);
+      load();
+    } catch (err) {
+      setError((err as Error).message || "Could not delete the book.");
+    }
   }
 
   const studentOptions = Object.entries(names)
@@ -247,7 +256,7 @@ export default function LibraryPage() {
         <div>
           <h1 className="text-xl font-semibold">Library</h1>
           <p className="text-sm text-on-surface/60">
-            {books.length} titles · {activeLoanList.length} books on loan
+            {loading ? "Loading…" : `${books.length} titles · ${activeLoanList.length} books on loan`}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -276,13 +285,14 @@ export default function LibraryPage() {
       </header>
 
       {error && (
-        <p className="text-xs text-error bg-rose/10 border border-rose/20 rounded-lg px-3 py-2">
-          {error}
-        </p>
+        <div className="space-y-2">
+          <Alert message={error} type="error" />
+          <GlassButton variant="ghost" onClick={() => { setLoading(true); load(); }}>Retry</GlassButton>
+        </div>
       )}
 
       {loading ? (
-        <p className="text-sm text-on-surface/60 py-8 text-center">Loading…</p>
+        <div className="space-y-3" role="status" aria-label="Loading library"><Skeleton className="h-64 w-full" /></div>
       ) : (
         <>
           {/* ── Catalog ─────────────────────────────────────────── */}
@@ -295,7 +305,7 @@ export default function LibraryPage() {
                     Manage and browse the school&apos;s collection.
                   </p>
                 </div>
-                <GlassButton onClick={() => setAddOpen(true)}>
+                <GlassButton onClick={() => { setEditBookId(null); setBookForm({ title: "", author: "", isbn: "", genre: "Fiction", copies: "1" }); setAddOpen(true); }}>
                   <Icon name="add" className="h-5 w-5" />
                   Add New Book
                 </GlassButton>
@@ -341,10 +351,8 @@ export default function LibraryPage() {
                           <Icon name="menu_book" className="h-7 w-7 text-primary/60" />
                           {left > 0 ? (
                             <StatusPill tone="success">Available</StatusPill>
-                          ) : out >= b.copies ? (
-                            <StatusPill tone="warning">Issued</StatusPill>
                           ) : (
-                            <StatusPill tone="neutral">Reserved</StatusPill>
+                            <StatusPill tone="warning">Issued</StatusPill>
                           )}
                         </div>
                         <h3 className="font-semibold text-on-surface leading-snug">{b.title}</h3>
@@ -355,13 +363,26 @@ export default function LibraryPage() {
                           {b.isbn ? `${b.isbn} · ` : ""}
                           {left} of {b.copies} available
                         </p>
-                        <button
-                          onClick={() => setConfirmDelete(b.id)}
-                          className="absolute top-3 right-3 glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/40 hover:text-rose"
-                          aria-label="Delete book"
-                        >
-                          <Icon name="delete" className="h-[18px] w-[18px]" />
-                        </button>
+                        <div className="absolute top-2 right-2 flex gap-1">
+                          <button
+                            onClick={() => {
+                              setEditBookId(b.id);
+                              setBookForm({ title: b.title, author: b.author, isbn: b.isbn ?? "", genre: b.genre, copies: String(b.copies) });
+                              setAddOpen(true);
+                            }}
+                            className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface/40 hover:text-primary"
+                            aria-label={`Edit ${b.title}`}
+                          >
+                            <Icon name="edit" className="h-[18px] w-[18px]" />
+                          </button>
+                          <button
+                            onClick={() => setConfirmDelete(b.id)}
+                            className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface/40 hover:text-rose"
+                            aria-label={`Delete ${b.title}`}
+                          >
+                            <Icon name="delete" className="h-[18px] w-[18px]" />
+                          </button>
+                        </div>
                       </div>
                     );
                   })}
@@ -468,10 +489,10 @@ export default function LibraryPage() {
                 <GlassCard className="p-4">
                   <p className="text-xs text-on-surface/60 flex items-center gap-1.5">
                     <Icon name="check_circle" className="h-[18px] w-[18px] text-success" />
-                    Collected
+                    Collected (all time)
                   </p>
                   <p className="text-2xl font-bold text-on-surface mt-1">
-                    रु{collectedThisMonth.toLocaleString("en-IN")}
+                    रु{collectedAllTime.toLocaleString("en-IN")}
                   </p>
                 </GlassCard>
                 <GlassCard className="p-4">
@@ -553,7 +574,7 @@ export default function LibraryPage() {
       )}
 
       {/* ── Add new book modal ─────────────────────────────────── */}
-      <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add New Book">
+      <Modal open={addOpen} onClose={() => { setAddOpen(false); setEditBookId(null); }} title={editBookId ? "Edit Book" : "Add New Book"}>
         <form className="space-y-4" onSubmit={onAddBook}>
           <Field label="Book Title *">
             <Input
@@ -751,8 +772,9 @@ export default function LibraryPage() {
 
       {/* ── Confirm delete book ─────────────────────────────────── */}
       <Modal open={!!confirmDelete} onClose={() => setConfirmDelete(null)} title="Delete book?">
+        {error && <Alert message={error} type="error" />}
         <p className="text-sm text-on-surface/70 mb-6">
-          This permanently removes the title from the catalog. Existing loans are kept.
+          This permanently removes the title from the catalog. Books with active loans cannot be deleted.
         </p>
         <div className="flex justify-end gap-3">
           <GlassButton variant="ghost" onClick={() => setConfirmDelete(null)}>

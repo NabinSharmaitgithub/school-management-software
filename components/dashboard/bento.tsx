@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import { doc, getDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { listMarks } from "@/lib/data";
+import { listAttendance, listMarks } from "@/lib/data";
 import type { AttendanceEntry, Class, Staff, Student } from "@/lib/data";
 import { computeIemisReport, currentBsYear } from "@/lib/iemis";
 import type {
@@ -496,10 +496,13 @@ async function readIemisDoc<T>(collection: string, id: string): Promise<T | null
 }
 
 /**
- * IEMIS completeness from lib/iemis computeIemisReport. Reuses the student /
- * class / staff / recent-attendance rows the admin dashboard already loaded;
- * fetches only the iemis_* documents and marks. If the iemis_* docs cannot
- * be read (rules not deployed), it says so instead of showing a wrong %.
+ * IEMIS completeness from lib/iemis computeIemisReport — the exact same
+ * computation (session, weighted completeness, final-term default,
+ * teaching-only teachers) as the IEMIS page, so the card and the page can
+ * never disagree. It therefore fetches full attendance + marks itself
+ * instead of reusing the dashboard's recent-attendance window. If the
+ * iemis_* docs cannot be read (rules not deployed), it says so instead of
+ * showing a wrong %.
  */
 export function IemisCard({
   students,
@@ -523,13 +526,15 @@ export function IemisCard({
     const session = stored && /^\d{4}$/.test(stored) ? stored : String(currentBsYear());
     (async () => {
       try {
-        const [profile, infrastructure, committees, flash2, marks] = await Promise.all([
-          readIemisDoc<IemisSchoolProfile>("iemis_profile", "school"),
-          readIemisDoc<IemisInfrastructure>("iemis_infrastructure", session),
-          readIemisDoc<IemisCommittees>("iemis_committees", session),
-          readIemisDoc<SubmissionState>("iemis_submissions", `${session}-flash2`),
-          listMarks().catch(() => []),
-        ]);
+        const [profile, infrastructure, committees, flash2, marks, fullAttendance] =
+          await Promise.all([
+            readIemisDoc<IemisSchoolProfile>("iemis_profile", "school"),
+            readIemisDoc<IemisInfrastructure>("iemis_infrastructure", session),
+            readIemisDoc<IemisCommittees>("iemis_committees", session),
+            readIemisDoc<SubmissionState>("iemis_submissions", `${session}-flash2`),
+            listMarks().catch(() => []),
+            listAttendance().catch(() => attendance),
+          ]);
         if (cancelled) return;
         if (!profile && students.length === 0) {
           setState({ kind: "empty", session });
@@ -544,7 +549,7 @@ export function IemisCard({
           students,
           classes,
           staff,
-          attendance,
+          attendance: fullAttendance,
           marks,
         });
         setState({ kind: "ready", session, report });
@@ -606,11 +611,13 @@ export function IemisCard({
             />
             <div className="min-w-0">
               <p className="font-semibold text-on-surface">
-                {state.report.overallPct >= 90
+                {state.report.readyToSubmit
                   ? "Ready to submit"
-                  : state.report.overallPct >= 60
-                    ? "Almost there!"
-                    : "Getting started"}
+                  : state.report.issues.some((i) => i.severity === "error")
+                    ? "Not ready — fix validation errors"
+                    : state.report.overallPct >= 60
+                      ? "Almost there!"
+                      : "Getting started"}
               </p>
               <p className="mt-1 text-sm text-muted">
                 {state.report.issues.length

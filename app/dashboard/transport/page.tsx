@@ -12,6 +12,8 @@ import {
   deleteAssignment,
   listVehicles,
   addVehicle,
+  updateVehicle,
+  updateRoute,
   deleteVehicle,
   logService,
   listStudents,
@@ -20,12 +22,12 @@ import {
   classNames,
 } from "@/lib/data";
 import type { Route, RouteAssignment, Vehicle, Student } from "@/lib/data";
-import { Field, GlassButton, GlassCard, Input, Modal, Select, StatusPill } from "@/components/ui";
-import { todayLocal } from "@/lib/utils";
+import { Alert, Field, GlassButton, GlassCard, Input, Modal, Select, Skeleton, StatusPill, Toast } from "@/components/ui";
+import { expiryState, todayLocal } from "@/lib/utils";
 
 type Tab = "routes" | "assignments" | "fleet";
 
-const emptyRouteForm = { name: "", bus_id: "", driver_name: "", capacity: "60" };
+const emptyRouteForm = { name: "", bus_id: "", driver_name: "", capacity: "60", status: "active" as "active" | "delayed" };
 
 export default function TransportPage() {
   const [tab, setTab] = useState<Tab>("routes");
@@ -56,7 +58,7 @@ export default function TransportPage() {
   const [assignFor, setAssignFor] = useState("");
   const [assignRoute, setAssignRoute] = useState("");
   const [assignStop, setAssignStop] = useState("");
-  const [feeInput, setFeeInput] = useState("50");
+  const [feeInput, setFeeInput] = useState("");
   const [saving, setSaving] = useState(false);
 
   // Fleet tab
@@ -65,8 +67,12 @@ export default function TransportPage() {
   const [addVehicleOpen, setAddVehicleOpen] = useState(false);
   const [vehicleForm, setVehicleForm] = useState({
     vehicle_no: "", plate: "", capacity_seats: "72", driver_name: "", driver_phone: "",
-    insurance_expiry: "", permit_expiry: "",
+    insurance_expiry: "", permit_expiry: "", status: "active" as "active" | "maintenance", route_id: "",
   });
+  const [editingRoute, setEditingRoute] = useState<Route | null>(null);
+  const [editingVehicle, setEditingVehicle] = useState<Vehicle | null>(null);
+  const [confirmRemoveAssign, setConfirmRemoveAssign] = useState("");
+  const [toast, setToast] = useState("");
   const [serviceOpenFor, setServiceOpenFor] = useState("");
   const [serviceForm, setServiceForm] = useState({ date: todayLocal(), type: "", cost: "" });
   const [confirmDel, setConfirmDel] = useState("");
@@ -163,14 +169,18 @@ export default function TransportPage() {
       return;
     }
     try {
-      const id = await addRoute({
+      const payload = {
         name: routeForm.name.trim(),
         bus_id: routeForm.bus_id || undefined,
         driver_name: routeForm.driver_name.trim() || undefined,
         capacity: Number(routeForm.capacity) || 60,
         stops,
-        status: "active",
-      });
+        status: routeForm.status,
+      };
+      const id = editingRoute ? editingRoute.id : await addRoute(payload);
+      if (editingRoute) await updateRoute(editingRoute.id, payload);
+      if (payload.bus_id) await updateVehicle(payload.bus_id, { route_id: id }).catch(() => {});
+      setEditingRoute(null);
       setRouteModal(false);
       setRouteForm(emptyRouteForm);
       setRouteStops([{ name: "", stop_time: "8:00 AM" }]);
@@ -184,29 +194,35 @@ export default function TransportPage() {
 
   async function onDeleteRoute() {
     if (!stopsFor) return;
-    await deleteRoute(stopsFor);
-    setStopsFor("");
-    load();
+    try {
+      await deleteRoute(stopsFor);
+      setStopsFor("");
+      setToast("Route deleted.");
+      load();
+    } catch (err) { setError((err as Error).message || "Could not delete the route."); }
   }
 
   async function onDeleteVehicle() {
     if (!confirmDel) return;
-    await deleteVehicle(confirmDel);
-    setConfirmDel("");
-    setVehicleOpen("");
-    load();
+    try {
+      await deleteVehicle(confirmDel);
+      setConfirmDel("");
+      setVehicleOpen("");
+      setToast("Vehicle removed.");
+      load();
+    } catch (err) { setError((err as Error).message || "Could not remove the vehicle."); }
   }
 
   async function onRemoveAssignment(studentId: string) {
     const existing = byStudent.get(studentId);
     if (!existing) return;
-    await deleteAssignment(existing.id);
-    setSelected((cur) => {
-      const next = new Set(cur);
-      next.delete(studentId);
-      return next;
-    });
-    load();
+    try {
+      await deleteAssignment(existing.id);
+      setConfirmRemoveAssign("");
+      setSelected((cur) => { const next = new Set(cur); next.delete(studentId); return next; });
+      setToast("Transport assignment removed.");
+      load();
+    } catch (err) { setError((err as Error).message || "Could not remove the assignment."); }
   }
 
   const toggleSelected = (id: string) => {
@@ -226,7 +242,13 @@ export default function TransportPage() {
       setError("Choose a route first.");
       return;
     }
-    const ids = selected.size > 0 ? Array.from(selected) : filteredRows.map((r) => r.student_id);
+    if (selected.size === 0) {
+      setError("Select at least one student first — bulk assign never applies to everyone.");
+      return;
+    }
+    const fee = feeInput.trim() === "" ? 0 : Number(feeInput);
+    if (!Number.isFinite(fee) || fee < 0) { setError("Monthly fee must be zero or more."); return; }
+    const ids = Array.from(selected);
     const target = Number(route.capacity);
     let used = assignedCount(route.id, new Set(ids));
     setSaving(true);
@@ -239,7 +261,7 @@ export default function TransportPage() {
         pickup_stop: bulkPickup || undefined,
         drop_stop: "School Gate",
         status: (fits ? "assigned" : "conflict") as RouteAssignment["status"],
-        monthly_fee: Number(feeInput) || existing?.monthly_fee || 50,
+        monthly_fee: feeInput.trim() === "" ? (existing?.monthly_fee ?? 0) : Number(feeInput),
       };
       if (existing) {
         await updateAssignment(existing.id, data);
@@ -248,6 +270,9 @@ export default function TransportPage() {
       }
       if (fits) used += 1;
     }
+    } catch (err) {
+      setError((err as Error).message || "Bulk assign failed.");
+      return;
     } finally {
       setSaving(false);
     }
@@ -269,6 +294,10 @@ export default function TransportPage() {
       setError("No student selected.");
       return;
     }
+    if (feeInput.trim() !== "" && (!Number.isFinite(Number(feeInput)) || Number(feeInput) < 0)) {
+      setError("Monthly fee must be zero or more.");
+      return;
+    }
     const existing = byStudent.get(assignFor);
     const fits = assignedCount(route.id, new Set([assignFor])) < Number(route.capacity);
     const data = {
@@ -276,7 +305,7 @@ export default function TransportPage() {
       pickup_stop: assignStop || undefined,
       drop_stop: "School Gate",
       status: (fits ? "assigned" : "conflict") as RouteAssignment["status"],
-      monthly_fee: Number(feeInput) || existing?.monthly_fee || 50,
+      monthly_fee: feeInput.trim() === "" ? (existing?.monthly_fee ?? 0) : Number(feeInput),
     };
     setSaving(true);
     try {
@@ -285,6 +314,9 @@ export default function TransportPage() {
       } else {
         await addAssignment({ student_id: assignFor, ...data });
       }
+    } catch (err) {
+      setError((err as Error).message || "Assign failed.");
+      return;
     } finally {
       setSaving(false);
     }
@@ -302,20 +334,25 @@ export default function TransportPage() {
       return;
     }
     try {
-      await addVehicle({
+      const payload = {
         vehicle_no: vehicleForm.vehicle_no.trim(),
         plate: vehicleForm.plate.trim(),
-        status: "active",
+        status: vehicleForm.status,
         capacity_seats: Number(vehicleForm.capacity_seats) || 72,
         driver_name: vehicleForm.driver_name.trim() || undefined,
         driver_phone: vehicleForm.driver_phone.trim() || undefined,
         insurance_expiry: vehicleForm.insurance_expiry,
         permit_expiry: vehicleForm.permit_expiry,
-      });
+        route_id: vehicleForm.route_id || undefined,
+      };
+      const vid = editingVehicle ? editingVehicle.id : await addVehicle(payload);
+      if (editingVehicle) await updateVehicle(editingVehicle.id, payload);
+      if (payload.route_id) await updateRoute(payload.route_id, { bus_id: vid }).catch(() => {});
+      setEditingVehicle(null);
       setAddVehicleOpen(false);
       setVehicleForm({
         vehicle_no: "", plate: "", capacity_seats: "72", driver_name: "", driver_phone: "",
-        insurance_expiry: "", permit_expiry: "",
+        insurance_expiry: "", permit_expiry: "", status: "active", route_id: "",
       });
       load();
     } catch (err) {
@@ -331,11 +368,16 @@ export default function TransportPage() {
       setError("Service type and cost are required.");
       return;
     }
-    await logService(v.id, {
-      date: serviceForm.date,
-      type: serviceForm.type.trim(),
-      cost: Number(serviceForm.cost),
-    });
+    try {
+      await logService(v.id, {
+        date: serviceForm.date,
+        type: serviceForm.type.trim(),
+        cost: Number(serviceForm.cost),
+      });
+    } catch (err) {
+      setError((err as Error).message || "Could not log the service.");
+      return;
+    }
     setServiceOpenFor("");
     setServiceForm({ date: todayLocal(), type: "", cost: "" });
     setError("");
@@ -344,16 +386,14 @@ export default function TransportPage() {
 
   const vehicle = vehicleOpen ? vehicles.find((v) => v.id === vehicleOpen) : null;
 
-  const daysTo = (dateStr: string) => {
-    const d = new Date(dateStr).getTime();
-    const now = Date.now();
-    return Math.round((d - now) / 86400000);
-  };
-
   const serviceDays = (dateStr: string) => Math.round((Date.now() - new Date(dateStr).getTime()) / 86400000);
-
-  const insuranceDays = vehicle ? daysTo(vehicle.insurance_expiry) : 0;
-  const permitDays = vehicle ? daysTo(vehicle.permit_expiry) : 0;
+  const expiryPill = (dateStr?: string) => {
+    const st = expiryState(dateStr);
+    if (st.kind === "none") return <StatusPill tone="neutral">Not recorded</StatusPill>;
+    if (st.kind === "expired") return <StatusPill tone="error">Expired · {dateStr}</StatusPill>;
+    if (st.kind === "soon") return <StatusPill tone="warning">Expires in {st.days} days · {dateStr}</StatusPill>;
+    return <StatusPill tone="success">Valid · {dateStr}</StatusPill>;
+  };
 
   return (
     <div className="space-y-6">
@@ -361,8 +401,7 @@ export default function TransportPage() {
         <div>
           <h1 className="text-xl font-semibold">Transport</h1>
           <p className="text-sm text-on-surface/60">
-            {routes.length} active routes · {vehicles.length} vehicles ·{" "}
-            {assignments.filter((a) => a.status === "assigned").length} riders assigned
+            {loading ? "Loading…" : `${routes.length} routes · ${vehicles.length} vehicles · ${assignments.filter((a) => a.status === "assigned").length} riders assigned. Assigned monthly fees are billed on fee invoices as Transport Fee.`}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -379,11 +418,15 @@ export default function TransportPage() {
       </header>
 
       {error && (
-        <p className="text-xs text-error bg-rose/10 border border-rose/20 rounded-lg px-3 py-2">{error}</p>
+        <div className="space-y-2">
+          <Alert message={error} type="error" />
+          <GlassButton variant="ghost" onClick={() => { setLoading(true); load(); }}>Retry</GlassButton>
+        </div>
       )}
+      {toast && <Toast message={toast} onClose={() => setToast("")} />}
 
       {loading ? (
-        <p className="text-sm text-on-surface/60 py-8 text-center">Loading…</p>
+        <div className="space-y-3" role="status" aria-label="Loading transport"><Skeleton className="h-40 w-full" /><Skeleton className="h-64 w-full" /></div>
       ) : (
         <>
           {/* ── ROUTES ─────────────────────────────────────────── */}
@@ -482,7 +525,7 @@ export default function TransportPage() {
                     <Icon name="add_road" className="h-5 w-5" />
                     New Route
                   </GlassButton>
-                  <GlassButton onClick={onApplyToSelected} disabled={routes.length === 0}>
+                  <GlassButton onClick={onApplyToSelected} disabled={routes.length === 0 || selected.size === 0} title={routes.length === 0 ? "Create a route first" : selected.size === 0 ? "Select students first" : undefined}>
                     <Icon name="assignment_turned_in" className="h-5 w-5" />
                     {selected.size > 0 ? `Apply to ${selected.size} Selected` : "Bulk Assign"}
                   </GlassButton>
@@ -603,13 +646,13 @@ export default function TransportPage() {
                                 setAssignFor(row.student_id);
                                 setAssignRoute(row.route_id ?? "");
                                 setAssignStop(row.pickup_stop ?? "");
-                                setFeeInput(String(row.monthly_fee ?? 50));
+                                setFeeInput(row.monthly_fee != null ? String(row.monthly_fee) : "");
                               }}
                             >
                               {r ? "Edit" : "Assign"}
                             </GlassButton>
                             {r && (
-                              <GlassButton variant="danger" onClick={() => onRemoveAssignment(row.student_id)}>
+                              <GlassButton variant="danger" onClick={() => setConfirmRemoveAssign(row.student_id)}>
                                 Remove
                               </GlassButton>
                             )}
@@ -670,7 +713,7 @@ export default function TransportPage() {
                 {vehicles
                   .filter((v) => fleetFilter === "all" || v.status === fleetFilter)
                   .map((v) => {
-                    const r = routeOf(v.route_id);
+                    const r = routeOf(v.route_id) ?? routes.find((x) => x.bus_id === v.id) ?? null;
                     return (
                       <button key={v.id} onClick={() => setVehicleOpen(v.id)} className="glass-panel p-4 text-left transition hover:bg-slate-50">
                         <div className="flex items-center justify-between mb-1">
@@ -713,7 +756,7 @@ export default function TransportPage() {
       )}
 
       {/* ── Add route modal ──────────────────────────────────── */}
-      <Modal open={routeModal} onClose={() => setRouteModal(false)} title="Add New Route">
+      <Modal open={routeModal} onClose={() => { setRouteModal(false); setEditingRoute(null); }} title={editingRoute ? "Edit Route" : "Add New Route"}>
         <form className="space-y-4" onSubmit={onAddRoute}>
           <Field label="Route Name *">
             <Input placeholder="e.g. North Campus Express" value={routeForm.name} onChange={(e) => setRouteForm((f) => ({ ...f, name: e.target.value }))} required />
@@ -772,6 +815,12 @@ export default function TransportPage() {
               ))}
             </Select>
           </Field>
+          <Field label="Status">
+            <Select value={routeForm.status} onChange={(e) => setRouteForm((f) => ({ ...f, status: e.target.value as "active" | "delayed" }))}>
+              <option value="active">Active</option>
+              <option value="delayed">Delayed</option>
+            </Select>
+          </Field>
           <div className="grid grid-cols-2 gap-4">
             <Field label="Driver">
               <Input placeholder="Driver name" value={routeForm.driver_name} onChange={(e) => setRouteForm((f) => ({ ...f, driver_name: e.target.value }))} />
@@ -806,7 +855,17 @@ export default function TransportPage() {
             <p className="text-sm text-on-surface/60">No stops saved for this route.</p>
           )}
         </div>
+        {error && <Alert message={error} type="error" />}
         <div className="flex justify-end gap-3">
+          <GlassButton variant="ghost" onClick={() => {
+            const r = routeOf(stopsFor);
+            if (!r) return;
+            setEditingRoute(r);
+            setRouteForm({ name: r.name, bus_id: r.bus_id ?? "", driver_name: r.driver_name ?? "", capacity: String(r.capacity), status: r.status });
+            setRouteStops(r.stops.length ? r.stops : [{ name: "", stop_time: "8:00 AM" }]);
+            setStopsFor("");
+            setRouteModal(true);
+          }}>Edit Route</GlassButton>
           <GlassButton variant="danger" onClick={onDeleteRoute}>Delete Route</GlassButton>
           <GlassButton variant="ghost" onClick={() => setStopsFor("")}>Close</GlassButton>
         </div>
@@ -835,8 +894,9 @@ export default function TransportPage() {
             </Select>
           </Field>
           <Field label="Monthly Fee (रु)">
-            <Input type="number" min={0} value={feeInput} onChange={(e) => setFeeInput(e.target.value)} />
+            <Input type="number" min={0} value={feeInput} onChange={(e) => setFeeInput(e.target.value)} placeholder="0" />
           </Field>
+          <p className="text-xs text-on-surface/60">Billed automatically on monthly fee invoices as &ldquo;Transport Fee&rdquo; when assigned. Leave blank/0 for no transport charge.</p>
           {error && (
             <p className="text-xs text-error bg-rose/10 border border-rose/20 rounded-lg px-3 py-2">{error}</p>
           )}
@@ -875,11 +935,7 @@ export default function TransportPage() {
                     Insurance
                   </span>
                   <span className="text-xs text-on-surface/60">
-                    {insuranceDays >= 0 && insuranceDays <= 60 ? (
-                      <StatusPill tone="warning">Expires {insuranceDays} days</StatusPill>
-                    ) : (
-                      <StatusPill tone="success">Valid · {new Date(vehicle.insurance_expiry).toLocaleDateString()}</StatusPill>
-                    )}
+                    {expiryPill(vehicle.insurance_expiry)}
                   </span>
                 </div>
                 <div className="flex items-center justify-between rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm">
@@ -888,11 +944,7 @@ export default function TransportPage() {
                     Permit
                   </span>
                   <span className="text-xs text-on-surface/60">
-                    {permitDays < 0 ? (
-                      <StatusPill tone="error">Expired</StatusPill>
-                    ) : (
-                      <StatusPill tone="neutral">{new Date(vehicle.permit_expiry).toLocaleDateString()}</StatusPill>
-                    )}
+                    {expiryPill(vehicle.permit_expiry)}
                   </span>
                 </div>
               </div>
@@ -943,6 +995,19 @@ export default function TransportPage() {
           </div>
         )}
         <div className="flex justify-end gap-3 pt-4 border-t border-on-surface/10">
+          <GlassButton variant="ghost" onClick={() => {
+            if (!vehicle) return;
+            setEditingVehicle(vehicle);
+            setVehicleForm({
+              vehicle_no: vehicle.vehicle_no, plate: vehicle.plate,
+              capacity_seats: String(vehicle.capacity_seats),
+              driver_name: vehicle.driver_name ?? "", driver_phone: vehicle.driver_phone ?? "",
+              insurance_expiry: vehicle.insurance_expiry ?? "", permit_expiry: vehicle.permit_expiry ?? "",
+              status: vehicle.status, route_id: vehicle.route_id ?? routes.find((x) => x.bus_id === vehicle.id)?.id ?? "",
+            });
+            setVehicleOpen("");
+            setAddVehicleOpen(true);
+          }}>Edit Vehicle</GlassButton>
           <GlassButton variant="danger" onClick={() => { setConfirmDel(vehicleOpen); setError(""); }}>
             <Icon name="delete" className="h-5 w-5" />
             Remove Vehicle
@@ -964,7 +1029,7 @@ export default function TransportPage() {
           <GlassButton variant="danger" onClick={onDeleteVehicle}>Remove</GlassButton>
         </div>
       </Modal>
-      <Modal open={addVehicleOpen} onClose={() => setAddVehicleOpen(false)} title="Add Vehicle">
+      <Modal open={addVehicleOpen} onClose={() => { setAddVehicleOpen(false); setEditingVehicle(null); }} title={editingVehicle ? "Edit Vehicle" : "Add Vehicle"}>
         <form className="space-y-4" onSubmit={onAddVehicle}>
           <div className="grid grid-cols-2 gap-4">
             <Field label="Vehicle ID *">
@@ -984,6 +1049,20 @@ export default function TransportPage() {
             </Field>
           </div>
           <div className="grid grid-cols-2 gap-4">
+            <Field label="Status">
+              <Select value={vehicleForm.status} onChange={(e) => setVehicleForm((f) => ({ ...f, status: e.target.value as "active" | "maintenance" }))}>
+                <option value="active">Active</option>
+                <option value="maintenance">Maintenance</option>
+              </Select>
+            </Field>
+            <Field label="Route">
+              <Select value={vehicleForm.route_id} onChange={(e) => setVehicleForm((f) => ({ ...f, route_id: e.target.value }))}>
+                <option value="">Unassigned</option>
+                {routes.map((r) => (<option key={r.id} value={r.id}>{r.name}</option>))}
+              </Select>
+            </Field>
+          </div>
+          <div className="grid grid-cols-2 gap-4">
             <Field label="Insurance Expiry">
               <Input type="date" value={vehicleForm.insurance_expiry} onChange={(e) => setVehicleForm((f) => ({ ...f, insurance_expiry: e.target.value }))} />
             </Field>
@@ -996,9 +1075,20 @@ export default function TransportPage() {
           )}
           <div className="flex justify-end gap-3 pt-2">
             <GlassButton type="button" variant="ghost" onClick={() => setAddVehicleOpen(false)}>Cancel</GlassButton>
-            <GlassButton type="submit">Add Vehicle</GlassButton>
+            <GlassButton type="submit">{editingVehicle ? "Save Vehicle" : "Add Vehicle"}</GlassButton>
           </div>
         </form>
+      </Modal>
+
+      <Modal open={!!confirmRemoveAssign} onClose={() => setConfirmRemoveAssign("")} title="Remove transport assignment?">
+        <p className="text-sm text-on-surface/70 mb-6">
+          Remove {names[confirmRemoveAssign] ?? "this student"} from their route? Future
+          invoices will no longer include the transport fee.
+        </p>
+        <div className="flex justify-end gap-3">
+          <GlassButton variant="ghost" onClick={() => setConfirmRemoveAssign("")}>Cancel</GlassButton>
+          <GlassButton variant="danger" onClick={() => onRemoveAssignment(confirmRemoveAssign)}>Remove</GlassButton>
+        </div>
       </Modal>
 
       {/* ── Log service modal ────────────────────────────────── */}

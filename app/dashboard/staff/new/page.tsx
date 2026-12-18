@@ -22,6 +22,9 @@ export default function NewStaffPage() {
     joined: "",
     status: "active" as "active" | "on_leave" | "inactive",
     photo_url: "",
+    basic_salary: "",
+    allowances: "",
+    deductions: "",
   });
 
   useEffect(() => {
@@ -50,6 +53,9 @@ export default function NewStaffPage() {
         joined: form.joined,
         status: form.status,
         photo_url: form.photo_url,
+        ...(form.basic_salary.trim() ? { basic_salary: Math.max(0, Number(form.basic_salary) || 0) } : {}),
+        allowances: Math.max(0, Number(form.allowances) || 0),
+        deductions: Math.max(0, Number(form.deductions) || 0),
       });
       router.push(`/dashboard/staff/${id}`);
     } catch (e) {
@@ -127,6 +133,16 @@ export default function NewStaffPage() {
                 <option value="on_leave">On leave</option>
                 <option value="inactive">Inactive</option>
               </Select>
+            </Field>
+
+            <Field label="Basic salary (रु/month)">
+              <Input type="number" min={0} placeholder="Leave blank if not set yet" value={form.basic_salary} onChange={(e) => set("basic_salary", e.target.value)} />
+            </Field>
+            <Field label="Allowances (रु/month)">
+              <Input type="number" min={0} placeholder="0" value={form.allowances} onChange={(e) => set("allowances", e.target.value)} />
+            </Field>
+            <Field label="Deductions (रु/month)">
+              <Input type="number" min={0} placeholder="0" value={form.deductions} onChange={(e) => set("deductions", e.target.value)} />
             </Field>
             <Field label="Photo" className="sm:col-span-2">
               <PhotoUpload

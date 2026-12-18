@@ -31,6 +31,7 @@ import {
   getUserByEmail,
   listAnnouncements,
   listClasses,
+  listInvoicesForStudent,
   listInvoicesHydrated,
   listPayments,
   listStaff,
@@ -62,7 +63,11 @@ import {
   type ActivityItem,
   type ScheduleItem,
 } from "@/components/dashboard/bento";
-import { Alert, EmptyState, Skeleton, SkeletonCards } from "@/components/ui";
+import { Alert, Button, EmptyState, Skeleton, SkeletonCards } from "@/components/ui";
+import {
+  addDaysToDateString, greetingForHour, invoiceTotals, monthLabel,
+  nepalDateLabel, nepalHour, nepalWeekday, shiftMonth, todayLocal,
+} from "@/lib/utils";
 import { cn } from "@/lib/cn";
 
 const CURR = (n: number) =>
@@ -106,7 +111,7 @@ type View =
       attPct: number | null;
     };
 
-const DAY_KEYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const DAY_KEYS: Record<string, string> = { Sunday: "Sun", Monday: "Mon", Tuesday: "Tue", Wednesday: "Wed", Thursday: "Thu", Friday: "Fri", Saturday: "Sat" };
 
 /** Today's timetable rows (optionally only the given classes), time-ordered. */
 function todaysSchedule(
@@ -115,7 +120,7 @@ function todaysSchedule(
   subjectNames: Record<string, string>,
   onlyClassIds?: Set<string>
 ): ScheduleItem[] {
-  const day = DAY_KEYS[new Date().getDay()];
+  const day = DAY_KEYS[nepalWeekday()];
   const className = new Map(classes.map((c) => [c.id, `${c.name} ${c.section}`.trim()]));
   return timetable
     .filter((t) => t.day === day && (!onlyClassIds || onlyClassIds.has(t.class_id)))
@@ -159,6 +164,8 @@ export default function DashboardPage() {
   const [view, setView] = useState<View | null>(null);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [error, setError] = useState("");
+  const [partialError, setPartialError] = useState("");
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     if (!scope.email) return;
@@ -177,17 +184,22 @@ export default function DashboardPage() {
 
   useEffect(() => {
     if (!scope.ready || !scope.email || role === undefined) return;
-    if (role !== "Admin" && role !== "Teacher" && role !== "Student" && role !== "Parent") return;
+    if (role !== "Admin" && role !== "Teacher" && role !== "Student" && role !== "Parent") {
+      setError("Your account has no recognised role yet. Contact your school administrator to activate access.");
+      return;
+    }
     let cancelled = false;
     (async () => {
       try {
-        const today = new Date();
-        const todayStr = today.toISOString().slice(0, 10);
+        const todayStr = todayLocal(); // Asia/Kathmandu, not UTC/browser TZ
         const monthStr = todayStr.slice(0, 7);
-        const since30 = new Date(today.getTime() - 29 * 86400000).toISOString().slice(0, 10);
-        const since13 = new Date(today.getTime() - 13 * 86400000).toISOString().slice(0, 10);
+        const since30 = addDaysToDateString(todayStr, -29);
+        const since13 = addDaysToDateString(todayStr, -13);
 
-        const anns = await listAnnouncements().catch(() => [] as Announcement[]);
+        const anns = await listAnnouncements().catch((e: Error) => {
+          if (!cancelled) setPartialError(`Announcements could not be loaded: ${e.message}`);
+          return [] as Announcement[];
+        });
         if (!cancelled) {
           setAnnouncements(
             anns
@@ -210,15 +222,14 @@ export default function DashboardPage() {
               listStaff(),
               listInvoicesHydrated(),
               attendanceSince(since13),
-              listTimetable().catch(() => [] as TimetableEntry[]),
-              listSubjects().catch(() => []),
+              listTimetable().catch((e: Error) => { if (!cancelled) setPartialError(`Timetable could not be loaded: ${e.message}`); return [] as TimetableEntry[]; }),
+              listSubjects().catch((e: Error) => { if (!cancelled) setPartialError(`Subjects could not be loaded: ${e.message}`); return []; }),
             ]);
           const todays = att.filter((a) => a.date === todayStr);
           const feeBars = Array.from({ length: 6 }, (_, i) => {
-            const d = new Date(today.getFullYear(), today.getMonth() - (5 - i), 1);
-            const key = d.toISOString().slice(0, 7);
+            const key = shiftMonth(monthStr, i - 5);
             return {
-              label: d.toLocaleDateString(undefined, { month: "short" }),
+              label: monthLabel(key).split(" ")[0].slice(0, 3),
               amount: payments
                 .filter((p) => p.date.startsWith(key))
                 .reduce((s, p) => s + (Number(p.amount) || 0), 0),
@@ -262,11 +273,9 @@ export default function DashboardPage() {
             feesMonth: payments
               .filter((p) => p.date.startsWith(monthStr))
               .reduce((s, p) => s + (Number(p.amount) || 0), 0),
-            pendingFees: monthInvoices
-              .filter((i) => i.status === "PENDING" || i.status === "OVERDUE" || i.status === "PARTIAL")
-              .reduce((s, i) => s + Math.max(0, i.payable - i.paid), 0),
-            invoicedMonth: monthInvoices.reduce((s, i) => s + i.payable, 0),
-            paidInvoiceMonth: monthInvoices.reduce((s, i) => s + i.paid, 0),
+            pendingFees: invoiceTotals(monthInvoices).balance,
+            invoicedMonth: invoiceTotals(monthInvoices).payable,
+            paidInvoiceMonth: invoiceTotals(monthInvoices).paid,
             attToday: todays.length
               ? {
                   present: todays.filter((a) => a.status === "present").length,
@@ -290,8 +299,8 @@ export default function DashboardPage() {
             listClasses(),
             listStaff(),
             attendanceSince(since13),
-            listTimetable().catch(() => [] as TimetableEntry[]),
-            listSubjects().catch(() => []),
+            listTimetable().catch((e: Error) => { if (!cancelled) setPartialError(`Timetable could not be loaded: ${e.message}`); return [] as TimetableEntry[]; }),
+            listSubjects().catch((e: Error) => { if (!cancelled) setPartialError(`Subjects could not be loaded: ${e.message}`); return []; }),
           ]);
           const myClasses = classes
             .filter((c) => mine.has(c.id))
@@ -322,26 +331,28 @@ export default function DashboardPage() {
         } else {
           // Student / Parent: resolve the linked student, show only theirs.
           const profile = await getUserByEmail(scope.email!);
-          if (!profile?.student_id) {
+          const childIds = [...new Set([...(profile?.student_ids ?? []), ...(profile?.student_id ? [profile.student_id] : [])])];
+          if (!childIds.length) {
             if (!cancelled)
               setView({ kind: "family", studentName: null, className: null, balance: null, attPct: null });
             return;
           }
-          const [student, classes, invs, att] = await Promise.all([
-            getStudent(profile.student_id),
+          const [students, classes, invoiceLists, att] = await Promise.all([
+            Promise.all(childIds.map((id) => getStudent(id))),
             listClasses(),
-            listInvoicesHydrated(),
+            Promise.all(childIds.map((id) => listInvoicesForStudent(id))),
             attendanceSince(since30),
           ]);
-          const mine = invs.filter((i) => i.student_id === profile.student_id);
-          const myAtt = att.filter((a: AttendanceEntry) => a.student_id === profile.student_id);
+          const student = students.find(Boolean) ?? null;
+          const mine = invoiceLists.flat();
+          const myAtt = att.filter((a: AttendanceEntry) => childIds.includes(a.student_id));
           const cls = classes.find((c) => c.id === student?.class_id);
           if (cancelled) return;
           setView({
             kind: "family",
-            studentName: student?.name ?? null,
+            studentName: students.filter(Boolean).map((x) => x!.name).join(", ") || null,
             className: cls ? `${cls.name} ${cls.section}`.trim() : null,
-            balance: mine.reduce((s, i) => s + Math.max(0, i.payable - i.paid), 0),
+            balance: invoiceTotals(mine).balance,
             attPct: myAtt.length
               ? Math.round((myAtt.filter((a) => a.status !== "absent").length / myAtt.length) * 100)
               : null,
@@ -356,20 +367,21 @@ export default function DashboardPage() {
     };
     // scope object identity changes per render in the hook; depend on fields.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scope.ready, scope.email, scope.classIds.join(","), role]);
+  }, [scope.ready, scope.email, scope.classIds.join(","), role, reload]);
 
-  const hour = new Date().getHours();
-  const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const greeting = greetingForHour(nepalHour());
   const firstName = scope.email
     ? scope.email.split("@")[0].replace(/[._-]+/g, " ").split(" ")[0]
     : "";
-  const todayLabel = new Date().toLocaleDateString(undefined, {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-  });
+  const todayLabel = nepalDateLabel();
 
-  if (error) return <Alert message={error} type="error" />;
+  if (error)
+    return (
+      <div className="space-y-3">
+        <Alert message={error} type="error" />
+        <Button onClick={() => { setError(""); setView(null); setReload((r) => r + 1); }}>Retry</Button>
+      </div>
+    );
 
   if (!view) {
     return (
@@ -397,6 +409,7 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-5">
+      {partialError && <Alert message={partialError} type="error" />}
       <div className="flex flex-wrap items-end justify-between gap-4 px-1 pt-1">
         <div className="min-w-0">
           <h1 className="text-4xl font-bold tracking-tight text-on-surface sm:text-[2.75rem] sm:leading-[1.05]">

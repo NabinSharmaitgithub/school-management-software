@@ -87,7 +87,7 @@ function Calendar({ isAdmin }: { isAdmin: boolean }) {
     <div className="space-y-6">
       <SocialHeader
         title="Social Calendar"
-        description="Scheduled posts publish automatically via the cron dispatcher; published posts show on their publish date."
+        description="Scheduled posts are published by a daily cron run, so a post can go out up to a day after its chosen time. Published posts show on their publish date."
       />
       {error && <Alert type="error" message={error} />}
 
@@ -212,7 +212,7 @@ function Calendar({ isAdmin }: { isAdmin: boolean }) {
                     </p>
                     <p className="text-xs text-muted">
                       {post.status === "scheduled"
-                        ? `Publishes ${formatDateTime(post.scheduled_at)}`
+                        ? `Scheduled for ${formatDateTime(post.scheduled_at)} (daily cron — may publish up to a day later)`
                         : `Approved · created ${formatDateTime(post.created_at)}`}
                     </p>
                   </div>

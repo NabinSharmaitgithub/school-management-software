@@ -11,9 +11,11 @@ import {
   uploadStudentPhoto,
 } from "@/lib/data";
 import { Field, Button, Card, Input, PhotoUpload, Select, Alert } from "@/components/ui";
+import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 
 export default function NewStudentPage() {
   const router = useRouter();
+  const scope = useTeacherScope();
   const [classes, setClasses] = useState<Awaited<ReturnType<typeof listClasses>>>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -39,7 +41,7 @@ export default function NewStudentPage() {
   });
 
   useEffect(() => {
-    listClasses().then(setClasses).catch(() => {});
+    listClasses().then(setClasses).catch((e) => setError((e as Error).message || "Could not load classes — reload to retry."));
   }, []);
 
   function set<K extends keyof typeof form>(key: K, value: string) {
@@ -160,12 +162,20 @@ export default function NewStudentPage() {
                 required
               >
                 <option value="">Select class…</option>
-                {classes.map((c) => (
+                {classes
+                  .filter((c) => scope.isAdmin || scope.classIds.includes(c.id))
+                  .map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name} {c.section}
                   </option>
                 ))}
               </Select>
+              {scope.ready && !scope.isAdmin && scope.classIds.length === 0 && (
+                <p className="text-xs text-amber-700">
+                  You are not assigned as a class teacher, so you cannot add
+                  students. Ask an admin to assign your class.
+                </p>
+              )}
             </Field>
             <Field label="Gender">
               <Select value={form.gender} onChange={(e) => set("gender", e.target.value)}>
@@ -281,7 +291,7 @@ export default function NewStudentPage() {
                 Cancel
               </Button>
             </Link>
-            <Button type="submit" disabled={saving || dupCheck.exists}>
+            <Button type="submit" disabled={saving || dupCheck.exists} title={dupCheck.exists ? "That admission number is already in use" : saving ? "Saving…" : undefined}>
               {saving ? (
                 <Icon name="progress_activity" className="h-5 w-5 animate-spin" />
               ) : (

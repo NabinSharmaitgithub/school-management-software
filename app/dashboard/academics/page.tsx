@@ -3,7 +3,7 @@ import { Icon } from "@/components/ui/icon";
 
 import { useEffect, useState } from "react";
 import { listClasses, listSubjects, addClass, updateClass, deleteClass, addSubject, updateSubject, deleteSubject } from "@/lib/data";
-import { Field, GlassButton, GlassCard, Input, Modal } from "@/components/ui";
+import { Alert, Field, GlassButton, GlassCard, Input, Modal, Skeleton } from "@/components/ui";
 
 type Class = { id: string; name: string; section: string; subjectIds?: string[] };
 type Subject = { id: string; name: string; code?: string; description?: string };
@@ -13,12 +13,19 @@ export default function AcademicsPage() {
   const [classes, setClasses] = useState<Class[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
 
   async function load() {
-    const [c, s] = await Promise.all([listClasses(), listSubjects()]);
-    setClasses(c);
-    setSubjects(s);
-    setLoading(false);
+    try {
+      const [c, s] = await Promise.all([listClasses(), listSubjects()]);
+      setClasses(c);
+      setSubjects(s);
+      setLoadError("");
+    } catch (e) {
+      setLoadError((e as Error).message || "Could not load academics.");
+    } finally {
+      setLoading(false);
+    }
   }
 
   useEffect(() => {
@@ -49,6 +56,12 @@ export default function AcademicsPage() {
         </div>
       </header>
 
+      {loadError && (
+        <div className="space-y-2">
+          <Alert message={loadError} type="error" />
+          <GlassButton variant="ghost" onClick={() => { setLoading(true); load(); }}>Retry</GlassButton>
+        </div>
+      )}
       {tab === "classes" ? (
         <ClassesTable
           classes={classes}
@@ -123,9 +136,13 @@ function ClassesTable({
 
   async function del() {
     if (!confirm) return;
-    await deleteClass(confirm);
-    setConfirm(null);
-    onChanged();
+    try {
+      await deleteClass(confirm);
+      setConfirm(null);
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message || "Could not delete the class.");
+    }
   }
 
   return (
@@ -139,7 +156,7 @@ function ClassesTable({
       </div>
 
       {loading ? (
-        <p className="text-sm text-on-surface/60 py-8 text-center">Loading…</p>
+        <div className="space-y-2" role="status" aria-label="Loading"><Skeleton className="h-40 w-full" /></div>
       ) : classes.length === 0 ? (
         <p className="text-sm text-on-surface/60 py-8 text-center">No classes yet.</p>
       ) : (
@@ -165,10 +182,10 @@ function ClassesTable({
                   </td>
                   <td className="py-3 text-right">
                     <div className="flex items-center justify-end gap-1">
-                      <button onClick={() => open(c)} className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-primary" aria-label="Edit">
+                      <button onClick={() => open(c)} className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-primary" aria-label={`Edit ${c.name} ${c.section}`}>
                         <Icon name="edit" className="h-5 w-5" />
                       </button>
-                      <button onClick={() => setConfirm(c.id)} className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose" aria-label="Delete">
+                      <button onClick={() => setConfirm(c.id)} className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose" aria-label={`Delete ${c.name} ${c.section}`}>
                         <Icon name="delete" className="h-5 w-5" />
                       </button>
                     </div>
@@ -239,7 +256,7 @@ function ClassesTable({
         </form>
       </Modal>
 
-      <Modal open={!!confirm} onClose={() => setConfirm(null)} title="Delete class?">
+      <Modal open={!!confirm} onClose={() => setConfirm(null)} title="Delete class?">{error && <Alert message={error} type="error" />}
         <p className="text-sm text-on-surface/70 mb-6">
           Students linked to this class will keep their class_id reference but show the raw id.
         </p>
@@ -316,9 +333,13 @@ function SubjectsTable({
 
   async function del() {
     if (!confirm) return;
-    await deleteSubject(confirm);
-    setConfirm(null);
-    onChanged();
+    try {
+      await deleteSubject(confirm);
+      setConfirm(null);
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message || "Could not delete the subject.");
+    }
   }
 
   return (
@@ -332,7 +353,7 @@ function SubjectsTable({
       </div>
 
       {loading ? (
-        <p className="text-sm text-on-surface/60 py-8 text-center">Loading…</p>
+        <div className="space-y-2" role="status" aria-label="Loading"><Skeleton className="h-40 w-full" /></div>
       ) : subjects.length === 0 ? (
         <p className="text-sm text-on-surface/60 py-8 text-center">No subjects yet.</p>
       ) : (
@@ -354,10 +375,10 @@ function SubjectsTable({
                   <td className="py-3 pr-4 hidden md:table-cell text-on-surface/60">{s.description || "—"}</td>
                   <td className="py-3 text-right">
                     <div className="flex items-center justify-end gap-1">
-                      <button onClick={() => open(s)} className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-primary" aria-label="Edit">
+                      <button onClick={() => open(s)} className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-primary" aria-label={`Edit ${s.name}`}>
                         <Icon name="edit" className="h-5 w-5" />
                       </button>
-                      <button onClick={() => setConfirm(s.id)} className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose" aria-label="Delete">
+                      <button onClick={() => setConfirm(s.id)} className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose" aria-label={`Delete ${s.name}`}>
                         <Icon name="delete" className="h-5 w-5" />
                       </button>
                     </div>
@@ -417,7 +438,7 @@ function SubjectsTable({
         </form>
       </Modal>
 
-      <Modal open={!!confirm} onClose={() => setConfirm(null)} title="Delete subject?">
+      <Modal open={!!confirm} onClose={() => setConfirm(null)} title="Delete subject?">{error && <Alert message={error} type="error" />}
         <p className="text-sm text-on-surface/70 mb-6">
           Marks referencing this subject will keep their subject_id but lose the name.
         </p>

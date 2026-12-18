@@ -24,5 +24,12 @@ export async function GET(req: NextRequest) {
     platforms = [param];
   }
   const db = await socialDb();
-  return jsonOk({ analytics: await analyticsFor(db, platforms) });
+  try {
+    return jsonOk({ analytics: await analyticsFor(db, platforms) });
+  } catch (e) {
+    return jsonError(
+      e instanceof Error ? e.message : "Could not load analytics.",
+      502
+    );
+  }
 }

@@ -9,17 +9,18 @@
 import { useMemo, useState } from "react";
 import { ClipboardCheck, Download, GraduationCap, Users } from "lucide-react";
 import {
-  buildExportTables, checklistProgress, computeIemisReport,
-  DEFAULT_FLASH_DEADLINES, FLASH_LABELS, FLASH_TASKS,
+  buildExportTables, canCompleteChecklistTask, checklistProgress,
+  computeIemisReport, DEFAULT_FLASH_DEADLINES, exportTablesForFlash,
+  FLASH_LABELS, FLASH_TASKS,
 } from "@/lib/iemis";
 import type { ChecklistEntry, FlashKind } from "@/lib/iemis";
 import {
   Alert, Button, Card, PageHeader, Skeleton, StatCard, StatusPill, Tabs,
 } from "@/components/ui";
 import {
-  CompletenessBar, downloadTable, IEMIS_COLLECTIONS, IemisGate, IemisNav,
-  IssuesList, saveIemisDoc, SessionSelect, useIemisData, useIemisSession,
-  defaultExamTerm,
+  CompletenessBar, downloadTables, IEMIS_COLLECTIONS, IemisGate, IemisNav,
+  IssuesList, saveIemisDoc, SessionScopeNote, SessionSelect, useIemisData,
+  useIemisSession,
 } from "@/components/iemis/shared";
 
 function IemisDashboard({ email }: { email: string }) {
@@ -29,11 +30,11 @@ function IemisDashboard({ email }: { email: string }) {
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const report = useMemo(
-    () => computeIemisReport(data.dataset(defaultExamTerm(data.examTerms))),
+    () => computeIemisReport(data.dataset()),
     [data]
   );
   const tables = useMemo(
-    () => buildExportTables(data.dataset(defaultExamTerm(data.examTerms)), report),
+    () => buildExportTables(data.dataset(), report),
     [data, report]
   );
   const submission = data.submissions[flash];
@@ -43,6 +44,13 @@ function IemisDashboard({ email }: { email: string }) {
   const warnings = report.issues.filter((i) => i.severity === "warning");
 
   async function toggleTask(taskId: string, done: boolean) {
+    if (done) {
+      const gate = canCompleteChecklistTask(taskId, report.issues);
+      if (!gate.ok) {
+        setSaveError(gate.reason ?? "Fix validation errors first.");
+        return;
+      }
+    }
     const checklist: Record<string, ChecklistEntry> = {
       ...(submission?.checklist ?? {}),
       [taskId]: done
@@ -86,18 +94,21 @@ function IemisDashboard({ email }: { email: string }) {
       {data.error && <Alert message={data.error} />}
       {data.docsError && <Alert type="warning" message={data.docsError} />}
       {saveError && <Alert message={saveError} />}
+      <SessionScopeNote report={report} />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard icon={ClipboardCheck} label="Overall completeness"
           value={`${report.overallPct}%`}
-          sub={`${errors.length} error(s), ${warnings.length} warning(s)`}
-          tone={errors.length ? "error" : "success"} />
+          sub={report.readyToSubmit
+            ? "Ready to submit"
+            : `Not ready — ${errors.length} error(s), ${warnings.length} warning(s)`}
+          tone={report.readyToSubmit ? "success" : "error"} />
         <StatCard icon={GraduationCap} label="Students (active)"
           value={String(report.enrolment.total)}
-          sub={`${report.enrolment.byGender.female} female · ${report.enrolment.byGender.male} male`} />
-        <StatCard icon={Users} label="Teachers / staff counted"
+          sub={`${report.enrolment.byGender.female} female · ${report.enrolment.byGender.male} male · ${report.enrolment.byGender.unknown} gender not recorded`} />
+        <StatCard icon={Users} label="Teachers counted (teaching staff)"
           value={String(report.teachers.total)}
-          sub={`${report.teachers.byGender.female} female · ${report.teachers.byGender.male} male`} />
+          sub={`${report.teachers.byGender.female} female · ${report.teachers.byGender.male} male · ${report.teachers.byGender.unknown} gender not recorded`} />
         <StatCard icon={ClipboardCheck} label="Promotion / repetition / dropout"
           value={report.efficiency.promotionRate === null
             ? "—" : `${report.efficiency.promotionRate}%`}
@@ -140,19 +151,28 @@ function IemisDashboard({ email }: { email: string }) {
           <ul className="space-y-1">
             {FLASH_TASKS.filter((t) => t.flash === flash).map((task) => {
               const entry = submission?.checklist?.[task.id];
+              const gate = canCompleteChecklistTask(task.id, report.issues);
+              const blocked = !entry?.done && !gate.ok;
               return (
                 <li key={task.id}>
-                  <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-md px-2 py-2 hover:bg-surface-muted/60">
+                  <label className={`flex min-h-11 items-start gap-3 rounded-md px-2 py-2 ${blocked ? "cursor-not-allowed opacity-70" : "cursor-pointer hover:bg-surface-muted/60"}`}>
                     <input
                       type="checkbox"
                       className="mt-1 h-5 w-5 shrink-0 accent-teal-700"
                       checked={Boolean(entry?.done)}
+                      disabled={blocked}
+                      aria-describedby={blocked ? `${task.id}-blocked` : undefined}
                       onChange={(e) => toggleTask(task.id, e.target.checked)}
                     />
                     <span className="text-sm text-on-surface-v2">
                       <span className={entry?.done ? "line-through opacity-70" : ""}>
                         {task.label}
                       </span>
+                      {blocked && (
+                        <span id={`${task.id}-blocked`} className="block text-xs text-rose-700 dark:text-rose-300">
+                          {gate.reason}
+                        </span>
+                      )}
                       {entry?.done && entry.doneBy && (
                         <span className="block text-xs text-muted">
                           {entry.doneBy}
@@ -173,16 +193,24 @@ function IemisDashboard({ email }: { email: string }) {
           <h2 className="text-base font-bold text-on-surface">
             Validation ({errors.length} errors, {warnings.length} warnings)
           </h2>
-          <Button variant="ghost" size="sm"
-            onClick={() => tables.forEach((t, i) =>
-              window.setTimeout(() => downloadTable(t), i * 250))}>
-            <Download className="h-4 w-4" aria-hidden="true" />
-            Download all section CSVs
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="ghost" size="sm"
+              onClick={() => downloadTables(exportTablesForFlash(tables, "flash1"))}>
+              <Download className="h-4 w-4" aria-hidden="true" />
+              Download Flash I submission CSVs
+            </Button>
+            <Button variant="ghost" size="sm"
+              onClick={() => downloadTables(exportTablesForFlash(tables, "flash2"))}>
+              <Download className="h-4 w-4" aria-hidden="true" />
+              Download Flash II submission CSVs
+            </Button>
+          </div>
         </div>
         <p className="text-sm text-muted">
-          Fix errors before portal entry. Browsers may ask permission for
-          multiple downloads; individual files are on the Export page.
+          Fix errors before portal entry. Submission downloads contain only
+          Flash I / Flash II tables — admin working lists (which name
+          students) are separate, on the Export page. Browsers may ask
+          permission for multiple downloads.
         </p>
         <IssuesList issues={report.issues} limit={12} />
       </Card>

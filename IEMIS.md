@@ -27,7 +27,7 @@ This module therefore does **not** integrate with the portal directly:
 
 | Route | Purpose |
 |---|---|
-| `/dashboard/iemis` | Completeness per section, Flash I/II tabs + checklist, validation summary, download-all |
+| `/dashboard/iemis` | Completeness per section, Flash I/II tabs + checklist, validation summary, Flash I/II submission downloads |
 | `/dashboard/iemis/school-profile` | IEMIS code, type, levels ECED–12, registration, province/district/local level/ward, GPS, contact, ECED, management, teacher positions |
 | `/dashboard/iemis/students` | Enrolment by grade/section/gender/age, caste-ethnicity, disability, scholarship, mother tongue; year-end status transitions + efficiency; missing fields; bulk CSV import |
 | `/dashboard/iemis/teachers` | Qualification, experience bands, employment type (permanent/rahat/temporary/private), training, subject/level; positions; bulk CSV import |
@@ -52,7 +52,8 @@ New Firestore collections (client writes by Admin; rules snippet below):
 | `iemis_submissions` | `{session}-flash1` / `{session}-flash2` | `SubmissionState`: checklist state, deadlines, finance (Flash II), `portalSubmittedAt/By` |
 
 All writes are merge-writes stamped with `updatedAt` / `updatedBy` (admin
-email). No composite indexes are needed (documents are fetched by id).
+email); cleared form fields are written as Firestore `deleteField()` so they
+actually clear instead of resurrecting the old value. No composite indexes are needed (documents are fetched by id).
 No new environment variables.
 
 Existing records gain optional `iemis_*` fields (schema snippet below).
@@ -70,9 +71,9 @@ and validation warns — nothing is invented or defaulted silently.
 | Caste/ethnicity, disability, scholarship, mother tongue | new `students.iemis_ethnicity / iemis_disability / iemis_scholarship / iemis_mother_tongue` |
 | New admissions | new `students.iemis_new_admission` |
 | Year-end status (Passed, Passed & Transfer, Repeated, Repeated & Transfer, Dropout, Double promoted) | new `students.iemis_status`; balance vs enrolment validated per grade |
-| Attendance monthly/annual | `attendance` records (present + late = present; distinct dates = school days) |
-| Final exam achievement | `marks` for the selected final term; per-student overall % → pass % and A+…NG bands |
-| Teachers | `staff` (active + on leave) + new `iemis_gender, iemis_employment_type, iemis_qualification, iemis_training, iemis_teaching_level, iemis_subject, iemis_experience_years, iemis_ethnicity`; experience falls back to `staff.joined` |
+| Attendance monthly/annual | `attendance` records converted to **BS months** (`adToBs`, month-length table 2070–2090) and scoped to the selected BS session; present + late = present; distinct dates = school days; archived/unknown students and duplicate student-days excluded |
+| Final exam achievement | **Published** `marks` only, for the final term (auto-selected, overridable), **including practical marks** in obtained and max; scoped by `academic_year` to the selected session (untagged marks count only for the current session); archived/graduated-student and duplicate marks excluded; per-student overall % → pass % and A+…NG bands |
+| Teachers | **Teaching staff only** (`isTeachingRole`: teacher/principal/head/facilitator/instructor; active + on leave — accountants, librarians etc. are not counted) + new `iemis_gender, iemis_employment_type, iemis_qualification, iemis_training, iemis_teaching_level, iemis_subject, iemis_experience_years, iemis_ethnicity`; experience falls back to `staff.joined` |
 | School profile / ECED / positions | `iemis_profile/school` form |
 | Infrastructure | `iemis_infrastructure/{session}` form |
 | SMC / PTA | `iemis_committees/{session}` form |
@@ -80,9 +81,14 @@ and validation warns — nothing is invented or defaulted silently.
 
 Bulk-fill the `iemis_*` fields with the CSV import on the Students /
 Teachers pages (template download, preview with per-line errors, apply on
-explicit confirmation). Students match by `admission_number` /
-`roll_number` / id; staff by `email` / id. Blank cells leave values
-unchanged; unrecognised category values are errors, not silently “other”.
+explicit confirmation). Matching must be **unique**: students by
+`admission_number` (preferred), or `roll_number` + `class_name` (+
+`section`), or id; staff by unique `email` / id. Ambiguous or unmatched
+rows are preview errors and block applying — never first-match wins.
+Editing the CSV invalidates the preview. Blank cells leave values
+unchanged; `-` explicitly clears a field. Unrecognised category values
+(including substring traps like “not trained” or “Basic”) and non-real
+DOBs are errors, duplicate headers/keys are errors.
 
 ## Workflow
 
@@ -103,15 +109,30 @@ Validation (`lib/iemis.ts`) cross-checks: grade × gender sums = enrolment,
 section sums = grade totals, ethnicity/disability/scholarship subsets ≤
 enrolment, status transitions balance vs enrolment, attendance % within
 0–100 and average days present ≤ school days, teacher category sums =
-teacher count, filled ≤ approved positions, profile completeness, IEMIS
-code format (9 digits, warning), GPS within Nepal bounds (warning),
-usable ≤ total classrooms/computers, committee chairpersons, finance
-balance/audit. Every issue carries section, fix hint and a deep link.
+teacher count, filled ≤ approved positions and vs headcount, profile
+completeness, IEMIS code format (9 digits, warning), GPS within Nepal
+bounds, usable ≤ total classrooms/computers, committee chairpersons,
+finance balance/audit, **invalid DOBs, unrecognised category values,
+enrolment in levels not offered, negative finance/counts, and invalid BS
+dates**. Every issue carries section, fix hint and a deep link. The
+checklist's “clear validation errors” / “export” tasks and marking portal
+entry done are blocked while validation errors are outstanding;
+“Ready to submit” requires 100% weighted completeness, no errors, and the
+current session. Completeness is a weighted mean of section percentages
+(`overallCompleteness`), shared by the IEMIS page, dashboard card and
+printable summary; untouched infrastructure reads 0%, not ~45%.
 
-Exports are aggregate CSVs per section (`iemis-{session}-{section}.csv`),
-escaped against spreadsheet formula injection via `lib/security.ts`.
-Aggregate files contain **no student names**; only the admin-only
-`missing-fields` working list does.
+Exports are aggregate CSVs per section, tagged Flash I / Flash II / both
+(`iemis-{session}-flash1-{section}.csv` etc.), escaped against spreadsheet
+formula injection via `lib/security.ts`. TOTAL rows reconcile, including an
+explicit “Unmapped class” row when present; finance exports the full
+breakdown and reflect the current edited draft (unsaved edits are labelled,
+never silently stale). Aggregate files contain **no student names**; the
+committees file **does contain committee members' names** and the profile
+the head teacher's name, as the portal requires — treat those as personal
+data. Admin working lists (`missing-fields`, `validation-issues`, which
+name students/teachers) are separate and never part of a submission
+download.
 
 ## Sensitive-data notes
 
@@ -269,10 +290,15 @@ placeholders):
 
 - Attendance/marks are loaded in full (same pattern as Analytics); very
   large schools may want date-scoped queries later.
-- BS session is a selector, not a full BS calendar; attendance/achievement
-  are not auto-filtered to the BS session (exam term is selectable;
-  attendance exports show all recorded months).
+- Session scoping: attendance (by BS date), published marks (by
+  `academic_year`), infrastructure, committees and finance are scoped to
+  the selected BS session. Student/staff enrolment, year-end status and the
+  school profile are a **current snapshot** — no historical roster is
+  stored — so for a non-current session they are labelled current-data-only
+  and omitted from that session's submission exports rather than
+  mislabelled. Records explicitly tagged with another `academic_year`
+  never count toward the selected session.
 - Survival rate is provided as a cohort helper (`survivalRate`) but needs
   a prior-year base enrolment, which the app does not yet snapshot.
-- “Download all” triggers multiple browser downloads; some browsers ask
-  for permission or block extras — per-file buttons always work.
+- Submission downloads trigger multiple browser downloads; some browsers
+  ask for permission or block extras — per-file buttons always work.

@@ -93,7 +93,8 @@ export type PostAction =
   | "schedule"
   | "unschedule"
   | "publish_now"
-  | "retry";
+  | "retry"
+  | "manual_complete";
 
 export async function postAction(
   postId: string,
@@ -152,7 +153,18 @@ export async function saveDraft(
     const { created_by_uid, created_by_email, ...rest } = fields;
     void created_by_uid;
     void created_by_email;
-    await updateDoc(doc(db, "social_posts", existingId), rest);
+    // Editing returns the post to draft; clear stale approval/outcome
+    // fields so an old approval never covers new content (rules allow
+    // clearing server fields, never setting them).
+    await updateDoc(doc(db, "social_posts", existingId), {
+      ...rest,
+      approved_by_uid: null,
+      approved_by_email: null,
+      approved_at: null,
+      published_at: null,
+      results: null,
+      last_error: null,
+    });
     return existingId;
   }
   const ref = await addDoc(collection(db, "social_posts"), {

@@ -48,7 +48,9 @@ function InfrastructureForm({ email }: { email: string }) {
   const [session, setSession] = useIemisSession();
   const data = useIemisData(session);
   const [nums, setNums] = useState<Record<string, string>>({});
-  const [bools, setBools] = useState<Record<string, boolean>>({});
+  // Tri-state per facility: "" = not recorded, "yes"/"no" = explicit answer.
+  // Untouched facilities are never saved as false.
+  const [bools, setBools] = useState<Record<string, string>>({});
   const [waterSource, setWaterSource] = useState("");
   const [boundaryWall, setBoundaryWall] = useState("");
   const [buildingDamage, setBuildingDamage] = useState("");
@@ -65,8 +67,11 @@ function InfrastructureForm({ email }: { email: string }) {
       n[key] = typeof v === "number" ? String(v) : "";
     }
     setNums(n);
-    const b: Record<string, boolean> = {};
-    for (const [key] of BOOL_FIELDS) b[key] = Boolean(infra?.[key]);
+    const b: Record<string, string> = {};
+    for (const [key] of BOOL_FIELDS) {
+      const v = infra?.[key];
+      b[key] = v === undefined ? "" : v ? "yes" : "no";
+    }
     setBools(b);
     setWaterSource(infra?.waterSource ?? "");
     setBoundaryWall(infra?.boundaryWall ?? "");
@@ -76,6 +81,28 @@ function InfrastructureForm({ email }: { email: string }) {
   }, [data.loading, session]);
 
   async function save() {
+    const invalid = NUM_FIELDS.filter(([key]) => {
+      const v = (nums[key] ?? "").trim();
+      if (v === "") return false;
+      const n = Number(v);
+      const isArea = key === "landAreaSqm" || key === "playgroundAreaSqm";
+      return !Number.isFinite(n) || n < 0 || (!isArea && !Number.isInteger(n));
+    });
+    if (invalid.length) {
+      setError(`Counts cannot be negative or fractional: ${invalid.map(([, label]) => label).join(", ")}.`);
+      return;
+    }
+    const num = (key: string) => numOrUndef(nums[key] ?? "");
+    if ((num("classroomsUsable") ?? 0) > (num("classroomsTotal") ?? 0)
+      && num("classroomsTotal") !== undefined) {
+      setError("Usable classrooms cannot exceed total classrooms.");
+      return;
+    }
+    if ((num("computersWorking") ?? 0) > (num("computersTotal") ?? 0)
+      && num("computersTotal") !== undefined) {
+      setError("Working computers cannot exceed total computers.");
+      return;
+    }
     setSaving(true); setMessage(null); setError(null);
     const infra: IemisInfrastructure = {
       session,
@@ -87,7 +114,10 @@ function InfrastructureForm({ email }: { email: string }) {
       (infra as Record<string, unknown>)[key] = numOrUndef(nums[key] ?? "");
     }
     for (const [key] of BOOL_FIELDS) {
-      (infra as Record<string, unknown>)[key] = Boolean(bools[key]);
+      (infra as Record<string, unknown>)[key] =
+        bools[key] === "" || bools[key] === undefined
+          ? undefined
+          : bools[key] === "yes";
     }
     try {
       await saveIemisDoc(IEMIS_COLLECTIONS.infrastructure, session, infra, email);
@@ -120,7 +150,7 @@ function InfrastructureForm({ email }: { email: string }) {
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {NUM_FIELDS.map(([key, label]) => (
             <FormField key={key} label={label} htmlFor={`infra-${key}`}>
-              <Input id={`infra-${key}`} inputMode="numeric" min={0}
+              <Input id={`infra-${key}`} type="number" inputMode="numeric" min={0} step="any"
                 value={nums[key] ?? ""}
                 onChange={(e) => setNums((n) => ({ ...n, [key]: e.target.value }))} />
             </FormField>
@@ -161,15 +191,20 @@ function InfrastructureForm({ email }: { email: string }) {
 
       <Card className="space-y-4 p-5">
         <h2 className="text-base font-bold text-on-surface">Facilities available</h2>
-        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        <p className="text-sm text-muted">
+          Answer Yes or No for each facility; leave &ldquo;Not recorded&rdquo;
+          only when it has not been checked yet.
+        </p>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {BOOL_FIELDS.map(([key, label]) => (
-            <label key={key}
-              className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md border border-border bg-surface px-3 py-2 text-sm text-on-surface-v2">
-              <input type="checkbox" className="h-5 w-5 accent-teal-700"
-                checked={Boolean(bools[key])}
-                onChange={(e) => setBools((b) => ({ ...b, [key]: e.target.checked }))} />
-              {label}
-            </label>
+            <FormField key={key} label={label} htmlFor={`infra-bool-${key}`}>
+              <Select id={`infra-bool-${key}`} value={bools[key] ?? ""}
+                onChange={(e) => setBools((b) => ({ ...b, [key]: e.target.value }))}>
+                <option value="">Not recorded</option>
+                <option value="yes">Yes</option>
+                <option value="no">No</option>
+              </Select>
+            </FormField>
           ))}
         </div>
         <Button onClick={save} loading={saving}>

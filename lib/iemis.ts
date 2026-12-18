@@ -50,14 +50,33 @@ export const LEVEL_BANDS = [
  */
 export function parseGrade(className: string | undefined | null): IemisLevel | null {
   if (!className) return null;
-  const s = className.trim().toLowerCase();
-  if (/eced|nursery|kindergarten|\bkg\b|montessori|pre[-\s]?primary|play\s?group|bal\s?bikash/.test(s)) {
+  const s = className.trim().toLowerCase().replace(/[_]+/g, " ");
+  if (/\b(eced|nursery|kindergarten|lkg|ukg|kg|montessori|pre[-\s]?primary|play\s?group|bal\s?bikash)\b/.test(s)) {
     return "ECED";
   }
-  const m = s.match(/\d{1,2}/);
-  if (m) {
-    const n = Number(m[0]);
-    if (n >= 1 && n <= 12) return String(n) as IemisLevel;
+  // Explicit "Grade 5" / "Class 10" / "Std 3" wins over any other number in
+  // the name (room/section numbers must not become the grade).
+  const explicit = s.match(/\b(?:grade|class|std|standard)\s*[-#]?\s*(\d{1,2})(?!\d)/);
+  if (explicit) {
+    const n = Number(explicit[1]);
+    return n >= 1 && n <= 12 ? (String(n) as IemisLevel) : null;
+  }
+  const roman: Record<string, number> = {
+    i: 1, ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9, x: 10, xi: 11, xii: 12,
+  };
+  const romanMatch = s.match(/\b(?:grade|class|std|standard)\s*[-#]?\s*(xii|xi|x|ix|viii|vii|vi|iv|v|iii|ii|i)\b/);
+  if (romanMatch) return String(roman[romanMatch[1]]) as IemisLevel;
+  // Ordinal forms: "5th", "1st grade".
+  const ordinal = s.match(/\b(\d{1,2})(?:st|nd|rd|th)\b/);
+  if (ordinal) {
+    const n = Number(ordinal[1]);
+    return n >= 1 && n <= 12 ? (String(n) as IemisLevel) : null;
+  }
+  // Bare level, optionally with a section letter: "5", "5A", "5-A", "10 B".
+  const bare = s.match(/^(\d{1,2})\s*[- ]?\s*[a-z]?$/);
+  if (bare) {
+    const n = Number(bare[1]);
+    return n >= 1 && n <= 12 ? (String(n) as IemisLevel) : null;
   }
   return null;
 }
@@ -117,7 +136,7 @@ export const DISABILITIES = [
 ] as const;
 export type Disability = (typeof DISABILITIES)[number];
 export const DISABILITY_LABELS: Record<Disability, string> = {
-  none: "No disability recorded as none",
+  none: "No disability",
   physical: "Physical disability",
   visual: "Visual impairment / blindness",
   hearing: "Hearing impairment / deaf",
@@ -240,8 +259,8 @@ export function normalizeQualification(v: unknown): Qualification {
   if (!s) return "unknown";
   if ((QUALIFICATIONS as readonly string[]).includes(s)) return s as Qualification;
   if (/phd|mphil|doctor/.test(s)) return "mphil_phd";
-  if (/master|m\.?ed|m\.?a|m\.?sc|mba/.test(s)) return "master";
-  if (/bachelor|b\.?ed|b\.?a|b\.?sc|bbs/.test(s)) return "bachelor";
+  if (/master|\bm\.?ed\b|\bm\.?a\b|\bm\.?sc\b|\bmba\b/.test(s)) return "master";
+  if (/bachelor|\bb\.?ed\b|\bb\.?a\b|\bb\.?sc\b|\bbbs\b/.test(s)) return "bachelor";
   if (/plus_?2|10\+2|pcl|intermediate|higher_secondary/.test(s)) return "plus2";
   if (/below/.test(s)) return "below_slc";
   if (/slc|see/.test(s)) return "slc_see";
@@ -255,9 +274,10 @@ export function normalizeTraining(v: unknown): TrainingState {
   const s = String(v ?? "").trim().toLowerCase();
   if (!s) return "unknown";
   if ((TRAINING_STATES as readonly string[]).includes(s)) return s as TrainingState;
-  if (/partial|ongoing|in.progress/.test(s)) return "partial";
-  if (/untrained|no\b|none/.test(s)) return "untrained";
-  if (/trained|tpd|yes|complete/.test(s)) return "trained";
+  if (/partial|ongoing|in[\s-]?progress/.test(s)) return "partial";
+  // Negations first: "not trained" / "no training" must never read as trained.
+  if (/untrained|not\s+(?:yet\s+)?trained|no\s+training|without\s+training|^no$|^none$/.test(s)) return "untrained";
+  if (/\btrained\b|\btpd\b|^yes$|complete/.test(s)) return "trained";
   return "unknown";
 }
 
@@ -301,6 +321,8 @@ export type IemisStudentInput = {
   graduated?: boolean;
   admission_number?: string;
   roll_number?: string;
+  /** Optional session tag ("2083" BS or "2026-27" AD academic year). */
+  academic_year?: string;
   iemis_ethnicity?: string;
   iemis_disability?: string;
   iemis_scholarship?: string;
@@ -322,6 +344,7 @@ export type IemisStaffInput = {
   email?: string;
   joined?: string;
   status: "active" | "on_leave" | "inactive";
+  academic_year?: string;
   gender?: string;
   iemis_gender?: string;
   iemis_employment_type?: string;
@@ -349,6 +372,12 @@ export type IemisMarkInput = {
   exam_term: string;
   marks_obtained: number;
   max_marks: number;
+  has_practical?: boolean;
+  max_practical_marks?: number;
+  practical_marks?: number;
+  /** Only published marks count toward IEMIS achievement. */
+  published?: boolean;
+  academic_year?: string;
   status?: "marked" | "absent" | "exempt";
   percentage?: number;
 };
@@ -542,6 +571,104 @@ export function aggregateFeeIncome(
     .reduce((s, p) => s + (Number.isFinite(p.amount) ? p.amount : 0), 0);
 }
 
+
+/* --------------------------------------------------------- BS calendar */
+
+/**
+ * Bikram Sambat month lengths. BS month lengths vary by year and are set by
+ * calendar committee, so this is a table (2070-2090), not a formula; years
+ * outside the table fall back to the common 365-day pattern. Anchor:
+ * 2082-01-01 BS = 2025-04-14 AD.
+ */
+export const BS_MONTH_NAMES = [
+  "Baisakh", "Jestha", "Asar", "Shrawan", "Bhadra", "Ashwin",
+  "Kartik", "Mangshir", "Poush", "Magh", "Falgun", "Chaitra",
+] as const;
+const BS_COMMON = [31, 31, 32, 32, 31, 30, 30, 30, 29, 30, 29, 30];
+const BS_ALT = [31, 32, 31, 32, 31, 30, 30, 30, 29, 30, 29, 30];
+const BS_LEAP = [31, 31, 32, 32, 31, 30, 30, 30, 29, 30, 30, 30];
+const BS_MONTH_DAYS: Record<number, number[]> = {
+  2070: BS_COMMON, 2071: BS_COMMON, 2072: BS_ALT, 2073: BS_ALT,
+  2074: BS_COMMON, 2075: BS_COMMON, 2076: BS_ALT, 2077: BS_ALT,
+  2078: BS_COMMON, 2079: BS_COMMON, 2080: BS_ALT, 2081: BS_LEAP,
+  2082: BS_COMMON, 2083: BS_COMMON, 2084: BS_COMMON, 2085: BS_LEAP,
+  2086: BS_COMMON, 2087: BS_COMMON, 2088: BS_ALT, 2089: BS_LEAP,
+  2090: BS_COMMON,
+};
+export function bsMonthDays(year: number, month1to12: number): number {
+  return (BS_MONTH_DAYS[year] ?? BS_COMMON)[month1to12 - 1] ?? 30;
+}
+const BS_ANCHOR = { bsYear: 2082, adUtc: Date.UTC(2025, 3, 14) };
+
+export type BsDate = { year: number; month: number; day: number; monthName: string };
+
+/** Convert an AD YYYY-MM-DD date to BS. Null for non-real AD dates. */
+export function adToBs(adDate: string): BsDate | null {
+  if (!isValidAdDate(adDate)) return null;
+  const [y, m, d] = adDate.split("-").map(Number);
+  let remaining = Math.round((Date.UTC(y, m - 1, d) - BS_ANCHOR.adUtc) / 864e5);
+  let year = BS_ANCHOR.bsYear;
+  while (remaining < 0) {
+    year -= 1;
+    remaining += (BS_MONTH_DAYS[year] ?? BS_COMMON).reduce((a, b) => a + b, 0);
+  }
+  for (;;) {
+    const yearDays = (BS_MONTH_DAYS[year] ?? BS_COMMON).reduce((a, b) => a + b, 0);
+    if (remaining < yearDays) break;
+    remaining -= yearDays;
+    year += 1;
+  }
+  let month = 1;
+  while (remaining >= bsMonthDays(year, month)) {
+    remaining -= bsMonthDays(year, month);
+    month += 1;
+  }
+  return { year, month, day: remaining + 1, monthName: BS_MONTH_NAMES[month - 1] };
+}
+
+/** True for a real AD calendar date in YYYY-MM-DD form (2026-02-30 is false). */
+export function isValidAdDate(v: unknown): v is string {
+  if (typeof v !== "string") return false;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v.trim());
+  if (!m) return false;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (mo < 1 || mo > 12 || d < 1) return false;
+  return d <= new Date(Date.UTC(y, mo, 0)).getUTCDate();
+}
+
+/** True for a real BS date in YYYY-MM-DD form (month lengths per table). */
+export function isValidBsDate(v: unknown): v is string {
+  if (typeof v !== "string") return false;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v.trim());
+  if (!m) return false;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (y < 1900 || y > 2200 || mo < 1 || mo > 12 || d < 1) return false;
+  return d <= bsMonthDays(y, mo);
+}
+
+/**
+ * BS session a record's academic_year belongs to, or null when untagged /
+ * unparseable. "2083" / "2083-84" are BS; "2026" / "2026-27" are AD academic
+ * years starting in April (Baisakh), i.e. BS 2083.
+ */
+export function sessionOfAcademicYear(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const m = /(\d{4})/.exec(v.trim());
+  if (!m) return null;
+  const year = Number(m[1]);
+  if (year >= 2070 && year <= 2200) return String(year);
+  if (year >= 1950 && year < 2070) return String(year + 57);
+  return null;
+}
+
+/** Does a tagged record belong to `session`? Untagged records return null. */
+export function recordInSession(
+  academicYear: unknown, session: string
+): boolean | null {
+  const s = sessionOfAcademicYear(academicYear);
+  return s === null ? null : s === session;
+}
+
 /* ------------------------------------------------------------- aggregation */
 
 export type GenderCounts = Record<Gender, number> & { total: number };
@@ -582,11 +709,13 @@ export type EnrolmentAggregate = {
   newAdmissions: number;
   /** Students whose class could not be mapped to a grade/ECED level. */
   unmapped: { id: string; name: string; className: string }[];
+  /** Gender counts of unmapped students, so TOTAL rows reconcile. */
+  unmappedCounts: GenderCounts;
   missing: MissingField[];
 };
 
 export function ageAt(dob: string | undefined, ref: Date): number | null {
-  if (!dob || !/^\d{4}-\d{2}-\d{2}$/.test(dob)) return null;
+  if (!isValidAdDate(dob)) return null;
   const d = new Date(`${dob}T00:00:00`);
   if (Number.isNaN(d.getTime())) return null;
   let age = ref.getFullYear() - d.getFullYear();
@@ -625,11 +754,15 @@ export function activeStudents<T extends IemisStudentInput>(students: T[]): T[] 
 export function aggregateEnrolment(
   students: IemisStudentInput[],
   classes: IemisClassInput[],
-  opts: { refDate?: Date } = {}
+  opts: { refDate?: Date; session?: string } = {}
 ): EnrolmentAggregate {
   const ref = opts.refDate ?? new Date();
   const classById = new Map(classes.map((c) => [c.id, c]));
-  const active = activeStudents(students);
+  // Students explicitly tagged with another session never count here.
+  // Untagged students are the current roster (see session-scope handling in
+  // computeIemisReport: they are not a historical snapshot).
+  const active = activeStudents(students).filter((st) =>
+    !opts.session || recordInSession(st.academic_year, opts.session) !== false);
   const byGender = emptyGender();
   const gradeMap = new Map<IemisLevel, GradeRow>();
   const ethnicity = new Map<Ethnicity, CategoryRow<Ethnicity>>();
@@ -638,6 +771,7 @@ export function aggregateEnrolment(
   const tongue = new Map<string, CategoryRow>();
   const ages = new Map<string, CategoryRow>();
   const unmapped: EnrolmentAggregate["unmapped"] = [];
+  const unmappedCounts = emptyGender();
   const missing: MissingField[] = [];
   let newAdmissions = 0;
 
@@ -652,6 +786,8 @@ export function aggregateEnrolment(
     const level = parseGrade(className);
     if (!level) {
       unmapped.push({ id: st.id, name: st.name, className: className || "(no class)" });
+      unmappedCounts[gender] += 1;
+      unmappedCounts.total += 1;
       missing.push({
         recordId: st.id, name: st.name, field: "grade",
         hint: `Class "${className || "?"}" does not map to ECED or Grade 1-12. Rename the class (e.g. "Grade 5") or fix the student's class.`,
@@ -690,6 +826,9 @@ export function aggregateEnrolment(
       missing.push({ recordId: st.id, name: st.name, field, hint });
     if (gender === "unknown") miss("gender", "Set gender on the student record.");
     if (!st.dob) miss("dob", "Add date of birth (needed for age-wise enrolment).");
+    else if (!isValidAdDate(st.dob) || ageAt(st.dob, ref) === null) {
+      miss("dob", `Date of birth "${st.dob}" is not a real / plausible date; correct it.`);
+    }
     if (eth === "unknown") miss("iemis_ethnicity", "Record caste/ethnicity category (admin-only field).");
     if (dis === "unknown") miss("iemis_disability", "Record disability status — use 'none' when there is none.");
     if (sch === "unknown") miss("iemis_scholarship", "Record scholarship type — use 'none' when there is none.");
@@ -712,6 +851,7 @@ export function aggregateEnrolment(
     byAgeBand: ordered(ages, AGE_BANDS),
     newAdmissions,
     unmapped,
+    unmappedCounts,
     missing,
   };
 }
@@ -719,8 +859,10 @@ export function aggregateEnrolment(
 /* -------------------------------------------------------------- attendance */
 
 export type AttendanceRow = {
-  /** "2026-05" for monthly rows, "annual" for the annual row. */
+  /** BS month "2083-02" for monthly rows, "annual" for the annual row. */
   period: string;
+  /** Human label, e.g. "Jestha 2083 BS" / "Annual". */
+  periodLabel: string;
   level: IemisLevel | "ALL";
   label: string;
   schoolDays: number; // distinct dates with any record in scope
@@ -738,15 +880,29 @@ export type AttendanceAggregate = {
   missing: MissingField[];
 };
 
+/**
+ * Attendance bucketed by BS month (AD dates converted via adToBs) and, when
+ * `session` is given, scoped to that BS session. Archived/graduated and
+ * unknown students are excluded; duplicate records for the same
+ * student+day count once (last record wins).
+ */
 export function aggregateAttendance(
   entries: IemisAttendanceInput[],
   students: IemisStudentInput[],
-  classes: IemisClassInput[]
+  classes: IemisClassInput[],
+  opts: { session?: string } = {}
 ): AttendanceAggregate {
   const classById = new Map(classes.map((c) => [c.id, c]));
   const levelOfStudent = new Map<string, IemisLevel | null>();
   for (const st of activeStudents(students)) {
+    if (opts.session && recordInSession(st.academic_year, opts.session) === false) continue;
     levelOfStudent.set(st.id, parseGrade(classById.get(st.class_id)?.name ?? st.className));
+  }
+  const deduped = new Map<string, IemisAttendanceInput>();
+  for (const e of entries) {
+    if (!levelOfStudent.has(e.student_id)) continue; // archived/unknown/other session
+    if (!isValidAdDate(e.date)) continue;
+    deduped.set(`${e.student_id}|${e.date}`, e);
   }
   type Acc = {
     dates: Set<string>; records: number; present: number; absent: number;
@@ -761,11 +917,12 @@ export function aggregateAttendance(
     }
     return a;
   };
-  for (const e of entries) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(e.date)) continue;
-    const month = e.date.slice(0, 7);
-    const level = levelOfStudent.get(e.student_id)
-      ?? parseGrade(classById.get(e.class_id)?.name);
+  for (const e of deduped.values()) {
+    const bs = adToBs(e.date);
+    if (!bs) continue;
+    if (opts.session && String(bs.year) !== opts.session) continue;
+    const month = `${bs.year}-${String(bs.month).padStart(2, "0")}`;
+    const level = levelOfStudent.get(e.student_id) ?? null;
     for (const key of [`${month}|ALL`, `annual|ALL`,
       ...(level ? [`${month}|${level}`, `annual|${level}`] : [])]) {
       const a = get(key);
@@ -781,8 +938,13 @@ export function aggregateAttendance(
   }
   const toRow = (key: string, a: Acc): AttendanceRow => {
     const [period, level] = key.split("|") as [string, IemisLevel | "ALL"];
+    const monthNum = period === "annual" ? 0 : Number(period.slice(5, 7));
     return {
-      period, level,
+      period,
+      periodLabel: period === "annual"
+        ? "Annual"
+        : `${BS_MONTH_NAMES[monthNum - 1]} ${period.slice(0, 4)} BS`,
+      level,
       label: level === "ALL" ? "All grades" : levelLabel(level),
       schoolDays: a.dates.size,
       records: a.records, present: a.present, absent: a.absent, late: a.late,
@@ -798,9 +960,11 @@ export function aggregateAttendance(
     .sort((a, b) => a.period.localeCompare(b.period) || levelOrder(a.level) - levelOrder(b.level));
   const annual = rows.filter((r) => r.period === "annual")
     .sort((a, b) => levelOrder(a.level) - levelOrder(b.level));
-  const missing: MissingField[] = entries.length === 0
+  const missing: MissingField[] = annual.length === 0
     ? [{ recordId: "", name: "", field: "attendance",
-        hint: "No attendance records found. Mark attendance before Flash II." }]
+        hint: opts.session
+          ? `No attendance records in session ${opts.session} BS. Mark attendance before Flash II.`
+          : "No attendance records found. Mark attendance before Flash II." }]
     : [];
   return { monthly, annual, missing };
 }
@@ -831,43 +995,76 @@ export function achievementBand(pct: number): string {
 }
 
 /**
- * Final-exam achievement per grade. `examTerm` filters marks to one term
- * (pass the final term name); omitted = all marks. A student's overall % is
- * total obtained / total max across their marked subjects.
+ * Final-exam achievement per grade. Only PUBLISHED marks count, practical
+ * marks are included in both obtained and max, and archived/graduated or
+ * unknown students are excluded. `examTerm` filters to one term (undefined
+ * = all terms; computeIemisReport defaults it to the final term). When
+ * `session` is given, marks tagged with another academic year are excluded
+ * and untagged marks count only for the current session — they must not be
+ * relabelled as a past session's results. Duplicate rows for the same
+ * student+subject+term+year count once (last wins).
  */
 export function aggregateAchievement(
   marks: IemisMarkInput[],
   students: IemisStudentInput[],
   classes: IemisClassInput[],
-  opts: { examTerm?: string; passMarkPct?: number } = {}
+  opts: {
+    examTerm?: string; passMarkPct?: number;
+    session?: string; currentSession?: string;
+  } = {}
 ): AchievementRow[] {
   const passMark = opts.passMarkPct ?? 40;
   const classById = new Map(classes.map((c) => [c.id, c]));
   const levelOf = new Map<string, IemisLevel | null>();
-  for (const st of students) {
+  for (const st of activeStudents(students)) {
     levelOf.set(st.id, parseGrade(classById.get(st.class_id)?.name ?? st.className));
   }
-  const perStudent = new Map<string, { obtained: number; max: number; subjects: Set<string> }>();
+  const deduped = new Map<string, IemisMarkInput>();
   for (const m of marks) {
     if (opts.examTerm && m.exam_term !== opts.examTerm) continue;
+    if (!m.published) continue; // unpublished/draft marks never count
     if (m.status === "absent" || m.status === "exempt") continue;
-    if (!(m.max_marks > 0)) continue;
+    if (!levelOf.has(m.student_id)) continue; // archived/graduated/unknown
+    if (opts.session) {
+      const inSession = recordInSession(m.academic_year, opts.session);
+      if (inSession === false) continue;
+      if (inSession === null && opts.currentSession && opts.session !== opts.currentSession) {
+        continue; // untagged marks cannot be claimed for a past session
+      }
+    }
+    const yearKey = sessionOfAcademicYear(m.academic_year) ?? "untagged";
+    deduped.set(`${m.student_id}|${m.subject_id}|${m.exam_term}|${yearKey}`, m);
+  }
+  const perStudent = new Map<string, {
+    obtained: number; max: number; subjects: Set<string>; level: IemisLevel | null;
+  }>();
+  for (const m of deduped.values()) {
+    const maxPractical = m.has_practical ? Math.max(0, m.max_practical_marks ?? 0) : 0;
+    const max = Math.max(0, m.max_marks || 0) + maxPractical;
+    if (!(max > 0)) continue;
+    const obtained = Math.min(Math.max(m.marks_obtained || 0, 0), Math.max(0, m.max_marks || 0))
+      + (m.has_practical
+        ? Math.min(Math.max(m.practical_marks || 0, 0), maxPractical)
+        : 0);
     let s = perStudent.get(m.student_id);
     if (!s) {
-      s = { obtained: 0, max: 0, subjects: new Set() };
+      s = {
+        obtained: 0, max: 0, subjects: new Set(),
+        level: parseGrade(m.class_id ? classById.get(m.class_id)?.name : undefined)
+          ?? levelOf.get(m.student_id) ?? null,
+      };
       perStudent.set(m.student_id, s);
     }
-    s.obtained += Math.min(Math.max(m.marks_obtained || 0, 0), m.max_marks);
-    s.max += m.max_marks;
+    s.obtained += obtained;
+    s.max += max;
     s.subjects.add(m.subject_id);
   }
   type Acc = { pcts: number[]; subjects: Set<string> };
   const byLevel = new Map<IemisLevel | "ALL", Acc>();
-  for (const [studentId, s] of perStudent) {
+  for (const s of perStudent.values()) {
     if (!s.max) continue;
     const pct = (s.obtained / s.max) * 100;
-    const level = levelOf.get(studentId);
-    for (const key of ["ALL", ...(level ? [level] : [])] as (IemisLevel | "ALL")[]) {
+    for (const key of ["ALL", ...(s.level ? [s.level] : [])] as (IemisLevel | "ALL")[]) {
       let a = byLevel.get(key);
       if (!a) {
         a = { pcts: [], subjects: new Set() };
@@ -902,6 +1099,12 @@ export function aggregateAchievement(
   });
 }
 
+/** Default final-exam term: one containing "final", else the last term. */
+export function defaultExamTerm(terms: string[]): string | undefined {
+  const sorted = [...new Set(terms.filter(Boolean))].sort();
+  return sorted.find((t) => /final/i.test(t)) ?? sorted[sorted.length - 1];
+}
+
 /* ---------------------------------------------- transitions and efficiency */
 
 export type TransitionRow = {
@@ -916,11 +1119,13 @@ export type TransitionRow = {
 
 export function aggregateTransitions(
   students: IemisStudentInput[],
-  classes: IemisClassInput[]
+  classes: IemisClassInput[],
+  opts: { session?: string } = {}
 ): TransitionRow[] {
   const classById = new Map(classes.map((c) => [c.id, c]));
   const rows = new Map<IemisLevel, TransitionRow>();
   for (const st of activeStudents(students)) {
+    if (opts.session && recordInSession(st.academic_year, opts.session) === false) continue;
     const level = parseGrade(classById.get(st.class_id)?.name ?? st.className);
     if (!level) continue;
     let row = rows.get(level);
@@ -1020,13 +1225,28 @@ export function experienceBand(years: number | null): string {
   return "20+";
 }
 
+/** Teaching staff only: teachers, head/principal, facilitators, instructors.
+ *  Explicitly non-teaching designations never count, even if they mention
+ *  teachers (e.g. "Teacher's aide" is support staff for IEMIS headcount). */
+export function isTeachingRole(role: string | undefined | null): boolean {
+  const r = String(role ?? "").trim().toLowerCase();
+  if (!r) return false;
+  if (/aide|assistant|account|admin|librar|peon|driver|nurse|counsel|reception|security|cleaner|cook|clerk|office|manager|coordinator/.test(r)
+    && !/principal|head\s*teacher/.test(r)) return false;
+  return /teacher|principal|head|facilitator|instructor|lecturer|tutor/.test(r);
+}
+
 export function aggregateTeachers(
   staff: IemisStaffInput[],
-  opts: { refDate?: Date; teachersOnly?: boolean } = {}
+  opts: { refDate?: Date; teachersOnly?: boolean; session?: string } = {}
 ): TeacherAggregate {
   const ref = opts.refDate ?? new Date();
   const pool = staff.filter((s) => s.status !== "inactive"
-    && (!opts.teachersOnly || /teacher|principal|head/i.test(s.role)));
+    && (!opts.teachersOnly || isTeachingRole(s.role))
+    && (!opts.session || recordInSession(s.academic_year, opts.session) !== false)
+    // Staff who joined after the selected session cannot have taught in it.
+    && (!opts.session || !isValidAdDate(s.joined)
+      || (adToBs(s.joined!)?.year ?? 0) <= Number(opts.session)));
   const byGender = emptyGender();
   const qualification = new Map<Qualification, CategoryRow<Qualification>>();
   const employment = new Map<EmploymentType, CategoryRow<EmploymentType>>();
@@ -1085,6 +1305,8 @@ export function aggregateTeachers(
 
 export type IemisDataset = {
   session: string; // BS year, e.g. "2082"
+  /** Override "current" BS session (tests); defaults to currentBsYear(refDate). */
+  currentSession?: string;
   profile?: IemisSchoolProfile | null;
   infrastructure?: IemisInfrastructure | null;
   committees?: IemisCommittees | null;
@@ -1094,6 +1316,7 @@ export type IemisDataset = {
   staff: IemisStaffInput[];
   attendance: IemisAttendanceInput[];
   marks: IemisMarkInput[];
+  /** undefined = auto (final term); "" = all terms; otherwise that term. */
   examTerm?: string;
   refDate?: Date;
 };
@@ -1106,6 +1329,9 @@ export type SectionCompleteness = {
   total: number;
   pct: number; // 0-100
   missingCount: number;
+  /** Weight in the overall % (sections are weighted, not raw field counts,
+   *  so 500 students cannot drown out an untouched infrastructure form). */
+  weight: number;
 };
 
 const PROFILE_REQUIRED: (keyof IemisSchoolProfile)[] = [
@@ -1118,6 +1344,9 @@ const INFRA_REQUIRED: (keyof IemisInfrastructure)[] = [
   "toiletsBoys", "waterSource", "library", "scienceLab", "computerLab",
   "playground", "electricity",
 ];
+const INFRA_BOOLEAN_REQUIRED: (keyof IemisInfrastructure)[] = [
+  "library", "scienceLab", "computerLab", "playground", "electricity",
+];
 
 function filledCount<T extends object>(obj: T | null | undefined, keys: (keyof T)[]): number {
   if (!obj) return 0;
@@ -1128,51 +1357,91 @@ function filledCount<T extends object>(obj: T | null | undefined, keys: (keyof T
   }).length;
 }
 
+function financeFilled(f: IemisFinance | null | undefined): boolean {
+  if (!f) return false;
+  const numeric = [f.openingBalance,
+    ...Object.values(f.grants ?? {}), ...Object.values(f.income ?? {}),
+    ...Object.values(f.expenditure ?? {})];
+  return numeric.some((v) => typeof v === "number" && Number.isFinite(v))
+    || f.auditDone === true || Boolean(f.auditDateBs);
+}
+
 export function sectionCompleteness(
   ds: IemisDataset,
   enrolment: EnrolmentAggregate,
   teachers: TeacherAggregate,
-  transitions: TransitionRow[]
+  transitions: TransitionRow[],
+  attendance?: AttendanceAggregate,
+  achievement?: AchievementRow[]
 ): SectionCompleteness[] {
   const mk = (
-    id: string, label: string, href: string, filled: number, total: number
+    id: string, label: string, href: string,
+    filled: number, total: number, weight: number
   ): SectionCompleteness => ({
-    id, label, href, filled, total,
+    id, label, href, filled, total, weight,
     pct: total > 0 ? Math.round((filled / total) * 100) : 0,
     missingCount: Math.max(0, total - filled),
   });
-  // Student IEMIS fields: 6 checks per active student.
-  const studentTotal = enrolment.total * 6;
-  const studentMissing = enrolment.missing.filter((m) => m.field !== "grade").length
-    + enrolment.unmapped.length;
+  // Student IEMIS checks per active student: gender, DOB, ethnicity,
+  // disability, scholarship, mother tongue, mapped grade.
+  const studentTotal = enrolment.total * 7;
   const teacherTotal = teachers.total * 6;
   const transitionRecorded = transitions.reduce((s, r) => s + r.recorded, 0);
   const transitionTotal = transitions.reduce((s, r) => s + r.enrolment, 0);
-  const committeeTotal = 2; // SMC + PTA each with at least one member
-  const committeeFilled =
-    ((ds.committees?.smc.length ?? 0) > 0 ? 1 : 0)
-    + ((ds.committees?.pta.length ?? 0) > 0 ? 1 : 0);
+  // SMC + PTA: members recorded and a chairperson each.
+  const committeeFilled = [ds.committees?.smc ?? [], ds.committees?.pta ?? []]
+    .reduce((sum, members) => sum
+      + (members.length > 0 ? 1 : 0)
+      + (members.some((m) => /chair/i.test(m.role)) ? 1 : 0), 0);
+  // Legacy untouched infrastructure docs were saved with every facility
+  // checkbox false, which used to read as ~45% complete. Facility answers
+  // only count once at least one count/select field has been filled; the
+  // current form records explicit Yes/No/not-recorded per facility.
+  const infraNonBoolean = INFRA_REQUIRED.filter(
+    (k) => !INFRA_BOOLEAN_REQUIRED.includes(k));
+  const infraCountsFilled = filledCount(ds.infrastructure, infraNonBoolean);
+  const infraFilled = infraCountsFilled === 0
+    ? 0
+    : infraCountsFilled + filledCount(ds.infrastructure, INFRA_BOOLEAN_REQUIRED);
+  const attendanceFilled = attendance
+    ? (attendance.annual.length > 0 ? 1 : 0)
+    : (ds.attendance.length > 0 ? 1 : 0);
+  const achievementFilled = achievement
+    ? (achievement.length > 0 ? 1 : 0)
+    : (ds.marks.some((m) => m.published) ? 1 : 0);
   return [
     mk("profile", "School profile", "/dashboard/iemis/school-profile",
-      filledCount(ds.profile, PROFILE_REQUIRED), PROFILE_REQUIRED.length),
+      filledCount(ds.profile, PROFILE_REQUIRED), PROFILE_REQUIRED.length, 10),
     mk("students", "Student enrolment fields", "/dashboard/iemis/students",
-      Math.max(0, studentTotal - studentMissing), studentTotal),
+      Math.max(0, studentTotal - enrolment.missing.length), studentTotal, 25),
     mk("teachers", "Teacher fields", "/dashboard/iemis/teachers",
-      Math.max(0, teacherTotal - teachers.missing.length), teacherTotal),
+      Math.max(0, teacherTotal - teachers.missing.length), teacherTotal, 15),
     mk("infrastructure", "Infrastructure", "/dashboard/iemis/infrastructure",
-      filledCount(ds.infrastructure, INFRA_REQUIRED), INFRA_REQUIRED.length),
+      infraFilled, INFRA_REQUIRED.length, 10),
     mk("committees", "SMC / PTA committees", "/dashboard/iemis/committees",
-      committeeFilled, committeeTotal),
+      committeeFilled, 4, 5),
     mk("transitions", "Year-end status (Flash II)", "/dashboard/iemis/students",
-      transitionRecorded, transitionTotal),
-    mk("attendance", "Attendance records", "/dashboard/attendance",
-      ds.attendance.length > 0 ? 1 : 0, 1),
-    mk("achievement", "Final exam marks", "/dashboard/marks",
-      ds.marks.length > 0 ? 1 : 0, 1),
+      transitionRecorded, transitionTotal, 10),
+    mk("attendance", "Attendance records (session)", "/dashboard/attendance",
+      attendanceFilled, 1, 10),
+    mk("achievement", "Published final exam marks", "/dashboard/marks",
+      achievementFilled, 1, 10),
     mk("finance", "Finance & grants", "/dashboard/iemis/export",
-      ds.finance && (sumValues(ds.finance.grants) + sumValues(ds.finance.income)
-        + sumValues(ds.finance.expenditure)) > 0 ? 1 : 0, 1),
+      financeFilled(ds.finance) ? 1 : 0, 1, 5),
   ];
+}
+
+/**
+ * The single shared overall-completeness computation used by the IEMIS page,
+ * the dashboard card and the printable summary: weighted mean of section
+ * percentages, ignoring sections with nothing to fill (total 0).
+ */
+export function overallCompleteness(sections: SectionCompleteness[]): number {
+  const applicable = sections.filter((c) => c.total > 0);
+  const weight = applicable.reduce((s, c) => s + c.weight, 0);
+  if (!weight) return 0;
+  return Math.round(
+    applicable.reduce((s, c) => s + c.pct * c.weight, 0) / weight);
 }
 
 /* --------------------------------------------------------------- validation */
@@ -1252,6 +1521,137 @@ export function validateEnrolment(agg: EnrolmentAggregate): ValidationIssue[] {
   return out;
 }
 
+
+const isKnownCategory = (
+  raw: string | undefined, keys: readonly string[],
+  normalize: (v: unknown) => string
+): boolean => {
+  if (!raw || !raw.trim()) return true; // blank = not recorded, warned elsewhere
+  const v = raw.trim().toLowerCase().replace(/[\s/-]+/g, "_");
+  if (keys.includes(v)) return true;
+  const n = normalize(raw);
+  // Recognised aliases (Brahmin, Newar, rahat, ...) normalise to a real key;
+  // anything landing in other/unknown without literally saying so is garbage
+  // or a non-standard value that must not silently become a portal category.
+  return n !== "other" && n !== "unknown";
+};
+
+export function validateStudentRecords(
+  students: IemisStudentInput[], refDate: Date = new Date()
+): ValidationIssue[] {
+  const out: ValidationIssue[] = [];
+  const href = "/dashboard/iemis/students";
+  const active = activeStudents(students);
+  const badDob = active.filter((st) => st.dob
+    && (!isValidAdDate(st.dob) || ageAt(st.dob, refDate) === null));
+  if (badDob.length) {
+    out.push(issue("error", "students", "dob-invalid",
+      `${badDob.length} student(s) have an invalid or implausible date of birth (e.g. ${badDob[0].name}: "${badDob[0].dob}").`,
+      "Correct DOBs to real AD dates (YYYY-MM-DD); age-wise enrolment depends on them.", href));
+  }
+  const checks: [string, (st: IemisStudentInput) => string | undefined,
+    readonly string[], (v: unknown) => string][] = [
+    ["gender", (st) => st.gender, GENDERS, normalizeGender],
+    ["iemis_ethnicity", (st) => st.iemis_ethnicity, ETHNICITIES, normalizeEthnicity],
+    ["iemis_disability", (st) => st.iemis_disability, DISABILITIES, normalizeDisability],
+    ["iemis_scholarship", (st) => st.iemis_scholarship, SCHOLARSHIPS, normalizeScholarship],
+  ];
+  for (const [field, get, keys, normalize] of checks) {
+    const bad = active.filter((st) => !isKnownCategory(get(st), keys, normalize));
+    if (bad.length) {
+      out.push(issue("warning", "students", "category-unrecognised",
+        `${bad.length} student(s) have an unrecognised ${field} value (e.g. "${get(bad[0])}") counted as Other/Not recorded.`,
+        `Use a standard IEMIS category for ${field} (see the CSV import template).`, href));
+    }
+  }
+  const badStatus = active.filter((st) => st.iemis_status?.trim()
+    && normalizeTransition(st.iemis_status) === null);
+  if (badStatus.length) {
+    out.push(issue("error", "transitions", "status-unrecognised",
+      `${badStatus.length} student(s) have an unrecognised year-end status (e.g. "${badStatus[0].iemis_status}").`,
+      "Use passed / passed_transfer / repeated / repeated_transfer / dropout / double_promoted.", href));
+  }
+  return out;
+}
+
+export function validateStaffRecords(staff: IemisStaffInput[]): ValidationIssue[] {
+  const out: ValidationIssue[] = [];
+  const href = "/dashboard/iemis/teachers";
+  const pool = staff.filter((x) => x.status !== "inactive" && isTeachingRole(x.role));
+  const checks: [string, (x: IemisStaffInput) => string | undefined,
+    readonly string[], (v: unknown) => string][] = [
+    ["iemis_gender", (x) => x.iemis_gender ?? x.gender, GENDERS, normalizeGender],
+    ["iemis_employment_type", (x) => x.iemis_employment_type, EMPLOYMENT_TYPES, normalizeEmployment],
+    ["iemis_qualification", (x) => x.iemis_qualification, QUALIFICATIONS, normalizeQualification],
+    ["iemis_training", (x) => x.iemis_training, TRAINING_STATES, normalizeTraining],
+    ["iemis_ethnicity", (x) => x.iemis_ethnicity, ETHNICITIES, normalizeEthnicity],
+  ];
+  for (const [field, get, keys, normalize] of checks) {
+    const bad = pool.filter((x) => !isKnownCategory(get(x), keys, normalize));
+    if (bad.length) {
+      out.push(issue("warning", "teachers", "category-unrecognised",
+        `${bad.length} teacher(s) have an unrecognised ${field} value (e.g. "${get(bad[0])}") counted as Other/Not recorded.`,
+        `Use a standard IEMIS category for ${field} (see the CSV import template).`, href));
+    }
+  }
+  const levels = ["ECED", "1-5", "6-8", "9-10", "11-12", ...LEVEL_BANDS];
+  const badLevel = pool.filter((x) => x.iemis_teaching_level?.trim()
+    && !levels.includes(x.iemis_teaching_level.trim()));
+  if (badLevel.length) {
+    out.push(issue("warning", "teachers", "teaching-level-unrecognised",
+      `${badLevel.length} teacher(s) have a non-standard teaching level (e.g. "${badLevel[0].iemis_teaching_level}").`,
+      "Use ECED, 1-5, 6-8, 9-10 or 11-12.", href));
+  }
+  const badExp = pool.filter((x) => x.iemis_experience_years !== undefined
+    && (!Number.isFinite(x.iemis_experience_years)
+      || x.iemis_experience_years < 0 || x.iemis_experience_years > 60));
+  if (badExp.length) {
+    out.push(issue("error", "teachers", "experience-invalid",
+      `${badExp.length} teacher(s) have invalid years of experience.`,
+      "Experience must be between 0 and 60 years.", href));
+  }
+  if (staff.some((x) => x.status !== "inactive") && pool.length === 0) {
+    out.push(issue("warning", "teachers", "no-teaching-roles",
+      "No staff record has a teaching role (Teacher / Principal / Head Teacher / facilitator), so the IEMIS teacher count is 0.",
+      "Set teaching designations on staff records; non-teaching staff are not counted as teachers.", href));
+  }
+  return out;
+}
+
+/** Enrolment grades must be levels the school is approved to run. */
+export function validateLevels(
+  profile: IemisSchoolProfile | null | undefined, enrolment: EnrolmentAggregate
+): ValidationIssue[] {
+  const out: ValidationIssue[] = [];
+  const offered = profile?.levelsOffered ?? [];
+  if (offered.length) {
+    for (const row of enrolment.byGrade) {
+      if (!offered.includes(row.level)) {
+        out.push(issue("error", "profile", "level-not-offered",
+          `${row.label} has ${row.counts.total} student(s) but is not in the school's approved levels offered.`,
+          "Add the level to the school profile (if approved) or fix the class/level mapping.",
+          "/dashboard/iemis/school-profile"));
+      }
+    }
+    const empty = offered.filter(
+      (l) => !enrolment.byGrade.some((r) => r.level === l));
+    if (empty.length) {
+      out.push(issue("warning", "profile", "level-no-enrolment",
+        `Approved level(s) with no enrolment: ${empty.map(levelLabel).join(", ")}.`,
+        "Confirm these levels are still offered, or remove them from the profile.",
+        "/dashboard/iemis/school-profile"));
+    }
+  }
+  const ecedEnrolment = enrolment.byGrade.find((r) => r.level === "ECED")?.counts.total ?? 0;
+  if (ecedEnrolment > 0 && profile?.eced?.hasEced === false) {
+    out.push(issue("warning", "profile", "eced-mismatch",
+      `ECED has ${ecedEnrolment} student(s) but the profile says the school does not run ECED.`,
+      "Correct the ECED flag/type in the school profile.",
+      "/dashboard/iemis/school-profile"));
+  }
+  return out;
+}
+
 export function validateTransitions(rows: TransitionRow[]): ValidationIssue[] {
   const out: ValidationIssue[] = [];
   for (const row of rows) {
@@ -1274,18 +1674,18 @@ export function validateAttendance(agg: AttendanceAggregate): ValidationIssue[] 
   for (const row of [...agg.monthly, ...agg.annual]) {
     if (row.attendancePct !== null && (row.attendancePct < 0 || row.attendancePct > 100)) {
       out.push(issue("error", "attendance", "attendance-pct",
-        `${row.period} ${row.label}: attendance ${row.attendancePct}% is outside 0-100.`,
+        `${row.periodLabel} ${row.label}: attendance ${row.attendancePct}% is outside 0-100.`,
         "Check for duplicate attendance records.", "/dashboard/attendance"));
     }
     if (row.present + row.absent !== row.records) {
       out.push(issue("error", "attendance", "attendance-sum",
-        `${row.period} ${row.label}: present + absent does not equal records.`,
+        `${row.periodLabel} ${row.label}: present + absent does not equal records.`,
         "Check attendance statuses.", "/dashboard/attendance"));
     }
     if (row.avgDaysPresentPerStudent !== null
       && row.avgDaysPresentPerStudent > row.schoolDays) {
       out.push(issue("error", "attendance", "attendance-days",
-        `${row.period} ${row.label}: average days present exceeds school days (${row.schoolDays}).`,
+        `${row.periodLabel} ${row.label}: average days present exceeds school days (${row.schoolDays}).`,
         "Likely duplicate records for the same student/day.", "/dashboard/attendance"));
     }
   }
@@ -1327,6 +1727,14 @@ export function validateTeachers(
         `${unknown} teacher(s) have no ${label.toLowerCase()} recorded.`,
         `Fill ${label.toLowerCase()} for every teacher before submission.`, href));
     }
+  }
+  const filledPositions = (profile?.teacherPositions ?? [])
+    .reduce((sum, pos) => sum + (pos.filled || 0), 0);
+  if (filledPositions > 0 && agg.total > 0 && filledPositions !== agg.total) {
+    out.push(issue("warning", "teachers", "positions-headcount",
+      `Filled teacher positions (${filledPositions}) do not match the teaching-staff headcount (${agg.total}).`,
+      "Reconcile approved/filled positions with staff records (private-funded teachers may explain a difference).",
+      "/dashboard/iemis/school-profile"));
   }
   for (const pos of profile?.teacherPositions ?? []) {
     if (pos.filled > pos.approved) {
@@ -1384,6 +1792,46 @@ export function validateProfile(
       `Ward number ${profile.ward} looks unusual.`,
       "Verify the ward number with the local level.", href));
   }
+  const bsDates: [string, string | undefined][] = [
+    ["registration date", profile.registrationDateBs],
+    ["SMC formed date", profile.management?.smcFormedDateBs],
+    ["PTA formed date", profile.management?.ptaFormedDateBs],
+    ["social audit date", profile.management?.socialAuditDateBs],
+  ];
+  for (const [label, value] of bsDates) {
+    if (value && !isValidBsDate(value)) {
+      out.push(issue("error", "profile", "bs-date-invalid",
+        `School profile ${label} "${value}" is not a real BS date.`,
+        "Use a valid BS date in YYYY-MM-DD form.", href));
+    }
+  }
+  if (profile.establishedYearBs !== undefined
+    && (!Number.isInteger(profile.establishedYearBs)
+      || profile.establishedYearBs < 1900
+      || profile.establishedYearBs > currentBsYear() + 1)) {
+    out.push(issue("error", "profile", "established-year-invalid",
+      `Established year "${profile.establishedYearBs}" BS looks wrong.`,
+      "Enter the BS year the school was established.", href));
+  }
+  const nonNegProfile: [string, number | undefined][] = [
+    ["shifts", profile.shifts],
+    ["ECED facilitators", profile.eced?.facilitators],
+    ["trained ECED facilitators", profile.eced?.facilitatorTrained],
+    ["ECED rooms", profile.eced?.rooms],
+  ];
+  for (const [label, value] of nonNegProfile) {
+    if (value !== undefined && (!Number.isFinite(value) || value < 0)) {
+      out.push(issue("error", "profile", "profile-negative",
+        `School profile ${label} cannot be negative.`,
+        "Correct the count in the school profile.", href));
+    }
+  }
+  if ((profile.eced?.facilitatorTrained ?? 0) > (profile.eced?.facilitators ?? 0)
+    && profile.eced?.facilitators !== undefined) {
+    out.push(issue("error", "profile", "eced-trained-exceeds",
+      "Trained ECED facilitators exceed total ECED facilitators.",
+      "Trained must be a subset of total facilitators.", href));
+  }
   return out;
 }
 
@@ -1400,15 +1848,24 @@ export function validateInfrastructure(
     return out;
   }
   const nonNeg: (keyof IemisInfrastructure)[] = [
-    "buildings", "classroomsTotal", "classroomsUsable", "toiletsGirls",
-    "toiletsBoys", "libraryBooks", "computersTotal", "computersWorking",
+    "landAreaSqm", "buildings", "classroomsTotal", "classroomsUsable",
+    "classroomsEcEd", "roomsOffice", "roomsStore", "toiletsGirls",
+    "toiletsBoys", "toiletsTeachers", "toiletsAccessible", "libraryBooks",
+    "computersTotal", "computersWorking", "playgroundAreaSqm",
   ];
   for (const k of nonNeg) {
     const v = infra[k];
-    if (typeof v === "number" && v < 0) {
+    if (typeof v === "number" && (!Number.isFinite(v) || v < 0)) {
       out.push(issue("error", "infrastructure", "infra-negative",
-        `Infrastructure field "${k}" is negative.`, "Counts cannot be negative.", href));
+        `Infrastructure field "${k}" is negative or invalid.`,
+        "Counts and areas cannot be negative.", href));
     }
+  }
+  if ((infra.classroomsEcEd ?? 0) > (infra.classroomsTotal ?? 0)
+    && infra.classroomsTotal !== undefined) {
+    out.push(issue("error", "infrastructure", "eced-rooms-exceed",
+      "ECED rooms exceed total classrooms.",
+      "ECED rooms must be a subset of total classrooms.", href));
   }
   if ((infra.classroomsUsable ?? 0) > (infra.classroomsTotal ?? 0)
     && infra.classroomsTotal !== undefined) {
@@ -1446,7 +1903,22 @@ export function validateCommittees(
       "Add School Management Committee and Parent-Teacher Association members.", href));
     return out;
   }
+  for (const [label, value] of [
+    ["SMC formed date", committees.smcFormedDateBs],
+    ["PTA formed date", committees.ptaFormedDateBs],
+  ] as const) {
+    if (value && !isValidBsDate(value)) {
+      out.push(issue("error", "committees", "bs-date-invalid",
+        `${label} "${value}" is not a real BS date.`,
+        "Use a valid BS date in YYYY-MM-DD form.", href));
+    }
+  }
   for (const [label, members] of [["SMC", committees.smc], ["PTA", committees.pta]] as const) {
+    if (members.filter((m) => /chair/i.test(m.role)).length > 1) {
+      out.push(issue("warning", "committees", "committee-multiple-chairs",
+        `${label} has more than one chairperson recorded.`,
+        "Mark exactly one member as Chairperson.", href));
+    }
     if (members.length === 0) {
       out.push(issue("warning", "committees", "committee-empty",
         `${label} has no members recorded.`, `Add ${label} members.`, href));
@@ -1478,6 +1950,29 @@ export function validateFinance(
       "Enter grants, income and expenditure for Flash II.", href));
     return out;
   }
+  const financeFields: [string, number | undefined][] = [
+    ["opening balance", finance.openingBalance],
+    ...Object.entries(finance.grants ?? {}).map(([k, v]) => [`grants.${k}`, v] as [string, number | undefined]),
+    ...Object.entries(finance.income ?? {}).map(([k, v]) => [`income.${k}`, v] as [string, number | undefined]),
+    ...Object.entries(finance.expenditure ?? {}).map(([k, v]) => [`expenditure.${k}`, v] as [string, number | undefined]),
+  ];
+  for (const [label, value] of financeFields) {
+    if (value !== undefined && (!Number.isFinite(value) || value < 0)) {
+      out.push(issue("error", "finance", "finance-negative",
+        `Finance field "${label}" is negative or invalid (NPR ${value}).`,
+        "Grants, income, expenditure and opening balance cannot be negative; record refunds/adjustments as expenditure notes, not negative income.", href));
+    }
+  }
+  if (finance.auditDateBs && !isValidBsDate(finance.auditDateBs)) {
+    out.push(issue("error", "finance", "bs-date-invalid",
+      `Audit date "${finance.auditDateBs}" is not a real BS date.`,
+      "Use a valid BS date in YYYY-MM-DD form.", href));
+  }
+  if (finance.auditDone && !finance.auditDateBs) {
+    out.push(issue("warning", "finance", "finance-audit-date-missing",
+      "Audit is marked done but no audit date (BS) is recorded.",
+      "Record the audit date.", href));
+  }
   const summary = summarizeFinance(finance);
   if (summary.closingBalance < 0) {
     out.push(issue("warning", "finance", "finance-negative-balance",
@@ -1494,16 +1989,10 @@ export function validateFinance(
 
 /* ------------------------------------------------------- Flash I / Flash II */
 
-/**
- * Approximate current BS (Bikram Sambat) year: BS new year falls in
- * mid-April, so Jan-mid-Apr is AD+56 and the rest AD+57. Good enough for a
- * session selector default; the user can always pick another session.
- */
+/** Current BS (Bikram Sambat) year for an AD date (see adToBs table). */
 export function currentBsYear(date: Date = new Date()): number {
-  const y = date.getFullYear();
-  const afterNewYear = date.getMonth() > 3
-    || (date.getMonth() === 3 && date.getDate() >= 14);
-  return y + (afterNewYear ? 57 : 56);
+  const iso = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  return adToBs(iso)?.year ?? date.getFullYear() + 57;
 }
 
 export function sessionOptions(
@@ -1589,10 +2078,36 @@ export function checklistProgress(
   };
 }
 
+/**
+ * The "clear validation errors" and "export / portal entry" tasks cannot be
+ * ticked while validation errors are outstanding — otherwise the checklist
+ * can read 100% for a return that is not submittable. Other tasks may be
+ * ticked as progress.
+ */
+export function canCompleteChecklistTask(
+  taskId: string, issues: ValidationIssue[]
+): { ok: boolean; reason?: string } {
+  const errors = issues.filter((i) => i.severity === "error").length;
+  if (errors > 0 && /-(validate|export)$/.test(taskId)) {
+    return {
+      ok: false,
+      reason: `Fix ${errors} validation error(s) first — this task cannot be completed while errors are outstanding.`,
+    };
+  }
+  return { ok: true };
+}
+
 /* ------------------------------------------------------------ full report */
 
 export type IemisReport = {
   session: string;
+  currentSession: string;
+  /** True when the selected session is not the current one: student/staff
+   *  enrolment is a current snapshot (no historical roster is stored), so
+   *  those tables must not be exported under the selected session. */
+  currentDataOnly: boolean;
+  sessionNote: string | null;
+  examTerm?: string;
   enrolment: EnrolmentAggregate;
   attendance: AttendanceAggregate;
   achievement: AchievementRow[];
@@ -1603,33 +2118,76 @@ export type IemisReport = {
   completeness: SectionCompleteness[];
   issues: ValidationIssue[];
   overallPct: number;
+  /** Ready only at 100% completeness with no validation errors, current session. */
+  readyToSubmit: boolean;
 };
 
 export function computeIemisReport(ds: IemisDataset): IemisReport {
-  const enrolment = aggregateEnrolment(ds.students, ds.classes, { refDate: ds.refDate });
-  const attendance = aggregateAttendance(ds.attendance, ds.students, ds.classes);
+  const refDate = ds.refDate ?? new Date();
+  const currentSession = ds.currentSession ?? String(currentBsYear(refDate));
+  const currentDataOnly = ds.session !== currentSession;
+  const examTerm = ds.examTerm === undefined
+    ? defaultExamTerm(ds.marks.map((m) => m.exam_term))
+    : (ds.examTerm || undefined);
+  const enrolment = aggregateEnrolment(ds.students, ds.classes,
+    { refDate, session: ds.session });
+  const attendance = aggregateAttendance(ds.attendance, ds.students, ds.classes,
+    { session: ds.session });
   const achievement = aggregateAchievement(ds.marks, ds.students, ds.classes,
-    { examTerm: ds.examTerm });
-  const transitions = aggregateTransitions(ds.students, ds.classes);
-  const teachers = aggregateTeachers(ds.staff, { refDate: ds.refDate });
-  const completeness = sectionCompleteness(ds, enrolment, teachers, transitions);
+    { examTerm, session: ds.session, currentSession });
+  const transitions = aggregateTransitions(ds.students, ds.classes,
+    { session: ds.session });
+  // IEMIS teacher headcount is teaching staff only, never all staff.
+  const teachers = aggregateTeachers(ds.staff,
+    { refDate, teachersOnly: true, session: ds.session });
+  const completeness = sectionCompleteness(
+    ds, enrolment, teachers, transitions, attendance, achievement);
   const issues = [
     ...validateProfile(ds.profile),
+    ...validateLevels(ds.profile, enrolment),
     ...validateEnrolment(enrolment),
+    ...validateStudentRecords(ds.students, refDate),
     ...validateTeachers(teachers, ds.profile),
+    ...validateStaffRecords(ds.staff),
     ...validateInfrastructure(ds.infrastructure, enrolment.total),
     ...validateCommittees(ds.committees),
     ...validateTransitions(transitions),
     ...validateAttendance(attendance),
     ...validateFinance(ds.finance),
   ];
-  const filled = completeness.reduce((s, c) => s + c.filled, 0);
-  const total = completeness.reduce((s, c) => s + c.total, 0);
+  if (currentDataOnly) {
+    issues.push(issue("warning", "session", "current-data-only",
+      `Session ${ds.session} BS is not the current session (${currentSession} BS). Student/staff enrolment, year-end status and the school profile below are the CURRENT snapshot — no historical roster is stored — so they are excluded from ${ds.session} submission exports. Attendance, published marks, infrastructure, committees and finance are session-scoped.`,
+      "Select the current session for enrolment/teacher submission tables, or use the session-scoped tables for a past session.",
+      "/dashboard/iemis"));
+  }
+  const taggedElsewhere = activeStudents(ds.students).filter(
+    (st) => recordInSession(st.academic_year, ds.session) === false).length;
+  if (taggedElsewhere > 0) {
+    issues.push(issue("warning", "session", "records-other-session",
+      `${taggedElsewhere} active student(s) are tagged with a different academic year and are excluded from session ${ds.session} BS enrolment.`,
+      "Update their academic_year if they belong to this session.",
+      "/dashboard/iemis/students"));
+  }
+  if (achievement.length === 0 && ds.marks.length > 0) {
+    issues.push(issue("warning", "achievement", "achievement-unpublished",
+      `No published ${examTerm ? `"${examTerm}" ` : ""}marks count toward achievement for session ${ds.session} BS (unpublished, other-session, archived-student and duplicate marks are excluded).`,
+      "Publish the final-exam marks for this session before Flash II.",
+      "/dashboard/marks"));
+  }
+  const overallPct = overallCompleteness(completeness);
+  const errorCount = issues.filter((i) => i.severity === "error").length;
   return {
-    session: ds.session, enrolment, attendance, achievement, transitions,
+    session: ds.session, currentSession, currentDataOnly,
+    sessionNote: currentDataOnly
+      ? `Current-data-only: enrolment/teachers/profile are the ${currentSession} BS snapshot, not ${ds.session} BS, and are omitted from ${ds.session} submission exports.`
+      : null,
+    examTerm,
+    enrolment, attendance, achievement, transitions,
     efficiency: internalEfficiency(transitions), teachers,
     financeSummary: summarizeFinance(ds.finance), completeness, issues,
-    overallPct: total > 0 ? Math.round((filled / total) * 100) : 0,
+    overallPct,
+    readyToSubmit: !currentDataOnly && overallPct >= 100 && errorCount === 0,
   };
 }
 
@@ -1641,6 +2199,10 @@ export type ExportTable = {
   filename: string;
   headers: string[];
   rows: (string | number)[][];
+  /** Which Flash return the table belongs to; "working" = admin working
+   *  list (contains names), never part of a submission download. */
+  flash: FlashKind | "both" | "working";
+  submission: boolean;
 };
 
 /** CSV text with formula-injection-safe escaping (lib/security.ts). */
@@ -1651,27 +2213,59 @@ export function exportTableToCsv(table: ExportTable): string {
 const genderCells = (c: GenderCounts): number[] =>
   [c.female, c.male, c.other, c.unknown, c.total];
 const GENDER_HEADERS = ["Female", "Male", "Other", "Not recorded", "Total"];
+const yesNo = (v: boolean | undefined): string =>
+  v === undefined ? "" : v ? "Yes" : "No";
 
 /**
- * Submission-ready tables per section. These are for MANUAL entry into the
- * CEHRD portal (or attaching to local-level reporting) — there is no API
- * upload. Aggregate tables never contain student names; only the
- * missing-fields working list does, and it is admin-only.
+ * Submission-ready tables per section, tagged Flash I / Flash II / both.
+ * These are for MANUAL entry into the CEHRD portal (or attaching to
+ * local-level reporting) — there is no API upload. Aggregate tables contain
+ * no student names; the committees table DOES contain committee members'
+ * names/roles (the portal asks for them) and the head teacher's name is in
+ * the profile — treat those files as personal data. Only the working lists
+ * (missing fields, validation) name individual students/teachers.
+ *
+ * For a non-current session, current-snapshot tables (profile, enrolment,
+ * teachers, transitions) are omitted rather than mislabelled with that
+ * session; session-scoped tables (attendance, achievement, infrastructure,
+ * committees, finance) remain.
  */
 export function buildExportTables(
   ds: IemisDataset, report: IemisReport
 ): ExportTable[] {
   const s = ds.session;
   const t = (
-    id: string, title: string, headers: string[], rows: (string | number)[][]
+    id: string, title: string, flash: ExportTable["flash"],
+    headers: string[], rows: (string | number)[][]
   ): ExportTable => ({
-    id, title, headers, rows,
-    filename: `iemis-${s}-${id}.csv`,
+    id, title, headers, rows, flash,
+    submission: flash !== "working",
+    filename: flash === "flash1" || flash === "flash2"
+      ? `iemis-${s}-${flash}-${id}.csv`
+      : `iemis-${s}-${id}.csv`,
   });
   const p = ds.profile ?? {};
   const infra = ds.infrastructure ?? {};
-  const tables: ExportTable[] = [
-    t("school-profile", "School profile", ["Field", "Value"], [
+  const fin = ds.finance ?? {};
+  const e = report.enrolment;
+  const categoryTable = (
+    id: string, title: string, flash: ExportTable["flash"],
+    firstHeader: string, rows: CategoryRow[], totalCounts: GenderCounts
+  ) => t(id, title, flash, [firstHeader, ...GENDER_HEADERS], [
+    ...rows.map((r) => [r.label, ...genderCells(r.counts)]),
+    ["TOTAL", ...genderCells(totalCounts)],
+  ]);
+  // Every known category appears (zero rows included) so totals reconcile
+  // against the portal form instead of silently omitting empty categories.
+  const withAllCategories = <T extends string>(
+    rows: CategoryRow<T>[], order: readonly T[], labels: Record<T, string>
+  ): CategoryRow<T>[] => order.map((key) =>
+    rows.find((r) => r.key === key)
+    ?? { key, label: labels[key], counts: emptyGender() });
+  const teacherTotal = report.teachers.byGender;
+
+  const currentSnapshot: ExportTable[] = report.currentDataOnly ? [] : [
+    t("school-profile", "School profile", "both", ["Field", "Value"], [
       ["Session (BS)", s],
       ["IEMIS code", p.iemisCode ?? ""],
       ["School name", p.schoolName ?? ""],
@@ -1680,146 +2274,283 @@ export function buildExportTables(
       ["Levels offered", (p.levelsOffered ?? []).join(", ")],
       ["Established (BS)", p.establishedYearBs ?? ""],
       ["Registration number", p.registrationNumber ?? ""],
+      ["Registration date (BS)", p.registrationDateBs ?? ""],
       ["Province", p.province ?? ""],
       ["District", p.district ?? ""],
       ["Local level", p.localLevel ?? ""],
       ["Ward", p.ward ?? ""],
+      ["Tole / village", p.tole ?? ""],
       ["GPS latitude", p.gpsLat ?? ""],
       ["GPS longitude", p.gpsLng ?? ""],
       ["Phone", p.phone ?? ""],
       ["Email", p.email ?? ""],
+      ["Website", p.website ?? ""],
       ["Head teacher", p.headTeacherName ?? ""],
+      ["Head teacher phone", p.headTeacherPhone ?? ""],
       ["Medium of instruction", p.mediumOfInstruction ?? ""],
+      ["Shifts", p.shifts ?? ""],
+      ["Runs ECED", yesNo(p.eced?.hasEced)],
       ["ECED type", p.eced?.type ?? ""],
       ["ECED facilitators", p.eced?.facilitators ?? ""],
+      ["ECED facilitators (trained)", p.eced?.facilitatorTrained ?? ""],
+      ["ECED rooms", p.eced?.rooms ?? ""],
+      ["SMC formed date (BS)", p.management?.smcFormedDateBs ?? ""],
+      ["PTA formed date (BS)", p.management?.ptaFormedDateBs ?? ""],
+      ["Social audit done", yesNo(p.management?.socialAuditDone)],
+      ["Social audit date (BS)", p.management?.socialAuditDateBs ?? ""],
+      ["School Improvement Plan prepared", yesNo(p.management?.schoolImprovementPlan)],
     ]),
-    t("enrolment-by-grade", "Enrolment by grade and gender",
+    t("enrolment-by-grade", "Enrolment by grade and gender", "flash1",
       ["Grade", ...GENDER_HEADERS, "New admissions"],
       [
-        ...report.enrolment.byGrade.map((r) =>
-          [r.label, ...genderCells(r.counts), r.newAdmissions]),
-        ["TOTAL", ...genderCells(report.enrolment.byGender),
-          report.enrolment.newAdmissions],
+        ...IEMIS_LEVELS.map((level) => {
+          const row = e.byGrade.find((r) => r.level === level);
+          return [levelLabel(level),
+            ...genderCells(row?.counts ?? emptyGender()),
+            row?.newAdmissions ?? 0];
+        }),
+        ...(e.unmapped.length
+          ? [["Unmapped class (fix before submission)",
+              ...genderCells(e.unmappedCounts), 0]]
+          : []),
+        ["TOTAL", ...genderCells(e.byGender), e.newAdmissions],
       ]),
-    t("enrolment-by-section", "Enrolment by grade, section and gender",
+    t("enrolment-by-section", "Enrolment by grade, section and gender", "flash1",
       ["Grade", "Section", ...GENDER_HEADERS],
-      report.enrolment.byGrade.flatMap((r) =>
-        r.sections.map((sec) => [r.label, sec.section, ...genderCells(sec.counts)]))),
-    t("enrolment-by-ethnicity", "Enrolment by caste/ethnicity and gender",
-      ["Caste/ethnicity", ...GENDER_HEADERS],
-      report.enrolment.byEthnicity.map((r) => [r.label, ...genderCells(r.counts)])),
-    t("enrolment-by-disability", "Enrolment by disability and gender",
-      ["Disability", ...GENDER_HEADERS],
-      report.enrolment.byDisability.map((r) => [r.label, ...genderCells(r.counts)])),
-    t("enrolment-by-scholarship", "Enrolment by scholarship and gender",
-      ["Scholarship", ...GENDER_HEADERS],
-      report.enrolment.byScholarship.map((r) => [r.label, ...genderCells(r.counts)])),
-    t("enrolment-by-mother-tongue", "Enrolment by mother tongue and gender",
-      ["Mother tongue", ...GENDER_HEADERS],
-      report.enrolment.byMotherTongue.map((r) => [r.label, ...genderCells(r.counts)])),
-    t("enrolment-by-age", "Enrolment by age band and gender",
-      ["Age band", ...GENDER_HEADERS],
-      report.enrolment.byAgeBand.map((r) => [r.label, ...genderCells(r.counts)])),
-    t("attendance-monthly", "Attendance by month and grade",
-      ["Month", "Grade", "School days", "Records", "Present (incl. late)",
-        "Absent", "Late", "Attendance %", "Avg days present / student"],
-      report.attendance.monthly.map((r) => [
-        r.period, r.label, r.schoolDays, r.records, r.present, r.absent,
-        r.late, r.attendancePct ?? "", r.avgDaysPresentPerStudent ?? "",
-      ])),
-    t("attendance-annual", "Annual attendance by grade",
-      ["Grade", "School days", "Records", "Present (incl. late)", "Absent",
-        "Late", "Attendance %", "Avg days present / student"],
-      report.attendance.annual.map((r) => [
-        r.label, r.schoolDays, r.records, r.present, r.absent, r.late,
-        r.attendancePct ?? "", r.avgDaysPresentPerStudent ?? "",
-      ])),
-    t("achievement", "Final exam achievement by grade",
-      ["Grade", "Students assessed", "Average %", "Passed", "Pass %",
-        ...ACHIEVEMENT_BANDS],
-      report.achievement.map((r) => [
-        r.label, r.studentsAssessed, r.avgPct ?? "", r.passCount,
-        r.passPct ?? "", ...ACHIEVEMENT_BANDS.map((b) => r.bands[b] ?? 0),
-      ])),
-    t("status-transitions", "Year-end status transitions by grade",
+      [
+        ...e.byGrade.flatMap((r) =>
+          r.sections.map((sec) => [r.label, sec.section, ...genderCells(sec.counts)])),
+        ...(e.unmapped.length
+          ? [["Unmapped class (fix before submission)", "—",
+              ...genderCells(e.unmappedCounts)]]
+          : []),
+        ["TOTAL", "", ...genderCells(e.byGender)],
+      ]),
+    categoryTable("enrolment-by-ethnicity",
+      "Enrolment by caste/ethnicity and gender", "flash1", "Caste/ethnicity",
+      withAllCategories(e.byEthnicity, ETHNICITIES, ETHNICITY_LABELS), e.byGender),
+    categoryTable("enrolment-by-disability",
+      "Enrolment by disability and gender", "flash1", "Disability",
+      withAllCategories(e.byDisability, DISABILITIES, DISABILITY_LABELS), e.byGender),
+    categoryTable("enrolment-by-scholarship",
+      "Enrolment by scholarship and gender", "flash1", "Scholarship",
+      withAllCategories(e.byScholarship, SCHOLARSHIPS, SCHOLARSHIP_LABELS), e.byGender),
+    categoryTable("enrolment-by-mother-tongue",
+      "Enrolment by mother tongue and gender", "flash1", "Mother tongue",
+      e.byMotherTongue, e.byGender),
+    categoryTable("enrolment-by-age",
+      "Enrolment by age band and gender", "flash1", "Age band",
+      e.byAgeBand, e.byGender),
+    t("status-transitions", "Year-end status transitions by grade", "flash2",
       ["Grade", "Enrolment",
         ...TRANSITION_STATUSES.map((k) => TRANSITION_LABELS[k]),
         "Recorded", "Balance (must be 0)"],
-      report.transitions.map((r) => [
-        r.label, r.enrolment,
-        ...TRANSITION_STATUSES.map((k) => r.counts[k]),
-        r.recorded, r.balance,
-      ])),
-    t("teachers-by-qualification", "Teachers by qualification and gender",
-      ["Qualification", ...GENDER_HEADERS],
-      report.teachers.byQualification.map((r) => [r.label, ...genderCells(r.counts)])),
-    t("teachers-by-employment", "Teachers by employment type and gender",
-      ["Employment type", ...GENDER_HEADERS],
-      report.teachers.byEmployment.map((r) => [r.label, ...genderCells(r.counts)])),
-    t("teachers-by-training", "Teachers by training and gender",
-      ["Training", ...GENDER_HEADERS],
-      report.teachers.byTraining.map((r) => [r.label, ...genderCells(r.counts)])),
-    t("teachers-by-experience", "Teachers by experience and gender",
-      ["Experience", ...GENDER_HEADERS],
-      report.teachers.byExperienceBand.map((r) => [r.label, ...genderCells(r.counts)])),
-    t("teacher-positions", "Approved vs filled teacher positions",
+      [
+        ...report.transitions.map((r) => [
+          r.label, r.enrolment,
+          ...TRANSITION_STATUSES.map((k) => r.counts[k]),
+          r.recorded, r.balance,
+        ]),
+        ...(e.unmapped.length
+          ? [["Unmapped class (fix before submission)", e.unmapped.length,
+              ...TRANSITION_STATUSES.map(() => 0), 0, e.unmapped.length]]
+          : []),
+        ["TOTAL",
+          report.transitions.reduce((sum, r) => sum + r.enrolment, 0) + e.unmapped.length,
+          ...TRANSITION_STATUSES.map((k) =>
+            report.transitions.reduce((sum, r) => sum + r.counts[k], 0)),
+          report.transitions.reduce((sum, r) => sum + r.recorded, 0),
+          report.transitions.reduce((sum, r) => sum + r.balance, 0) + e.unmapped.length],
+      ]),
+    categoryTable("teachers-by-qualification",
+      "Teachers by qualification and gender", "flash1", "Qualification",
+      withAllCategories(report.teachers.byQualification, QUALIFICATIONS,
+        QUALIFICATION_LABELS), teacherTotal),
+    categoryTable("teachers-by-employment",
+      "Teachers by employment type and gender", "flash1", "Employment type",
+      withAllCategories(report.teachers.byEmployment, EMPLOYMENT_TYPES,
+        EMPLOYMENT_LABELS), teacherTotal),
+    categoryTable("teachers-by-training",
+      "Teachers by training and gender", "flash1", "Training",
+      withAllCategories(report.teachers.byTraining, TRAINING_STATES,
+        { trained: "Trained", partial: "Partially trained",
+          untrained: "Untrained", unknown: "Not recorded" }), teacherTotal),
+    categoryTable("teachers-by-experience",
+      "Teachers by experience and gender", "flash1", "Experience",
+      report.teachers.byExperienceBand, teacherTotal),
+    categoryTable("teachers-by-level",
+      "Teachers by teaching level and gender", "flash1", "Teaching level",
+      report.teachers.byTeachingLevel, teacherTotal),
+    categoryTable("teachers-by-subject",
+      "Teachers by subject and gender", "flash1", "Subject",
+      report.teachers.bySubject, teacherTotal),
+    categoryTable("teachers-by-ethnicity",
+      "Teachers by caste/ethnicity and gender", "flash1", "Caste/ethnicity",
+      withAllCategories(report.teachers.byEthnicity, ETHNICITIES,
+        ETHNICITY_LABELS), teacherTotal),
+    t("teacher-positions", "Approved vs filled teacher positions", "flash1",
       ["Level band", "Approved", "Filled", "Vacant"],
-      (p.teacherPositions ?? []).map((pos) =>
-        [pos.band, pos.approved, pos.filled, pos.approved - pos.filled])),
-    t("infrastructure", "Infrastructure inventory", ["Item", "Value"], [
+      [
+        ...(p.teacherPositions ?? []).map((pos) =>
+          [pos.band, pos.approved, pos.filled, pos.approved - pos.filled]),
+        ["TOTAL",
+          (p.teacherPositions ?? []).reduce((sum, x) => sum + x.approved, 0),
+          (p.teacherPositions ?? []).reduce((sum, x) => sum + x.filled, 0),
+          (p.teacherPositions ?? []).reduce((sum, x) => sum + x.approved - x.filled, 0)],
+      ]),
+  ];
+
+  const sessionScoped: ExportTable[] = [
+    t("attendance-monthly", "Attendance by BS month and grade", "flash2",
+      ["BS month", "Grade", "School days", "Records", "Present (incl. late)",
+        "Absent", "Late", "Attendance %", "Avg days present / student"],
+      report.attendance.monthly.flatMap((r) => {
+        const rows: (string | number)[][] = [[
+          r.periodLabel, r.label, r.schoolDays, r.records, r.present, r.absent,
+          r.late, r.attendancePct ?? "", r.avgDaysPresentPerStudent ?? "",
+        ]];
+        if (r.level === "ALL") {
+          // Students in unmapped classes count in ALL but in no grade row;
+          // show the difference explicitly so grade rows reconcile to ALL.
+          const graded = report.attendance.monthly.filter(
+            (x) => x.period === r.period && x.level !== "ALL");
+          const unmappedRecords = r.records
+            - graded.reduce((sum, x) => sum + x.records, 0);
+          if (unmappedRecords > 0) {
+            rows.push([r.periodLabel,
+              "Unmapped class (fix before submission)", "",
+              unmappedRecords,
+              r.present - graded.reduce((sum, x) => sum + x.present, 0),
+              r.absent - graded.reduce((sum, x) => sum + x.absent, 0),
+              r.late - graded.reduce((sum, x) => sum + x.late, 0), "", ""]);
+          }
+        }
+        return rows;
+      })),
+    t("attendance-annual", "Annual attendance by grade", "flash2",
+      ["Grade", "School days", "Records", "Present (incl. late)", "Absent",
+        "Late", "Attendance %", "Avg days present / student"],
+      report.attendance.annual.flatMap((r) => {
+        const rows: (string | number)[][] = [[
+          r.label, r.schoolDays, r.records, r.present, r.absent, r.late,
+          r.attendancePct ?? "", r.avgDaysPresentPerStudent ?? "",
+        ]];
+        if (r.level === "ALL") {
+          const graded = report.attendance.annual.filter((x) => x.level !== "ALL");
+          const unmappedRecords = r.records
+            - graded.reduce((sum, x) => sum + x.records, 0);
+          if (unmappedRecords > 0) {
+            rows.push(["Unmapped class (fix before submission)", "",
+              unmappedRecords,
+              r.present - graded.reduce((sum, x) => sum + x.present, 0),
+              r.absent - graded.reduce((sum, x) => sum + x.absent, 0),
+              r.late - graded.reduce((sum, x) => sum + x.late, 0), "", ""]);
+          }
+        }
+        return rows;
+      })),
+    t("achievement", "Final exam achievement by grade (published marks, incl. practical)",
+      "flash2",
+      ["Grade", "Exam term", "Students assessed", "Average %", "Passed", "Pass %",
+        ...ACHIEVEMENT_BANDS],
+      report.achievement.map((r) => [
+        r.label, report.examTerm ?? "All terms", r.studentsAssessed,
+        r.avgPct ?? "", r.passCount, r.passPct ?? "",
+        ...ACHIEVEMENT_BANDS.map((b) => r.bands[b] ?? 0),
+      ])),
+    t("infrastructure", "Infrastructure inventory", "both", ["Item", "Value"], [
+      ["Session (BS)", s],
       ["Land area (sq m)", infra.landAreaSqm ?? ""],
       ["Buildings", infra.buildings ?? ""],
       ["Classrooms (total)", infra.classroomsTotal ?? ""],
       ["Classrooms (usable)", infra.classroomsUsable ?? ""],
       ["ECED rooms", infra.classroomsEcEd ?? ""],
+      ["Office rooms", infra.roomsOffice ?? ""],
+      ["Store rooms", infra.roomsStore ?? ""],
       ["Toilets - girls", infra.toiletsGirls ?? ""],
       ["Toilets - boys", infra.toiletsBoys ?? ""],
       ["Toilets - teachers", infra.toiletsTeachers ?? ""],
       ["Toilets - accessible", infra.toiletsAccessible ?? ""],
       ["Water source", infra.waterSource ?? ""],
-      ["Safe drinking water", infra.drinkingWaterSafe === undefined ? "" : infra.drinkingWaterSafe ? "Yes" : "No"],
-      ["Handwashing facility", infra.handwashingFacility === undefined ? "" : infra.handwashingFacility ? "Yes" : "No"],
-      ["Library", infra.library === undefined ? "" : infra.library ? "Yes" : "No"],
+      ["Safe drinking water", yesNo(infra.drinkingWaterSafe)],
+      ["Handwashing facility", yesNo(infra.handwashingFacility)],
+      ["Library", yesNo(infra.library)],
       ["Library books", infra.libraryBooks ?? ""],
-      ["Science lab", infra.scienceLab === undefined ? "" : infra.scienceLab ? "Yes" : "No"],
-      ["Computer lab", infra.computerLab === undefined ? "" : infra.computerLab ? "Yes" : "No"],
+      ["Science lab", yesNo(infra.scienceLab)],
+      ["Computer lab", yesNo(infra.computerLab)],
       ["Computers (total)", infra.computersTotal ?? ""],
       ["Computers (working)", infra.computersWorking ?? ""],
-      ["Internet", infra.internet === undefined ? "" : infra.internet ? "Yes" : "No"],
-      ["Electricity", infra.electricity === undefined ? "" : infra.electricity ? "Yes" : "No"],
-      ["Playground", infra.playground === undefined ? "" : infra.playground ? "Yes" : "No"],
+      ["Internet", yesNo(infra.internet)],
+      ["Electricity", yesNo(infra.electricity)],
+      ["Playground", yesNo(infra.playground)],
+      ["Playground area (sq m)", infra.playgroundAreaSqm ?? ""],
       ["Boundary wall", infra.boundaryWall ?? ""],
-      ["Ramp / accessible entry", infra.rampAccessible === undefined ? "" : infra.rampAccessible ? "Yes" : "No"],
+      ["Furniture adequate", yesNo(infra.furnitureAdequate)],
+      ["Ramp / accessible entry", yesNo(infra.rampAccessible)],
       ["Building damage", infra.buildingDamage ?? ""],
-      ["EiE / disaster plan", infra.eiePlan === undefined ? "" : infra.eiePlan ? "Yes" : "No"],
+      ["EiE / disaster plan", yesNo(infra.eiePlan)],
+      ["First-aid kit", yesNo(infra.firstAidKit)],
+      ["Fire extinguisher", yesNo(infra.fireExtinguisher)],
     ]),
-    t("committees", "SMC / PTA members",
-      ["Committee", "Name", "Role", "Gender", "Caste/ethnicity"],
+    // Personal data: committee member names are required by the portal.
+    t("committees", "SMC / PTA members (contains member names)", "flash1",
+      ["Committee", "Name", "Role", "Gender", "Caste/ethnicity",
+        "Committee formed (BS)"],
       [
         ...(ds.committees?.smc ?? []).map((m) =>
-          ["SMC", m.name, m.role, m.gender ?? "", m.ethnicity ?? ""]),
+          ["SMC", m.name, m.role, m.gender ?? "", m.ethnicity ?? "",
+            ds.committees?.smcFormedDateBs ?? ""]),
         ...(ds.committees?.pta ?? []).map((m) =>
-          ["PTA", m.name, m.role, m.gender ?? "", m.ethnicity ?? ""]),
+          ["PTA", m.name, m.role, m.gender ?? "", m.ethnicity ?? "",
+            ds.committees?.ptaFormedDateBs ?? ""]),
       ]),
-    t("finance", "Finance and grants summary (NPR)", ["Item", "Amount (NPR)"], [
-      ["Opening balance", report.financeSummary.openingBalance],
-      ["Government grants (total)", report.financeSummary.grantsTotal],
-      ["Other income (total)", report.financeSummary.incomeTotal],
-      ["Expenditure (total)", report.financeSummary.expenditureTotal],
-      ["Closing balance", report.financeSummary.closingBalance],
-      ["Audit done", ds.finance?.auditDone ? "Yes" : "No"],
-    ]),
-    t("validation-issues", "Validation issues to fix before submission",
-      ["Severity", "Section", "Message", "How to fix"],
+    t("finance", "Finance and grants breakdown (NPR)", "flash2",
+      ["Item", "Amount (NPR)"], [
+        ["Opening balance", fin.openingBalance ?? ""],
+        ["Grant — teacher salary", fin.grants?.teacherSalary ?? ""],
+        ["Grant — per-capita funding (PCF)", fin.grants?.perCapitaFunding ?? ""],
+        ["Grant — scholarship", fin.grants?.scholarship ?? ""],
+        ["Grant — textbooks", fin.grants?.textbook ?? ""],
+        ["Grant — infrastructure", fin.grants?.infrastructure ?? ""],
+        ["Grant — other", fin.grants?.other ?? ""],
+        ["Government grants (total)", report.financeSummary.grantsTotal],
+        ["Income — fees collected", fin.income?.fees ?? ""],
+        ["Income — local level", fin.income?.localLevel ?? ""],
+        ["Income — donations", fin.income?.donations ?? ""],
+        ["Income — other", fin.income?.other ?? ""],
+        ["Other income (total)", report.financeSummary.incomeTotal],
+        ["Expenditure — teacher salary", fin.expenditure?.teacherSalary ?? ""],
+        ["Expenditure — operations", fin.expenditure?.operations ?? ""],
+        ["Expenditure — learning materials", fin.expenditure?.learningMaterials ?? ""],
+        ["Expenditure — infrastructure", fin.expenditure?.infrastructure ?? ""],
+        ["Expenditure — other", fin.expenditure?.other ?? ""],
+        ["Expenditure (total)", report.financeSummary.expenditureTotal],
+        ["Closing balance", report.financeSummary.closingBalance],
+        ["Audit done", yesNo(fin.auditDone)],
+        ["Audit date (BS)", fin.auditDateBs ?? ""],
+      ]),
+  ];
+
+  const working: ExportTable[] = [
+    t("validation-issues", "Validation issues to fix before submission (working list)",
+      "working", ["Severity", "Section", "Message", "How to fix"],
       report.issues.map((i) => [i.severity, i.section, i.message, i.hint])),
-    t("missing-fields", "Missing IEMIS fields (admin working list)",
-      ["Record", "Field", "How to fix"],
+    t("missing-fields", "Missing IEMIS fields (admin working list — contains names)",
+      "working", ["Record", "Field", "How to fix"],
       [
         ...report.enrolment.missing.map((m) => [m.name, m.field, m.hint]),
         ...report.teachers.missing.map((m) => [m.name, m.field, m.hint]),
       ]),
   ];
-  return tables;
+
+  return [...currentSnapshot, ...sessionScoped, ...working];
+}
+
+/** Tables for one Flash return ("both" tables belong to each). */
+export function exportTablesForFlash(
+  tables: ExportTable[], flash: FlashKind
+): ExportTable[] {
+  return tables.filter((x) => x.submission && (x.flash === flash || x.flash === "both"));
 }
 
 export type PrintableSummary = {
@@ -1860,7 +2591,7 @@ export function printableSummary(
       {
         heading: "Teachers",
         rows: [
-          ["Total teachers/staff counted", n(report.teachers.total)],
+          ["Total teachers counted (teaching staff only)", n(report.teachers.total)],
           ["Female / Male / Other / Not recorded",
             `${report.teachers.byGender.female} / ${report.teachers.byGender.male} / ${report.teachers.byGender.other} / ${report.teachers.byGender.unknown}`],
         ],
@@ -1884,7 +2615,14 @@ export function printableSummary(
       },
       {
         heading: "Completeness by section",
-        rows: report.completeness.map((c) => [c.label, `${c.pct}% (${c.filled}/${c.total})`]),
+        rows: [
+          ["Ready to submit", report.readyToSubmit ? "Yes" : "No"],
+          ...(report.sessionNote
+            ? [["Session scope", report.sessionNote] as [string, string]]
+            : []),
+          ...report.completeness.map((c) =>
+            [c.label, `${c.pct}% (${c.filled}/${c.total})`] as [string, string]),
+        ],
       },
     ],
   };
@@ -1935,9 +2673,15 @@ export function parseCsv(text: string): string[][] {
 export type ImportKind = "students" | "staff";
 export type ImportRowUpdate = {
   line: number;
-  /** admission_number / roll_number / id for students; email / id for staff. */
+  /** Value of the key column (see keyField). */
   key: string;
-  fields: Record<string, string | number | boolean>;
+  /** Which column the key came from: admission_number / roll_number / id / email. */
+  keyField: string;
+  /** Optional class disambiguator for roll_number keys. */
+  className?: string;
+  section?: string;
+  /** Field values to set; null means explicitly clear the field. */
+  fields: Record<string, string | number | boolean | null>;
 };
 export type ImportResult = {
   updates: ImportRowUpdate[];
@@ -1945,7 +2689,14 @@ export type ImportResult = {
   warnings: { line: number; message: string }[];
 };
 
-/** Import is strict: unrecognised category text errors instead of becoming "other". */
+/** Token that explicitly clears a field on import (blank = leave unchanged). */
+export const IMPORT_CLEAR_TOKEN = "-";
+
+/**
+ * Import is strict: unrecognised category text errors instead of becoming
+ * "other". Aliases that normalise to a real category are accepted; substring
+ * traps are not ("not trained" is untrained, "Basic" is not a bachelor's).
+ */
 function strictCategory<T extends string>(
   normalize: (v: unknown) => T, v: string, allowOther = false
 ): T | null {
@@ -1954,6 +2705,8 @@ function strictCategory<T extends string>(
   if (!allowOther && n === "other" && v.trim().toLowerCase() !== "other") return null;
   return n;
 }
+
+const TEACHING_LEVELS = ["ECED", "1-5", "6-8", "9-10", "11-12"] as const;
 
 const STUDENT_IMPORT_COLUMNS: Record<string, (v: string) => string | boolean | null> = {
   gender: (v) => strictCategory(normalizeGender, v, true),
@@ -1964,7 +2717,11 @@ const STUDENT_IMPORT_COLUMNS: Record<string, (v: string) => string | boolean | n
   iemis_status: (v) => normalizeTransition(v),
   iemis_new_admission: (v) =>
     /^(true|yes|1)$/i.test(v) ? true : /^(false|no|0)$/i.test(v) ? false : null,
-  dob: (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null),
+  dob: (v) => {
+    if (!isValidAdDate(v)) return null;
+    const age = ageAt(v, new Date());
+    return age === null ? null : v; // real date, plausible student age
+  },
 };
 const STAFF_IMPORT_COLUMNS: Record<string, (v: string) => string | number | null> = {
   iemis_gender: (v) => strictCategory(normalizeGender, v, true),
@@ -1972,26 +2729,34 @@ const STAFF_IMPORT_COLUMNS: Record<string, (v: string) => string | number | null
   iemis_qualification: (v) => strictCategory(normalizeQualification, v),
   iemis_training: (v) => strictCategory(normalizeTraining, v),
   iemis_ethnicity: (v) => strictCategory(normalizeEthnicity, v),
-  iemis_teaching_level: (v) => v.trim() || null,
+  iemis_teaching_level: (v) => {
+    const hit = TEACHING_LEVELS.find(
+      (l) => l.toLowerCase() === v.trim().toLowerCase());
+    return hit ?? null;
+  },
   iemis_subject: (v) => v.trim() || null,
   iemis_experience_years: (v) => {
     const n = Number(v);
-    return Number.isFinite(n) && n >= 0 && n <= 60 ? n : null;
+    return Number.isInteger(n) && n >= 0 && n <= 60 ? n : null;
   },
 };
 
 /**
  * Parse + validate a bulk CSV of IEMIS-only fields. Returns preview updates
  * and per-line errors; NOTHING is written here — the UI shows the preview
- * and only applies on explicit admin confirmation.
+ * (including match/ambiguity checks via resolveImportMatches) and only
+ * applies on explicit admin confirmation.
  *
- * Students CSV header: admission_number (or roll_number / id) + any of
+ * Students CSV header: admission_number (preferred unique key), or
+ *   roll_number + class_name (+ optional section), or id; plus any of
  *   gender, dob, iemis_ethnicity, iemis_disability, iemis_scholarship,
  *   iemis_mother_tongue, iemis_status, iemis_new_admission
  * Staff CSV header: email (or id) + any of
  *   iemis_gender, iemis_employment_type, iemis_qualification,
  *   iemis_training, iemis_ethnicity, iemis_teaching_level, iemis_subject,
  *   iemis_experience_years
+ * Blank cells leave values unchanged; "-" explicitly clears a field.
+ * Duplicate headers and duplicate keys are errors.
  */
 export function parseIemisImportCsv(text: string, kind: ImportKind): ImportResult {
   const result: ImportResult = { updates: [], errors: [], warnings: [] };
@@ -2001,21 +2766,39 @@ export function parseIemisImportCsv(text: string, kind: ImportKind): ImportResul
     return result;
   }
   const headers = rows[0].map((h) => h.trim().toLowerCase());
+  const seenHeaders = new Set<string>();
+  for (const h of headers) {
+    if (!h) continue;
+    if (seenHeaders.has(h)) {
+      result.errors.push({ line: 1, message: `Duplicate column header "${h}".` });
+    }
+    seenHeaders.add(h);
+  }
+  if (result.errors.length) return result;
   const keyColumns = kind === "students"
     ? ["admission_number", "roll_number", "id"]
     : ["email", "id"];
-  const keyIdx = keyColumns.map((k) => headers.indexOf(k)).find((i) => i >= 0) ?? -1;
-  if (keyIdx < 0) {
+  const keyField = keyColumns.find((k) => headers.includes(k));
+  if (!keyField) {
     result.errors.push({
       line: 1,
       message: `Missing key column: expected one of ${keyColumns.join(", ")}.`,
     });
     return result;
   }
+  const keyIdx = headers.indexOf(keyField);
+  const classIdx = headers.indexOf("class_name");
+  const sectionIdx = headers.indexOf("section");
+  if (kind === "students" && keyField === "roll_number" && classIdx < 0) {
+    result.warnings.push({
+      line: 1,
+      message: "Matching by roll_number without a class_name column: roll numbers repeat across classes, so ambiguous rows will be rejected in the preview. Prefer admission_number, or add class_name (and section).",
+    });
+  }
   const allowed = kind === "students" ? STUDENT_IMPORT_COLUMNS : STAFF_IMPORT_COLUMNS;
   const fieldIdx: { idx: number; field: string }[] = [];
   headers.forEach((h, idx) => {
-    if (idx === keyIdx) return;
+    if (idx === keyIdx || idx === classIdx || idx === sectionIdx) return;
     if (h in allowed) fieldIdx.push({ idx, field: h });
     else if (h) {
       result.warnings.push({ line: 1, message: `Ignoring unknown column "${h}".` });
@@ -2034,19 +2817,31 @@ export function parseIemisImportCsv(text: string, kind: ImportKind): ImportResul
     const cells = rows[r];
     const key = (cells[keyIdx] ?? "").trim();
     if (!key) {
-      result.errors.push({ line, message: `Missing ${headers[keyIdx]} value.` });
+      result.errors.push({ line, message: `Missing ${keyField} value.` });
       continue;
     }
-    if (seenKeys.has(key.toLowerCase())) {
+    if (kind === "staff" && keyField === "email" && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(key)) {
+      result.errors.push({ line, message: `Invalid email key "${key}".` });
+      continue;
+    }
+    const className = classIdx >= 0 ? (cells[classIdx] ?? "").trim() || undefined : undefined;
+    const section = sectionIdx >= 0 ? (cells[sectionIdx] ?? "").trim() || undefined : undefined;
+    const dedupeKey = [keyField, key.toLowerCase(),
+      (className ?? "").toLowerCase(), (section ?? "").toLowerCase()].join("|");
+    if (seenKeys.has(dedupeKey)) {
       result.errors.push({ line, message: `Duplicate key "${key}" — each record may appear once.` });
       continue;
     }
-    seenKeys.add(key.toLowerCase());
-    const fields: Record<string, string | number | boolean> = {};
+    seenKeys.add(dedupeKey);
+    const fields: Record<string, string | number | boolean | null> = {};
     let rowOk = true;
     for (const { idx, field } of fieldIdx) {
       const raw = (cells[idx] ?? "").trim();
       if (!raw) continue; // blank = leave unchanged
+      if (raw === IMPORT_CLEAR_TOKEN) {
+        fields[field] = null; // explicit clear
+        continue;
+      }
       const parsed = allowed[field](raw);
       if (parsed === null) {
         result.errors.push({
@@ -2062,9 +2857,68 @@ export function parseIemisImportCsv(text: string, kind: ImportKind): ImportResul
       result.warnings.push({ line, message: `Row for ${key} has no values; skipped.` });
       continue;
     }
-    result.updates.push({ line, key, fields });
+    result.updates.push({ line, key, keyField, className, section, fields });
   }
   return result;
+}
+
+export type ImportMatch = {
+  update: ImportRowUpdate;
+  /** Matched record id, or null when unmatched/ambiguous. */
+  id: string | null;
+  error: string | null;
+};
+
+/**
+ * Resolve preview updates against actual records. A key must match exactly
+ * one record: roll numbers are scoped by class_name/section when given,
+ * duplicate admission numbers/emails in the data are ambiguous, and
+ * ambiguous or unmatched rows are errors — never first-match wins.
+ */
+export function resolveImportMatches(
+  updates: ImportRowUpdate[],
+  kind: ImportKind,
+  students: IemisStudentInput[],
+  staff: IemisStaffInput[],
+  classes: IemisClassInput[] = []
+): ImportMatch[] {
+  const classById = new Map(classes.map((c) => [c.id, c]));
+  return updates.map((update) => {
+    const k = update.key.trim().toLowerCase();
+    let hits: { id: string }[] = [];
+    if (kind === "students") {
+      hits = students.filter((st) => {
+        if (update.keyField === "id") return st.id.toLowerCase() === k;
+        if (update.keyField === "admission_number") {
+          return (st.admission_number ?? "").trim().toLowerCase() === k;
+        }
+        // roll_number, optionally scoped by class/section
+        if ((st.roll_number ?? "").trim().toLowerCase() !== k) return false;
+        const cls = classById.get(st.class_id);
+        if (update.className) {
+          const name = (cls?.name ?? st.className ?? "").trim().toLowerCase();
+          if (name !== update.className.trim().toLowerCase()) return false;
+        }
+        if (update.section) {
+          const sec = (cls?.section ?? "").trim().toLowerCase();
+          if (sec !== update.section.trim().toLowerCase()) return false;
+        }
+        return true;
+      });
+    } else {
+      hits = staff.filter((x) => update.keyField === "id"
+        ? x.id.toLowerCase() === k
+        : (x.email ?? "").trim().toLowerCase() === k);
+    }
+    if (hits.length === 1) return { update, id: hits[0].id, error: null };
+    if (hits.length === 0) {
+      return { update, id: null, error: `No ${kind === "students" ? "student" : "staff"} record matches ${update.keyField} "${update.key}"${update.className ? ` in class "${update.className}"` : ""}.` };
+    }
+    return {
+      update, id: null,
+      error: `${update.keyField} "${update.key}" matches ${hits.length} records — ambiguous, row rejected. Use a unique key (admission_number / id${kind === "students" ? ", or roll_number + class_name + section" : " / unique email"}).`,
+    };
+  });
 }
 
 /** Template CSV text for the bulk import (downloaded from the UI). */
@@ -2074,4 +2928,41 @@ export function importTemplateCsv(kind: ImportKind): string {
       + "ADM-001,female,2015-04-12,janajati,none,girls,Tamang,,false\r\n"
     : "email,iemis_gender,iemis_employment_type,iemis_qualification,iemis_training,iemis_ethnicity,iemis_teaching_level,iemis_subject,iemis_experience_years\r\n"
       + "teacher@example.com,female,permanent,bachelor,trained,brahmin_chhetri,6-8,Mathematics,8\r\n";
+}
+
+/**
+ * Prepare a Firestore merge-write payload in which cleared fields actually
+ * clear: undefined/null map values become the delete sentinel (Firestore
+ * deleteField in the UI layer) instead of being stripped, which previously
+ * left the old value in place. Inside arrays, undefined/null entries are
+ * stripped (delete sentinels are not allowed inside arrays; the whole array
+ * is replaced on merge anyway).
+ */
+export function withClearedFields<T>(value: T, deleteSentinel: unknown): T {
+  if (Array.isArray(value)) {
+    return value.map((v) => {
+      if (v && typeof v === "object" && !Array.isArray(v)) {
+        const out: Record<string, unknown> = {};
+        for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+          if (val !== undefined && val !== null) {
+            out[k] = withClearedFields(val, deleteSentinel);
+          }
+        }
+        return out;
+      }
+      return withClearedFields(v, deleteSentinel);
+    }) as T;
+  }
+  if (value && typeof value === "object") {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return value;
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = v === undefined || v === null
+        ? deleteSentinel
+        : withClearedFields(v, deleteSentinel);
+    }
+    return out as T;
+  }
+  return value;
 }

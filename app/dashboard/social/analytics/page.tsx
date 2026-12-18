@@ -16,6 +16,7 @@ const STATUS_LABEL: Record<SocialAnalytics["status"], string> = {
   ok: "live data",
   not_configured: "not configured",
   not_connected: "not connected",
+  token_expired: "token expired — reconnect",
   unsupported: "not available via API",
   error: "fetch failed",
 };
@@ -84,10 +85,19 @@ function Analytics() {
           </Button>
         }
       />
-      {error && <Alert type="error" message={error} />}
-      {!data ? (
+      {error && (
+        <div className="space-y-2">
+          <Alert type="error" message={error} />
+          {!data && (
+            <Button size="sm" variant="ghost" loading={busy} onClick={load}>
+              Retry
+            </Button>
+          )}
+        </div>
+      )}
+      {!data && !error ? (
         <p role="status" className="text-sm text-muted">Loading analytics…</p>
-      ) : (
+      ) : !data ? null : (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {data.map((entry) => (
             <Card key={entry.platform} className="space-y-3 p-4">
@@ -99,7 +109,7 @@ function Analytics() {
                   tone={
                     entry.status === "ok"
                       ? "success"
-                      : entry.status === "error"
+                      : entry.status === "error" || entry.status === "token_expired"
                         ? "error"
                         : "neutral"
                   }
@@ -142,7 +152,9 @@ function Analytics() {
                       ? "Connect this account on the Accounts tab to see analytics."
                       : entry.status === "not_configured"
                         ? "Server configuration is incomplete; see SOCIAL.md."
-                        : "No analytics are available for this platform here.")}
+                        : entry.status === "token_expired"
+                          ? "The stored token has expired. Reconnect this account on the Accounts tab."
+                          : "No analytics are available for this platform here.")}
                 </p>
               )}
             </Card>

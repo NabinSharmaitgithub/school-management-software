@@ -30,3 +30,9 @@ export const LEGAL_LINKS = [
   { href: "/accessibility", label: "Accessibility" },
   { href: "/contact", label: "Contact & Grievances" },
 ] as const;
+
+/** Fields still holding bracketed placeholders (never invent these). */
+export const LEGAL_PLACEHOLDER_FIELDS: string[] = Object.entries(LEGAL)
+  .filter(([, v]) => typeof v === "string" && /^\[.*\]$/.test(v.trim()))
+  .map(([k]) => k);
+export const LEGAL_PLACEHOLDERS_PRESENT = LEGAL_PLACEHOLDER_FIELDS.length > 0;

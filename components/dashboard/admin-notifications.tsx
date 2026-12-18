@@ -11,15 +11,22 @@ import {
   fetchNotificationStatus,
   getSchoolNotificationSettings,
   listDeliveryLog,
+  listOutbox,
+  retryOutbox,
   runFeeReminders,
   saveSchoolNotificationSettings,
   sendTestNotification,
   type DeliveryLog,
+  type NotificationStatus,
+  type OutboxEntry,
 } from "@/lib/notification-client";
 import {
   CATEGORY_DESCRIPTIONS,
   CATEGORY_LABELS,
   NOTIFICATION_CATEGORIES,
+  dispatchOutcome,
+  maskPhone,
+  normalizeNepalPhone,
   smsSegments,
   smsText,
   templates,
@@ -28,7 +35,7 @@ import {
 } from "@/lib/notifications";
 import { Button, StatusPill } from "@/components/ui";
 
-type Status = Awaited<ReturnType<typeof fetchNotificationStatus>>;
+type Status = NotificationStatus;
 
 const TEMPLATE_PREVIEWS: { label: string; message: ReturnType<typeof templates.test> }[] = [
   { label: "Absent alert", message: templates.attendanceAbsent({ studentName: "Aarav Sharma", date: "2026-12-18" }) },
@@ -58,7 +65,14 @@ function ConfigRow({ ok, label, hint }: { ok: boolean; label: string; hint: stri
 const card = "rounded-xl border border-border bg-surface p-5";
 
 export function AdminNotifications() {
-  const [status, setStatus] = useState<Status>(null);
+  const [status, setStatus] = useState<Status | null>(null);
+  const [statusError, setStatusError] = useState("");
+  const [statusLoading, setStatusLoading] = useState(true);
+  const [outbox, setOutbox] = useState<OutboxEntry[]>([]);
+  const [outboxError, setOutboxError] = useState("");
+  const [testPhone, setTestPhone] = useState("");
+  const [optOutPhone, setOptOutPhone] = useState("");
+  const [logLimit, setLogLimit] = useState(200);
   const [school, setSchool] = useState<SchoolNotificationSettings>({});
   const [log, setLog] = useState<DeliveryLog[]>([]);
   const [logError, setLogError] = useState("");
@@ -70,19 +84,43 @@ export function AdminNotifications() {
   const [error, setError] = useState("");
   const [testSms, setTestSms] = useState(false);
 
-  async function loadLog() {
+  async function loadLog(limit = logLimit) {
     try {
-      setLog(await listDeliveryLog());
+      setLog(await listDeliveryLog(limit));
       setLogError("");
     } catch (err) {
       setLogError((err as Error).message || "Could not load the delivery log.");
     }
   }
 
+  async function loadOutbox() {
+    try {
+      setOutbox(await listOutbox(50));
+      setOutboxError("");
+    } catch (err) {
+      setOutboxError((err as Error).message || "Could not load the outbox.");
+    }
+  }
+
+  async function loadStatus() {
+    setStatusLoading(true);
+    try {
+      setStatus(await fetchNotificationStatus());
+      setStatusError("");
+    } catch (err) {
+      setStatus(null);
+      setStatusError((err as Error).message || "Could not read server status.");
+    } finally {
+      setStatusLoading(false);
+    }
+  }
+
   useEffect(() => {
-    fetchNotificationStatus().then(setStatus).catch(() => setStatus(null));
+    loadStatus();
     getSchoolNotificationSettings().then(setSchool).catch(() => {});
-    loadLog();
+    loadLog(200);
+    loadOutbox();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function toggle(cat: NotificationCategory, channel: "push" | "sms", value: boolean) {
@@ -93,11 +131,13 @@ export function AdminNotifications() {
         [cat]: { ...school.categories?.[cat], [channel]: value },
       },
     };
+    const previous = school;
     setSchool(next);
     try {
       await saveSchoolNotificationSettings(next);
       setMessage("School notification settings saved.");
     } catch (err) {
+      setSchool(previous); // roll back the optimistic toggle
       setError((err as Error).message || "Could not save settings.");
     }
   }
@@ -107,25 +147,77 @@ export function AdminNotifications() {
     setError("");
     setMessage("");
     try {
-      const result = kind === "test" ? await sendTestNotification(testSms) : await runFeeReminders();
-      if (!result.configured) {
-        setError(result.note ?? "Server notifications are not configured. Nothing was sent.");
+      const result =
+        kind === "test"
+          ? await sendTestNotification(testSms, testSms ? testPhone : undefined)
+          : await runFeeReminders();
+      const outcome = dispatchOutcome(result, {
+        push: true,
+        sms: kind === "test" ? testSms : true,
+      });
+      if (outcome.status === "sent") {
+        setMessage(`${kind === "test" ? "Test" : "Fee reminders"}: ${outcome.message}`);
+      } else if (outcome.status === "partial") {
+        setMessage(`${kind === "test" ? "Test" : "Fee reminders"}: ${outcome.message}`);
       } else {
-        const parts = [
-          `${result.recipients} recipient(s)`,
-          `${result.inapp} in-app`,
-          `push: ${JSON.stringify(result.push)}`,
-          `SMS: ${JSON.stringify(result.sms)}`,
-          result.deduped ? `${result.deduped} deduped` : "",
-        ].filter(Boolean);
-        setMessage(`${kind === "test" ? "Test" : "Fee reminders"} done — ${parts.join(" · ")}`);
+        setError(result.note ?? outcome.message);
       }
       loadLog();
+      loadOutbox();
     } catch (err) {
       setError((err as Error).message || "Request failed.");
     } finally {
       setBusy("");
     }
+  }
+
+  async function retry(entry: OutboxEntry) {
+    setBusy(`outbox:${entry.id}`);
+    setError("");
+    setMessage("");
+    try {
+      const result = await retryOutbox(entry.id);
+      const outcome = dispatchOutcome(result, { push: true, sms: true });
+      if (outcome.status === "failed" || outcome.status === "queued_not_configured") {
+        setError(`Retry: ${outcome.message}`);
+      } else {
+        setMessage(`Retry: ${outcome.message}`);
+      }
+      await Promise.all([loadOutbox(), loadLog()]);
+    } catch (err) {
+      setError((err as Error).message || "Retry failed.");
+      loadOutbox();
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function saveOptOuts(phones: string[]) {
+    const previous = school;
+    const next = { ...school, sms_opt_out_phones: phones };
+    setSchool(next);
+    try {
+      await saveSchoolNotificationSettings(next);
+      setMessage("SMS opt-out list saved.");
+    } catch (err) {
+      setSchool(previous);
+      setError((err as Error).message || "Could not save the opt-out list.");
+    }
+  }
+
+  function addOptOut() {
+    const phone = normalizeNepalPhone(optOutPhone);
+    if (!phone) {
+      setError("Enter a valid Nepal mobile number (98XXXXXXXX) to opt out.");
+      return;
+    }
+    const current = school.sms_opt_out_phones ?? [];
+    if (current.some((o) => normalizeNepalPhone(o) === phone)) {
+      setOptOutPhone("");
+      return;
+    }
+    setOptOutPhone("");
+    saveOptOuts([...current, phone]);
   }
 
   const filteredLog = useMemo(
@@ -154,10 +246,24 @@ export function AdminNotifications() {
             NOTIFICATIONS.md. Until configured, events queue in the outbox and the
             delivery log says <em>not_configured</em> — nothing is faked as sent.
           </p>
-          {status === null ? (
-            <p className="mt-3 text-sm text-muted">
-              Could not read server status (admin sign-in required).
+          {statusLoading ? (
+            <p role="status" className="mt-3 text-sm text-muted">
+              Checking server configuration…
             </p>
+          ) : status === null ? (
+            <div className="mt-3 space-y-2">
+              <p role="alert" className="text-sm font-medium text-rose-700 dark:text-rose-300">
+                Could not read server status: {statusError}
+              </p>
+              <p className="text-xs text-muted">
+                If this says the account is not provisioned, the signed-in
+                account has no users record with an Admin role — provision it
+                (users/{"{uid}"} or users/{"{lowercase email}"}) and retry.
+              </p>
+              <Button type="button" variant="ghost" onClick={loadStatus}>
+                Retry status check
+              </Button>
+            </div>
           ) : (
             <ul className="mt-2 divide-y divide-border">
               <ConfigRow
@@ -193,8 +299,17 @@ export function AdminNotifications() {
                 onChange={(e) => setTestSms(e.target.checked)}
                 className="h-4 w-4 accent-teal-700"
               />
-              Include SMS (to my number on file)
+              Include SMS
             </label>
+            {testSms && (
+              <input
+                aria-label="Test SMS phone number (optional)"
+                placeholder="98XXXXXXXX (blank = my number on file)"
+                value={testPhone}
+                onChange={(e) => setTestPhone(e.target.value)}
+                className="min-h-11 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-on-surface"
+              />
+            )}
             <Button type="button" variant="ghost" onClick={() => run("fees")} loading={busy === "fees"}>
               Run fee reminders now
             </Button>
@@ -231,7 +346,7 @@ export function AdminNotifications() {
                 </tr>
               </thead>
               <tbody>
-                {NOTIFICATION_CATEGORIES.filter((c) => c.key !== "system").map(({ key: cat }) => (
+                {NOTIFICATION_CATEGORIES.map(({ key: cat }) => (
                   <tr key={cat} className="border-t border-border">
                     <td className="py-2 pr-4">
                       <span className="block font-medium text-on-surface">{CATEGORY_LABELS[cat]}</span>
@@ -284,6 +399,123 @@ export function AdminNotifications() {
         </div>
       </section>
 
+      <section className={card} aria-labelledby="outbox">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 id="outbox" className="text-sm font-semibold text-on-surface">
+            Notification outbox (latest 50)
+          </h3>
+          <Button type="button" variant="ghost" onClick={loadOutbox}>
+            Refresh
+          </Button>
+        </div>
+        <p className="mt-1 text-xs text-muted">
+          Events queue here before dispatch. Stranded events
+          (queued / not_configured / partial_retryable) are retried by the
+          daily cron, or retry one now — already-sent deliveries are never
+          repeated. Invalid events were rejected server-side (malformed or
+          outside the creator&apos;s sending rights).
+        </p>
+        {outboxError ? (
+          <p role="alert" className="mt-3 text-sm text-rose-700 dark:text-rose-300">{outboxError}</p>
+        ) : outbox.length === 0 ? (
+          <p className="mt-3 py-4 text-center text-sm text-muted">No outbox events yet.</p>
+        ) : (
+          <ul className="mt-3 space-y-2">
+            {outbox.map((entry) => (
+              <li
+                key={entry.id}
+                className="flex flex-wrap items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm"
+              >
+                <StatusPill
+                  tone={
+                    entry.status === "processed"
+                      ? "success"
+                      : entry.status === "invalid"
+                        ? "danger"
+                        : "warning"
+                  }
+                >
+                  {entry.status ?? "unknown"}
+                </StatusPill>
+                <span className="font-medium text-on-surface">
+                  {entry.event?.title || entry.event?.kind || entry.category || "event"}
+                </span>
+                <span className="text-xs text-muted">
+                  {entry.created_by_email || ""} ·{" "}
+                  {entry.created_at ? new Date(entry.created_at).toLocaleString() : ""}
+                </span>
+                {(entry.last_error || entry.summary) && (
+                  <span className="w-full text-xs text-muted">
+                    {entry.last_error || entry.summary}
+                  </span>
+                )}
+                {entry.status !== "invalid" && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    loading={busy === `outbox:${entry.id}`}
+                    onClick={() => retry(entry)}
+                  >
+                    Retry dispatch
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className={card} aria-labelledby="sms-opt-outs">
+        <h3 id="sms-opt-outs" className="text-sm font-semibold text-on-surface">
+          Guardian SMS opt-outs (no account needed)
+        </h3>
+        <p className="mt-1 text-xs text-muted">
+          Guardians without a portal account cannot change preferences
+          themselves. If a guardian replies STOP or asks the office to stop
+          texts, add their number here — SMS to it is skipped
+          (skipped_opt_out) for every category. In-app alerts are unaffected.
+          There is no provider STOP webhook in this app, so the office must
+          record the request here.
+        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <input
+            aria-label="Guardian phone to opt out of SMS"
+            placeholder="98XXXXXXXX"
+            value={optOutPhone}
+            onChange={(e) => setOptOutPhone(e.target.value)}
+            className="min-h-11 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-on-surface"
+          />
+          <Button type="button" variant="ghost" onClick={addOptOut}>
+            Add opt-out
+          </Button>
+        </div>
+        {(school.sms_opt_out_phones ?? []).length > 0 && (
+          <ul className="mt-3 flex flex-wrap gap-2">
+            {(school.sms_opt_out_phones ?? []).map((phone) => (
+              <li
+                key={phone}
+                className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-1 text-sm text-on-surface"
+              >
+                {maskPhone(normalizeNepalPhone(phone) ?? phone)}
+                <button
+                  type="button"
+                  aria-label={`Remove opt-out for ${phone}`}
+                  className="text-rose-700 hover:underline dark:text-rose-300"
+                  onClick={() =>
+                    saveOptOuts(
+                      (school.sms_opt_out_phones ?? []).filter((o) => o !== phone)
+                    )
+                  }
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
       <section className={card} aria-labelledby="delivery-log">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 id="delivery-log" className="text-sm font-semibold text-on-surface">
@@ -307,7 +539,7 @@ export function AdminNotifications() {
                 <option key={c.key} value={c.key}>{c.label}</option>
               ))}
             </select>
-            <Button type="button" variant="ghost" onClick={loadLog}>Refresh</Button>
+            <Button type="button" variant="ghost" onClick={() => loadLog()}>Refresh</Button>
           </div>
         </div>
         {logError ? (
@@ -330,7 +562,7 @@ export function AdminNotifications() {
                 </tr>
               </thead>
               <tbody>
-                {filteredLog.slice(0, 100).map((d) => (
+                {filteredLog.map((d) => (
                   <tr key={d.id} className="border-t border-border">
                     <td className="py-2 pr-4 text-muted">
                       {d.created_at ? new Date(d.created_at).toLocaleString() : "—"}
@@ -356,6 +588,25 @@ export function AdminNotifications() {
             </table>
           </div>
         )}
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <p className="text-xs text-muted">
+            Showing {filteredLog.length} of the latest {log.length} deliveries
+            loaded (limit {logLimit}).
+          </p>
+          {log.length >= logLimit && (
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                const next = logLimit + 200;
+                setLogLimit(next);
+                loadLog(next);
+              }}
+            >
+              Load more
+            </Button>
+          )}
+        </div>
       </section>
     </div>
   );

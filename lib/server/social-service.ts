@@ -11,6 +11,9 @@ import {
   consentGate,
   duePosts,
   isPlatformId,
+  isStalePublishing,
+  publishClaimDecision,
+  resultComplete,
   statusForResults,
   validatePost,
   validateScheduleTime,
@@ -28,7 +31,7 @@ import {
   supportsRefresh,
   type AccountTokens,
 } from "@/lib/server/social-providers";
-import { auditSocial, socialServerConfigured, type FsDoc, type SocialDb } from "@/lib/server/social-store";
+import { auditSocial, socialServerConfigured, SocialStoreError, type FsDoc, type SocialDb } from "@/lib/server/social-store";
 import type { SocialAnalytics } from "@/lib/social";
 
 export type Actor = { uid: string; email: string; role: string | null };
@@ -176,7 +179,8 @@ export type PostAction =
   | "schedule"
   | "unschedule"
   | "publish_now"
-  | "retry";
+  | "retry"
+  | "manual_complete";
 
 export async function transitionPost(
   db: SocialDb,
@@ -252,6 +256,50 @@ export async function transitionPost(
       if (!isAdmin) throw new SocialServiceError(403, "Only admins can unschedule posts.");
       return move("draft", { scheduled_at: null });
     }
+    case "manual_complete": {
+      if (!isAdmin)
+        throw new SocialServiceError(403, "Only admins can confirm a manual share.");
+      if (!post.platforms.includes("whatsapp"))
+        throw new SocialServiceError(422, "This post does not target WhatsApp.");
+      const existing = post.results?.whatsapp;
+      if (existing?.status === "manual_completed") return post;
+      if (existing && existing.status !== "manual_required")
+        throw new SocialServiceError(
+          409,
+          `WhatsApp result is ${existing.status}; nothing manual to complete.`
+        );
+      if (!["draft", "approved", "partial", "failed"].includes(post.status))
+        throw new SocialServiceError(
+          409,
+          `A ${post.status.replace(/_/g, " ")} post cannot be manually completed.`
+        );
+      const results: Partial<Record<PlatformId, PlatformResult>> = {
+        ...(post.results ?? {}),
+        whatsapp: {
+          status: "manual_completed",
+          attempted_at: existing?.attempted_at ?? now,
+          manual_completed_by: actor.email || actor.uid,
+          manual_completed_at: now,
+        },
+      };
+      const status = statusForResults(results, post.platforms);
+      await db.patch("social_posts", post.id, {
+        status,
+        results,
+        updated_at: now,
+        published_at: status === "published" ? now : post.published_at ?? null,
+        last_error: status === "published" ? null : post.last_error ?? null,
+      });
+      await auditSocial(db, {
+        action: "post_manual_completed",
+        platform: "whatsapp",
+        post_id: post.id,
+        actor_uid: actor.uid,
+        actor_email: actor.email,
+        detail: `WhatsApp share confirmed manually -> ${status}`,
+      });
+      return { ...post, status, results, updated_at: now };
+    }
     case "publish_now":
     case "retry": {
       if (!isAdmin)
@@ -315,34 +363,41 @@ async function accountTokens(
 
 export async function publishPost(
   db: SocialDb,
-  post: SocialPost,
+  stalePost: SocialPost,
   actor: Actor
 ): Promise<SocialPost> {
+  // Claim: re-read fresh and flip to `publishing` preconditioned on the
+  // read version, so concurrent publish/retry/cron cannot double-post.
+  // A post stuck in publishing >15 min is reclaimable (interrupted run).
+  const found = await db.getWithUpdateTime("social_posts", stalePost.id);
+  if (!found) throw new SocialServiceError(404, "Post not found.");
+  const post = postFromDoc(found.doc);
   assertPublishable(post, { forPublish: true });
-  const publishableFrom: PostStatus[] = [
-    "draft", // admin publishing their own draft (route enforces admin)
-    "approved",
-    "scheduled",
-    "queued",
-    "partial",
-    "failed",
-  ];
-  if (!publishableFrom.includes(post.status)) {
-    throw new SocialServiceError(
-      409,
-      post.status === "pending_approval"
-        ? "Approve the post before publishing it."
-        : `A ${post.status.replace(/_/g, " ")} post cannot be published.`
-    );
-  }
+  const decision = publishClaimDecision(post);
+  if (!decision.ok) throw new SocialServiceError(409, decision.error!);
 
   const now = new Date().toISOString();
-  await db.patch("social_posts", post.id, { status: "publishing", updated_at: now });
+  try {
+    await db.patch(
+      "social_posts",
+      post.id,
+      { status: "publishing", updated_at: now },
+      found.updateTime || undefined
+    );
+  } catch (e) {
+    if (e instanceof SocialStoreError && (e.status === 412 || e.status === 409))
+      throw new SocialServiceError(
+        409,
+        "This post changed or is already being published by someone else. Reload and check its status before retrying."
+      );
+    throw e;
+  }
 
   const results: Partial<Record<PlatformId, PlatformResult>> = { ...(post.results ?? {}) };
   for (const platform of post.platforms) {
-    // Retry safety: never re-post to a platform that already published.
-    if (results[platform]?.status === "published") continue;
+    // Retry safety: never re-post to a platform already complete
+    // (published with a verified id, or manually completed).
+    if (resultComplete(results[platform])) continue;
     if (platform === "whatsapp") {
       results[platform] = {
         status: "manual_required",
@@ -394,7 +449,7 @@ export async function publishPost(
 
   const status = statusForResults(results, post.platforms);
   const failures = post.platforms
-    .filter((p) => results[p] && results[p]!.status !== "published")
+    .filter((p) => results[p] && !resultComplete(results[p]))
     .map((p) => `${PLATFORMS[p].label}: ${results[p]!.error ?? results[p]!.status}`);
   const finishedAt = new Date().toISOString();
   await db.patch("social_posts", post.id, {
@@ -425,7 +480,12 @@ export async function dispatchDuePosts(
 ): Promise<{ due: number; published: number; partial: number; failed: number }> {
   const docs = await db.list("social_posts", 500);
   const posts = docs.map(postFromDoc);
-  const due = duePosts(posts, now, limit);
+  // Due scheduled posts, plus posts stuck in `publishing` (interrupted
+  // run) so they recover instead of sitting there forever.
+  const due = [
+    ...duePosts(posts, now, limit),
+    ...posts.filter((p) => isStalePublishing(p, now)),
+  ].slice(0, Math.max(0, limit));
   const summary = { due: due.length, published: 0, partial: 0, failed: 0 };
   for (const post of due) {
     try {
@@ -435,13 +495,17 @@ export async function dispatchDuePosts(
       else summary.failed += 1;
     } catch (e) {
       summary.failed += 1;
-      await db
-        .patch("social_posts", post.id, {
-          status: "failed",
-          last_error: e instanceof Error ? e.message.slice(0, 1000) : "Dispatch failed.",
-          updated_at: new Date().toISOString(),
-        })
-        .catch(() => {});
+      // Only mark failed if the post is still in a pre-publish state;
+      // a lost claim (409) means someone else owns it now.
+      if (!(e instanceof SocialServiceError && e.status === 409)) {
+        await db
+          .patch("social_posts", post.id, {
+            status: "failed",
+            last_error: e instanceof Error ? e.message.slice(0, 1000) : "Dispatch failed.",
+            updated_at: new Date().toISOString(),
+          })
+          .catch(() => {});
+      }
       await auditSocial(db, {
         action: "post_dispatch_failed",
         post_id: post.id,
@@ -475,8 +539,14 @@ export async function analyticsFor(
     let account: AccountTokens | null = null;
     try {
       account = await accountTokens(db, platform);
-    } catch {
-      account = null;
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "Account lookup failed.";
+      out.push({
+        platform,
+        status: /expired/i.test(message) ? "token_expired" : "error",
+        error: message,
+      });
+      continue;
     }
     out.push(await fetchAnalytics(platform, account));
   }

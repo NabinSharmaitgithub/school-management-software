@@ -4,21 +4,12 @@ import { useEffect, useMemo, useState } from "react";
 import { listStudents, listClasses, listAttendance, listAttendanceCorrections } from "@/lib/data";
 import type { Student, Class, AttendanceEntry, AttendanceCorrectionLog } from "@/lib/data";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
-import { Card, Button, Select, StatusPill, Alert, EmptyState } from "@/components/ui";
+import { Card, Button, Select, Skeleton, StatusPill, Alert, EmptyState } from "@/components/ui";
+import { attendancePct } from "@/lib/utils";
 
 function formatDate(iso: string) {
   const d = new Date(iso + "T00:00:00");
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
-
-function monthOptions() {
-  const months: string[] = [];
-  for (let i = 0; i < 6; i++) {
-    const d = new Date();
-    d.setMonth(d.getMonth() - i);
-    months.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
-  }
-  return months;
 }
 
 export default function AttendanceReportsPage() {
@@ -33,6 +24,7 @@ export default function AttendanceReportsPage() {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [view, setView] = useState<"class" | "student">("class");
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -59,7 +51,7 @@ export default function AttendanceReportsPage() {
     return () => {
       cancelled = true;
     };
-  }, [scope]);
+  }, [reload]);
 
   const allowedClasses = useMemo(
     () =>
@@ -70,13 +62,15 @@ export default function AttendanceReportsPage() {
   );
 
   const filteredAttendance = useMemo(() => {
+    const allowedIds = new Set(allowedClasses.map((c) => c.id));
     return attendance.filter((a) => {
+      if (!scope.isAdmin && !allowedIds.has(a.class_id)) return false;
       if (classFilter !== "all" && a.class_id !== classFilter) return false;
       if (dateFrom && a.date < dateFrom) return false;
       if (dateTo && a.date > dateTo) return false;
       return true;
     });
-  }, [attendance, classFilter, dateFrom, dateTo]);
+  }, [attendance, classFilter, dateFrom, dateTo, allowedClasses, scope.isAdmin]);
 
   const classSummary = useMemo(() => {
     const byClass = new Map<string, { total: number; present: number; absent: number; late: number }>();
@@ -90,7 +84,7 @@ export default function AttendanceReportsPage() {
     }
     return Array.from(byClass.entries()).map(([cid, counts]) => {
       const cls = classes.find((c) => c.id === cid);
-      const pct = counts.total ? Math.round((counts.present / counts.total) * 100) : 0;
+      const pct = Math.round(attendancePct(counts.present, counts.late, counts.total) ?? 0);
       return {
         classId: cid,
         className: cls ? `${cls.name} ${cls.section}` : cid,
@@ -113,13 +107,13 @@ export default function AttendanceReportsPage() {
     }
     return Array.from(byStudent.entries()).map(([sid, counts]) => {
       const st = students.find((s) => s.id === sid);
-      const pct = counts.total ? Math.round((counts.present / counts.total) * 100) : 0;
+      const pct = Math.round(attendancePct(counts.present, counts.late, counts.total) ?? 0);
       return {
         studentId: sid,
         studentName: st?.name ?? sid,
         rollNumber: st?.roll_number ?? "",
         classId: counts.class_id,
-        className: classes.find((c) => c.id === counts.class_id)?.name ?? "",
+        className: (() => { const c = classes.find((x) => x.id === counts.class_id); return c ? `${c.name} ${c.section}`.trim() : ""; })(),
         ...counts,
         pct,
       };
@@ -130,14 +124,19 @@ export default function AttendanceReportsPage() {
 
   if (loading) {
     return (
-      <Card className="p-8 text-center text-sm text-slate-500">
-        Loading attendance reports…
-      </Card>
+      <div className="space-y-3" role="status" aria-label="Loading attendance reports">
+        <Skeleton className="h-24 w-full" /><Skeleton className="h-64 w-full" />
+      </div>
     );
   }
 
   if (error) {
-    return <Alert message={error} type="error" />;
+    return (
+      <div className="space-y-2">
+        <Alert message={error} type="error" />
+        <Button variant="ghost" onClick={() => { setLoading(true); setReload((r) => r + 1); }}>Retry</Button>
+      </div>
+    );
   }
 
   return (
@@ -146,7 +145,7 @@ export default function AttendanceReportsPage() {
         <div>
           <h1 className="text-xl font-semibold text-slate-900">Attendance Reports</h1>
           <p className="text-sm text-slate-500">
-            Class-wise and student-wise attendance with date filtering
+            Class-wise and student-wise attendance with date filtering. Late counts as attended, as everywhere in the portal.
           </p>
         </div>
         <div className="flex gap-1">
@@ -313,7 +312,7 @@ export default function AttendanceReportsPage() {
                       <td className="py-3 pr-4 text-slate-600">{c.reason}</td>
                       <td className="py-3 pr-4 text-right text-slate-600">{c.corrected_by}</td>
                       <td className="py-3 text-right text-xs text-slate-400">
-                        {c.corrected_at ? new Date(c.corrected_at).toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—"}
+                        {c.corrected_at ? new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kathmandu", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(c.corrected_at)) : "—"}
                       </td>
                     </tr>
                   );

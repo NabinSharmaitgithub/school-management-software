@@ -8,8 +8,11 @@ import {
   consentGate,
   countHashtags,
   duePosts,
+  isStalePublishing,
+  publishClaimDecision,
   publishablePlatforms,
   renderTemplate,
+  selectMetaAccount,
   statusForResults,
   validateCaption,
   validateScheduleTime,
@@ -143,11 +146,17 @@ describe("state machine", () => {
 
   it("aggregates results honestly (manual WhatsApp is never 'published')", () => {
     expect(
-      statusForResults({ facebook: { status: "published" } }, ["facebook"])
+      statusForResults(
+        { facebook: { status: "published", external_post_id: "123_456" } },
+        ["facebook"]
+      )
     ).toBe("published");
     expect(
       statusForResults(
-        { facebook: { status: "published" }, whatsapp: { status: "manual_required" } },
+        {
+          facebook: { status: "published", external_post_id: "123_456" },
+          whatsapp: { status: "manual_required" },
+        },
         ["facebook", "whatsapp"]
       )
     ).toBe("partial");
@@ -155,6 +164,73 @@ describe("state machine", () => {
       statusForResults({ x: { status: "not_connected" } }, ["x"])
     ).toBe("failed");
     expect(statusForResults({}, ["x"])).toBe("failed");
+  });
+
+  it("never counts a published result with an empty/missing post id", () => {
+    expect(
+      statusForResults({ facebook: { status: "published" } }, ["facebook"])
+    ).toBe("failed");
+    expect(
+      statusForResults(
+        { facebook: { status: "published", external_post_id: "  " } },
+        ["facebook"]
+      )
+    ).toBe("failed");
+    expect(
+      statusForResults(
+        {
+          facebook: { status: "published", external_post_id: "" },
+          x: { status: "published", external_post_id: "tweet-1" },
+        },
+        ["facebook", "x"]
+      )
+    ).toBe("partial");
+  });
+
+  it("manual_completed resolves a WhatsApp partial", () => {
+    expect(
+      statusForResults(
+        {
+          facebook: { status: "published", external_post_id: "1" },
+          whatsapp: { status: "manual_completed" },
+        },
+        ["facebook", "whatsapp"]
+      )
+    ).toBe("published");
+    expect(
+      statusForResults({ whatsapp: { status: "manual_completed" } }, ["whatsapp"])
+    ).toBe("published");
+    expect(canTransition("partial", "published")).toBe(true);
+  });
+
+  it("publish claim blocks fresh publishing/published, allows stale recovery", () => {
+    const now = new Date("2026-12-18T12:00:00.000Z");
+    expect(publishClaimDecision({ status: "approved" }, now).ok).toBe(true);
+    expect(publishClaimDecision({ status: "partial" }, now).ok).toBe(true);
+    expect(publishClaimDecision({ status: "failed" }, now).ok).toBe(true);
+    expect(publishClaimDecision({ status: "published" }, now).ok).toBe(false);
+    expect(publishClaimDecision({ status: "pending_approval" }, now).ok).toBe(false);
+    const fresh = { status: "publishing" as const, updated_at: "2026-12-18T11:55:00.000Z" };
+    const stale = { status: "publishing" as const, updated_at: "2026-12-18T11:30:00.000Z" };
+    expect(isStalePublishing(fresh, now)).toBe(false);
+    expect(publishClaimDecision(fresh, now).ok).toBe(false);
+    expect(isStalePublishing(stale, now)).toBe(true);
+    expect(publishClaimDecision(stale, now).ok).toBe(true);
+  });
+
+  it("Meta selection is explicit, never first-account fallback", () => {
+    const pages = [
+      { id: "111", name: "School Page" },
+      { id: "222", name: "Personal Page" },
+    ];
+    expect(selectMetaAccount([pages[0]], undefined, "META_FACEBOOK_PAGE_ID", "Facebook Page")).toBe(pages[0]);
+    expect(selectMetaAccount(pages, "222", "META_FACEBOOK_PAGE_ID", "Facebook Page")).toBe(pages[1]);
+    expect(() =>
+      selectMetaAccount(pages, undefined, "META_FACEBOOK_PAGE_ID", "Facebook Page")
+    ).toThrow(/META_FACEBOOK_PAGE_ID/);
+    expect(() =>
+      selectMetaAccount(pages, "999", "META_FACEBOOK_PAGE_ID", "Facebook Page")
+    ).toThrow(/School Page \(111\)/);
   });
 });
 
