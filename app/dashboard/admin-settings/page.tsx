@@ -11,8 +11,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Download, Trash2 } from "lucide-react";
 import {
-  deleteUserRecord, getAdminSettings, getSchoolSettings, listAttendance,
-  listClasses, listExams, listFeeStructures, listHostelFees, listInvoices,
+  deleteUserRecord, getAdminSettings, getPayslips, getSchoolSettings, listAnnouncements,
+  listAssignments, listAttendance, listBooks, listClasses, listExamSessions,
+  listExams, listFeeStructures, listHostelFees, listInvoices, listLoans,
   listMarks, listPayments, listRooms, listRouteAssignments, listRoutes,
   listStaff, listStudents, listSubjects, listTimetable, listUsers,
   listVehicles, saveAdminSettings, updateSchoolSettings, updateUserRole,
@@ -173,20 +174,30 @@ export default function AdminSettingsPage() {
     setExporting(true);
     setError("");
     try {
+      // Fetch everything fresh at export time — page state (users/classes/
+      // subjects/school) can be stale if records changed since load.
       const [students, staff, invoices, payments, marks, attendance, feeStructures,
-        exams, timetable, rooms, hostelFees, routes, routeAssignments, vehicles] =
+        exams, examSessions, timetable, rooms, hostelFees, routes, routeAssignments,
+        vehicles, freshUsers, freshClasses, freshSubjects, freshSchool,
+        assignments, announcements, payslips, books, loans] =
         await Promise.all([
           listStudents(), listStaff(), listInvoices(), listPayments(), listMarks(),
-          listAttendance(), listFeeStructures(), listExams(), listTimetable(),
-          listRooms(), listHostelFees(), listRoutes(), listRouteAssignments(), listVehicles(),
+          listAttendance(), listFeeStructures(), listExams(), listExamSessions(),
+          listTimetable(), listRooms(), listHostelFees(), listRoutes(),
+          listRouteAssignments(), listVehicles(), listUsers(), listClasses(),
+          listSubjects(), getSchoolSettings(), listAssignments(),
+          listAnnouncements({ isAdmin: true }), getPayslips(), listBooks(), listLoans(),
         ]);
       const payload = {
         exported_at: new Date().toISOString(),
         exported_on_nepal_date: todayLocal(),
         note: "JSON data export from Academix. Not a full Firestore backup; restore via Firebase Console managed export/import.",
-        school_settings: school, users, classes, subjects, students, staff,
+        school_settings: freshSchool, users: freshUsers, classes: freshClasses,
+        subjects: freshSubjects, students, staff,
         invoices, payments, marks, attendance, fee_structures: feeStructures,
-        exams, timetable, hostel_rooms: rooms, hostel_fees: hostelFees,
+        exams, exam_sessions: examSessions, timetable, assignments,
+        announcements, payslips, books, loans,
+        hostel_rooms: rooms, hostel_fees: hostelFees,
         routes, route_assignments: routeAssignments, vehicles,
       };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
@@ -516,9 +527,11 @@ export default function AdminSettingsPage() {
           <Card className="space-y-3 p-5">
             <h2 className="text-base font-bold tracking-tight text-on-surface">Export school data (JSON)</h2>
             <p className="text-sm text-muted">
-              Downloads students, staff, classes, subjects, invoices, payments, marks,
-              attendance, fee structures, exams, timetable, hostel and transport records
-              you can read as admin. This is a data export, not a full Firestore backup.
+              Downloads students, staff, classes, subjects, users, invoices, payments,
+              marks, attendance, fee structures, exams and sessions, timetable,
+              assignments, announcements, payslips, library, hostel and transport
+              records you can read as admin. This is a data export, not a full
+              Firestore backup.
             </p>
             <Button onClick={() => void onExport()} disabled={exporting} title={exporting ? "Preparing export…" : undefined}>
               <Download className="h-4 w-4" aria-hidden="true" />
