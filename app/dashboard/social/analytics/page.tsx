@@ -102,7 +102,7 @@ function Analytics() {
           {data.map((entry) => (
             <Card key={entry.platform} className="space-y-3 p-4">
               <div className="flex items-start justify-between gap-2">
-                <h2 className="font-semibold text-on-surface">
+                <h2 className="text-base font-bold tracking-tight text-on-surface">
                   {PLATFORMS[entry.platform].label}
                 </h2>
                 <StatusPill
