@@ -1,10 +1,13 @@
 /**
- * Single source of truth for legal-page placeholders.
+ * Legal-page details.
  *
- * TODO (school operator): replace every bracketed value below with the
- * school's real details before relying on these pages, and have the pages
- * reviewed by a qualified lawyer in Nepal. They are templates that reduce
- * risk; they do not guarantee legal compliance.
+ * The school's real details are filled in by an admin in
+ * Admin Settings → Legal and stored in Firestore at `settings/legal`
+ * (publicly readable, admin-only writes — see firestore.rules).
+ * The bracketed values below are fallbacks shown until a field is
+ * filled in; never invent the school's details here. Have the legal
+ * pages reviewed by a qualified lawyer in Nepal before relying on
+ * them: they are templates that reduce risk, not legal advice.
  */
 export const LEGAL = {
   schoolName: "[School Name]",
@@ -21,6 +24,48 @@ export const LEGAL = {
   version: "2.1",
 } as const;
 
+export type LegalSettings = { -readonly [K in keyof typeof LEGAL]: string };
+
+/** Fields an admin can edit in Admin Settings → Legal. */
+export const LEGAL_EDITABLE_FIELDS = [
+  "schoolName",
+  "schoolAddress",
+  "privacyEmail",
+  "schoolPhone",
+  "dataContact",
+  "accessibilityEmail",
+  "governingLaw",
+  "rightsResponseTime",
+  "refundTimeline",
+  "retentionSchedule",
+] as const satisfies readonly (keyof LegalSettings)[];
+
+export type LegalEditableField = (typeof LEGAL_EDITABLE_FIELDS)[number];
+
+/**
+ * Merge stored settings/legal values over the bracketed fallbacks.
+ * Empty, whitespace-only, non-string and bracketed-placeholder values
+ * count as not filled in, so the fallback shows instead.
+ */
+export function mergeLegalSettings(
+  stored: Partial<Record<string, unknown>> | null | undefined,
+): LegalSettings {
+  const merged = { ...LEGAL } as LegalSettings;
+  if (!stored) return merged;
+  for (const key of Object.keys(LEGAL) as (keyof LegalSettings)[]) {
+    const v = stored[key];
+    if (typeof v === "string" && v.trim() && !/^\[.*\]$/.test(v.trim())) {
+      merged[key] = v.trim();
+    }
+  }
+  return merged;
+}
+
+/** Editable fields still showing a bracketed placeholder. */
+export function legalPlaceholderFields(merged: LegalSettings): LegalEditableField[] {
+  return LEGAL_EDITABLE_FIELDS.filter((k) => /^\[.*\]$/.test(merged[k].trim()));
+}
+
 export const LEGAL_LINKS = [
   { href: "/privacy-policy", label: "Privacy Policy" },
   { href: "/terms-of-service", label: "Terms of Service" },
@@ -30,9 +75,3 @@ export const LEGAL_LINKS = [
   { href: "/accessibility", label: "Accessibility" },
   { href: "/contact", label: "Contact & Grievances" },
 ] as const;
-
-/** Fields still holding bracketed placeholders (never invent these). */
-export const LEGAL_PLACEHOLDER_FIELDS: string[] = Object.entries(LEGAL)
-  .filter(([, v]) => typeof v === "string" && /^\[.*\]$/.test(v.trim()))
-  .map(([k]) => k);
-export const LEGAL_PLACEHOLDERS_PRESENT = LEGAL_PLACEHOLDER_FIELDS.length > 0;

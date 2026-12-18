@@ -147,6 +147,7 @@ def main():
     seed("classes/class1", {"name": "Grade 5", "section": "A"})
     seed("settings/school", {"name": "Test School"})
     seed("settings/admin_settings", {"secretish": "x"})
+    seed("settings/legal", {"schoolName": "Test School"})
     seed("fee_invoices/inv1", {"student_id": "s1", "total": 100, "discount": 0,
                                "late_fee": 0, "payable": 100, "paid": 0, "status": "PENDING"})
     seed("payments/pay1", {"student_id": "s1", "amount": 50, "date": "2026-12-01"})
@@ -184,6 +185,12 @@ def main():
         check(f"unauth GET {path} denied", False, s, b)
     s, b = patch("students/s3", {"name": "X", "class_id": "class1"})
     check("unauth write students denied", False, s, b)
+    s, b = get("settings/legal")
+    check("unauth GET settings/legal allowed (public legal pages)", True, s, b)
+    s, b = patch("settings/legal", {"schoolName": "Hacked"})
+    check("unauth write settings/legal denied", False, s, b)
+    s, b = delete("settings/legal")
+    check("unauth delete settings/legal denied", False, s, b)
     s, b = list_coll("students")
     check("unauth list students denied", False, s, b)
 
@@ -204,6 +211,8 @@ def main():
     s, b = patch("settings/school", {"name": "Test School 2"}, admin)
     check("admin write settings", True, s, b)
     s, b = get("settings/admin_settings", admin); check("admin read admin_settings", True, s, b)
+    s, b = patch("settings/legal", {"schoolName": "Test School", "privacyEmail": "privacy@test.school"}, admin)
+    check("admin write settings/legal", True, s, b)
     s, b = get("iemis_profile/main", admin); check("admin read iemis", True, s, b)
     s, b = patch("iemis_profile/main", {"school_name": "Test", "updatedBy": "admin@test.school"}, admin)
     check("admin write iemis", True, s, b)
@@ -259,6 +268,12 @@ def main():
     s, b = delete("students/s1", teacher); check("teacher hard-delete student denied", False, s, b)
     s, b = get("settings/admin_settings", teacher)
     check("teacher read admin_settings denied", False, s, b)
+    s, b = get("settings/legal", teacher)
+    check("teacher read settings/legal allowed (public)", True, s, b)
+    s, b = patch("settings/legal", {"schoolName": "Hacked"}, teacher)
+    check("teacher write settings/legal denied", False, s, b)
+    s, b = delete("settings/legal", teacher)
+    check("teacher delete settings/legal denied", False, s, b)
     s, b = get("iemis_profile/main", teacher); check("teacher read iemis denied", False, s, b)
 
     # ---- parent ----
