@@ -62,12 +62,12 @@ const FEATURES = [
   {
     icon: BarChart3,
     title: "Fees, Attendance & Exams",
-    sub: "Fee, attendance and exam records in one place",
+    sub: "One secure record for everyone",
   },
   {
     icon: Landmark,
-    title: "IEMIS Reporting Helpers",
-    sub: "Exports to support CDC & CEHRD reporting",
+    title: "IEMIS-Ready Reports",
+    sub: "Compliant with CDC & CEHRD formats",
   },
 ];
 
@@ -161,9 +161,9 @@ export default function LoginPage() {
   }
 
   return (
-    <main id="main-content" className="aurora-surface grid min-h-dvh lg:grid-cols-2">
+    <main id="main-content" className="grid min-h-dvh bg-[#FAF7F0] dark:bg-[#0F172A] lg:grid-cols-[1.05fr_1fr]">
       {/* Brand panel — aurora gradient, CSS only */}
-      <section className="aurora-hero relative hidden overflow-hidden p-10 lg:flex lg:flex-col xl:p-14">
+      <section className="aurora-hero relative hidden overflow-hidden p-10 lg:flex lg:flex-col xl:p-12">
         <div aria-hidden="true" className="pointer-events-none absolute inset-0">
           <div className="absolute -right-28 -top-28 h-96 w-96 rounded-full border border-white/15" />
           <div className="absolute -right-16 -top-16 h-64 w-64 rounded-full border border-white/10" />
@@ -174,14 +174,11 @@ export default function LoginPage() {
           <span className="glass-on-dark grid h-12 w-12 place-items-center rounded-2xl">
             <GraduationCap className="h-7 w-7" aria-hidden="true" />
           </span>
-          <span>
-            <span className="block text-xl font-bold leading-tight tracking-tight">Academix</span>
-            <span className="block text-sm text-teal-50/85">School Management, Simplified.</span>
-          </span>
+          <span className="text-[22px] font-bold leading-tight tracking-tight">Academix</span>
         </div>
 
         <div className="relative my-auto max-w-lg py-12">
-          <h2 className="text-5xl font-bold leading-[1.08] tracking-tight">
+          <h2 className="text-[44px] font-bold leading-[1.12] tracking-tight">
             Run your{" "}
             <span className="underline decoration-teal-300 decoration-4 underline-offset-8">
               whole school
@@ -192,13 +189,13 @@ export default function LoginPage() {
             Admissions to results, fees to family communication — designed for
             Nepali schools.
           </p>
-          <ul className="mt-9 space-y-3">
+          <ul className="mt-9 space-y-5">
             {FEATURES.map(({ icon: Icon, title, sub }) => (
               <li
                 key={title}
-                className="glass-on-dark flex items-center gap-3.5 rounded-3xl px-4 py-3.5"
+                className="flex items-center gap-3.5"
               >
-                <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white/15" aria-hidden="true">
+                <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-teal-500/25" aria-hidden="true">
                   <Icon className="h-5 w-5" />
                 </span>
                 <span>
@@ -210,7 +207,7 @@ export default function LoginPage() {
           </ul>
         </div>
 
-        <p className="glass-on-dark relative flex items-start gap-3 rounded-3xl px-4 py-3.5 text-sm leading-relaxed text-teal-50/95">
+        <p className="relative flex items-start gap-3 rounded-2xl border border-white/15 bg-white/10 px-4 py-3.5 text-sm leading-relaxed text-teal-50/95 backdrop-blur">
           <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
           <span>
             <strong className="font-semibold text-white">Provisioned accounts only.</strong>{" "}
@@ -229,7 +226,7 @@ export default function LoginPage() {
             </span>
             Academix
           </span>
-          <ThemeToggle />
+          <ThemeToggle variant="pill" />
         </div>
 
         <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center py-8">
@@ -238,7 +235,7 @@ export default function LoginPage() {
             Run your whole school from one place
           </p>
 
-          <div className="glass-card p-6 sm:p-8">
+          <div>
             {checkingSession ? (
               <div className="flex flex-col items-center gap-3 py-10 text-center" role="status" aria-label="Checking your session">
                 <LoaderCircle className="h-8 w-8 animate-spin text-primary" aria-hidden="true" />
@@ -246,14 +243,16 @@ export default function LoginPage() {
               </div>
             ) : (
               <>
-            <h1 className="text-3xl font-bold tracking-tight text-on-surface">Welcome back</h1>
-            <p className="mt-2 text-sm text-muted">
-              Sign in with the account your school administrator gave you.
+            <h1 className="text-center text-[32px] font-bold tracking-tight text-on-surface">Welcome back</h1>
+            <p className="mt-2 text-center text-sm leading-relaxed text-muted">
+              Sign in to your Academix account
+              <br />
+              to continue.
             </p>
 
             <form onSubmit={handleSubmit} className="mt-7 space-y-4" noValidate={false}>
               {error && <Alert message={error} type="error" />}
-              <FormField label="Email" htmlFor="login-email" required>
+              <FormField label="Email address" htmlFor="login-email" required>
                 <div className="relative">
                   <Mail
                     className="pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-muted"
@@ -268,11 +267,19 @@ export default function LoginPage() {
                     placeholder="you@school.edu.np"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    className="glass-inset !rounded-2xl pl-10"
+                    className="!rounded-[10px] !bg-surface-muted pl-10"
                   />
                 </div>
               </FormField>
-              <FormField label="Password" htmlFor="login-password" required>
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label htmlFor="login-password" className="text-sm font-medium text-on-surface">
+                    Password <span aria-hidden="true" className="text-rose-600">*</span>
+                  </label>
+                  <Link href="/forgot-password" className="py-1 text-sm font-medium text-primary hover:underline">
+                    Forgot password?
+                  </Link>
+                </div>
                 <div className="relative">
                   <LockKeyhole
                     className="pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-muted"
@@ -284,10 +291,10 @@ export default function LoginPage() {
                     name="password"
                     autoComplete="current-password"
                     required
-                    placeholder="Enter your password"
+                    placeholder="••••••••••"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="glass-inset !rounded-2xl pl-10 pr-12"
+                    className="!rounded-[10px] !bg-surface-muted pl-10 pr-12"
                   />
                   <button
                     type="button"
@@ -303,7 +310,7 @@ export default function LoginPage() {
                     )}
                   </button>
                 </div>
-              </FormField>
+              </div>
 
               <div className="flex items-center justify-between gap-3">
                 <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm font-medium text-on-surface">
@@ -315,19 +322,13 @@ export default function LoginPage() {
                   />
                   Remember me
                 </label>
-                <Link
-                  href="/forgot-password"
-                  className="py-1 text-sm font-medium text-primary hover:underline"
-                >
-                  Forgot password?
-                </Link>
               </div>
 
               <button
                 type="submit"
                 disabled={loading}
                 aria-busy={loading || undefined}
-                className="btn-gradient flex min-h-12 w-full items-center justify-center gap-2 rounded-full px-5 py-3 text-[15px] font-semibold disabled:cursor-not-allowed disabled:opacity-60"
+                className="btn-gradient flex min-h-12 w-full items-center justify-center gap-2 rounded-[10px] px-5 py-3 text-[15px] font-semibold disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {loading ? (
                   <>
@@ -343,7 +344,7 @@ export default function LoginPage() {
               </button>
             </form>
 
-            <p className="glass-inset mt-6 px-4 py-3 text-center text-sm leading-relaxed text-muted">
+            <p className="mt-6 rounded-[10px] border border-border bg-surface-muted px-4 py-3 text-center text-sm leading-relaxed text-muted">
               Don&rsquo;t have an account? Accounts are created by your school
               administrator — please contact the school office for access.
             </p>
@@ -351,21 +352,16 @@ export default function LoginPage() {
             )}
           </div>
 
-          <p className="mt-5 px-2 text-center text-xs leading-relaxed text-muted">
-            By signing in you agree to our{" "}
-            <Link href="/terms-of-service" className="font-medium text-primary hover:underline">
-              Terms of Service
-            </Link>{" "}
-            and acknowledge our{" "}
-            <Link href="/privacy-policy" className="font-medium text-primary hover:underline">
-              Privacy Policy
-            </Link>{" "}
-            and{" "}
-            <Link href="/children-privacy" className="font-medium text-primary hover:underline">
-              Children&rsquo;s Privacy &amp; Data Rights
-            </Link>
-            .
-          </p>
+          <footer className="mt-8 text-center text-xs text-muted">
+            <p>© {new Date().getFullYear()} Academix. All rights reserved.</p>
+            <nav aria-label="Legal" className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1">
+              <Link href="/terms-of-service" className="py-1 font-medium hover:text-primary hover:underline">Terms</Link>
+              <span aria-hidden="true">·</span>
+              <Link href="/privacy-policy" className="py-1 font-medium hover:text-primary hover:underline">Privacy</Link>
+              <span aria-hidden="true">·</span>
+              <Link href="/children-privacy" className="py-1 font-medium hover:text-primary hover:underline">Children&rsquo;s Privacy</Link>
+            </nav>
+          </footer>
         </div>
       </section>
     </main>

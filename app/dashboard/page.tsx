@@ -15,13 +15,16 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
+  Banknote,
   CalendarCheck,
   ClipboardCheck,
+  Download,
   GraduationCap,
   Megaphone,
   NotebookPen,
   Plus,
   ReceiptText,
+  UserRound,
   Users,
   Wallet,
 } from "lucide-react";
@@ -37,6 +40,7 @@ import {
   listStaff,
   listStudents,
   listSubjects,
+  getSchoolSettings,
   listTimetable,
   staffAttendanceFor,
 } from "@/lib/data";
@@ -52,7 +56,7 @@ import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 import { NotificationPrompt } from "@/components/dashboard/notification-preferences";
 import {
   ActivityCard,
-  AreaChart,
+  BarChart,
   BentoCard,
   BentoStat,
   CardHeading,
@@ -65,11 +69,19 @@ import {
 } from "@/components/dashboard/bento";
 import { Alert, Button, EmptyState, Skeleton, SkeletonCards } from "@/components/ui";
 import {
-  addDaysToDateString, greetingForHour, invoiceTotals, monthLabel,
-  nepalDateLabel, nepalHour, nepalWeekday, shiftMonth, todayLocal,
+  addDaysToDateString, greetingForHour, invoiceTotals,
+  nepalDateLabel, nepalHour, nepalWeekday, todayLocal,
 } from "@/lib/utils";
 import { formatNepaliDate, formatNepaliDateDevanagari } from "@/lib/nepali-date";
 import { cn } from "@/lib/cn";
+import {
+  attendancePct,
+  countJoinedSince,
+  countTeachers,
+  feeLast7Days,
+  formatNPR,
+  pctChange,
+} from "@/lib/dashboard-stats";
 
 const CURR = (n: number) =>
   n >= 100000
@@ -92,6 +104,11 @@ type View =
       attToday: { present: number; late: number; absent: number } | null;
       attSeries: number[];
       feeBars: { label: string; amount: number }[];
+      feesWeek: number;
+      feesPrevWeek: number;
+      teachers: number;
+      teachersNew: number;
+      attPrevPct: number | null;
       schedule: ScheduleItem[];
       activity: ActivityItem[];
     }
@@ -167,6 +184,7 @@ export default function DashboardPage() {
   const [error, setError] = useState("");
   const [partialError, setPartialError] = useState("");
   const [reload, setReload] = useState(0);
+  const [schoolName, setSchoolName] = useState("");
 
   useEffect(() => {
     if (!scope.email) return;
@@ -182,6 +200,12 @@ export default function DashboardPage() {
       cancelled = true;
     };
   }, [scope.email]);
+
+  useEffect(() => {
+    getSchoolSettings()
+      .then((s) => setSchoolName(s.school_name?.trim() ?? ""))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!scope.ready || !scope.email || role === undefined) return;
@@ -227,15 +251,19 @@ export default function DashboardPage() {
               listSubjects().catch((e: Error) => { if (!cancelled) setPartialError(`Subjects could not be loaded: ${e.message}`); return []; }),
             ]);
           const todays = att.filter((a) => a.date === todayStr);
-          const feeBars = Array.from({ length: 6 }, (_, i) => {
-            const key = shiftMonth(monthStr, i - 5);
-            return {
-              label: monthLabel(key).split(" ")[0].slice(0, 3),
-              amount: payments
-                .filter((p) => p.date.startsWith(key))
-                .reduce((s, p) => s + (Number(p.amount) || 0), 0),
-            };
-          });
+          const feeBars = feeLast7Days(payments, todayStr);
+          const feesWeek = feeBars.reduce((sum, d) => sum + d.amount, 0);
+          const feesPrevWeek = feeLast7Days(payments, addDaysToDateString(todayStr, -7))
+            .reduce((sum, d) => sum + d.amount, 0);
+          const academicStart = `${Number(monthStr.slice(0, 4)) - (Number(monthStr.slice(5, 7)) >= 4 ? 0 : 1)}-04-01`;
+          const prevDay = att.filter((a) => a.date === addDaysToDateString(todayStr, -1));
+          const attPrevPct = prevDay.length
+            ? attendancePct(
+                prevDay.filter((a) => a.status === "present").length,
+                prevDay.filter((a) => a.status === "late").length,
+                prevDay.filter((a) => a.status === "absent").length
+              )
+            : null;
           const monthInvoices = invs.filter((i) => i.month === monthStr);
           const studentName = new Map(students.map((s) => [s.id, s.name]));
           const activity: ActivityItem[] = [
@@ -286,6 +314,11 @@ export default function DashboardPage() {
               : null,
             attSeries: attendanceSeries(att),
             feeBars,
+            feesWeek,
+            feesPrevWeek,
+            teachers: countTeachers(staff),
+            teachersNew: countJoinedSince(staff, academicStart),
+            attPrevPct,
             schedule: todaysSchedule(
               timetable,
               classes,
@@ -413,41 +446,54 @@ export default function DashboardPage() {
   return (
     <div className="space-y-5">
       {partialError && <Alert message={partialError} type="error" />}
-      <div className="flex flex-wrap items-end justify-between gap-4 px-1 pt-1">
+      <div className="flex flex-wrap items-start justify-between gap-4 pt-1">
         <div className="min-w-0">
-          <h1 className="text-4xl font-bold tracking-tight text-on-surface sm:text-[2.75rem] sm:leading-[1.05]">
+          <h1 className="text-[28px] font-bold leading-tight tracking-tight text-on-surface">
             {greeting}
             {firstName && (
               <>
                 , <span className="capitalize">{firstName}</span>
               </>
-            )}
-          </h1>
-          <p className="mt-2 text-[15px] text-on-surface-v2">
-            {todayLabel}
-            {nepaliDate && (
-              <>
-                {" · "}
-                <span className="font-medium text-on-surface">
-                  {nepaliDateDevanagari} ({nepaliDate})
-                </span>
-              </>
             )}{" "}
-            ·{" "}
+            <span aria-hidden="true">👋</span>
+          </h1>
+          <p className="mt-1 text-sm text-muted">
             {view.kind === "admin"
-              ? "Here's what's happening across the school today."
+              ? `Here's what's happening at ${schoolName || "your school"} today.`
               : view.kind === "teacher"
                 ? "Your classes and attendance for today."
                 : "Your summary at a glance."}
           </p>
+          <p className="mt-0.5 text-sm text-muted">
+            {todayLabel}
+            {nepaliDate && (
+              <>
+                {" · "}
+                <span className="font-medium text-on-surface-v2">
+                  {nepaliDateDevanagari} ({nepaliDate})
+                </span>
+              </>
+            )}
+          </p>
         </div>
-        <Link
-          href={primaryAction.href}
-          className="btn-gradient inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold"
-        >
-          <PrimaryIcon className="h-4 w-4" aria-hidden="true" />
-          {primaryAction.label}
-        </Link>
+        <div className="flex shrink-0 flex-wrap gap-2.5">
+          {view.kind === "admin" && (
+            <Link
+              href="/dashboard/admin-settings?tab=Backup"
+              className="inline-flex min-h-11 items-center gap-2 rounded-[10px] border border-border bg-surface px-4 py-2.5 text-sm font-semibold text-on-surface transition-colors hover:bg-surface-muted"
+            >
+              <Download className="h-4 w-4" aria-hidden="true" />
+              Export
+            </Link>
+          )}
+          <Link
+            href={primaryAction.href}
+            className="btn-gradient inline-flex min-h-11 items-center gap-2 rounded-[10px] px-4 py-2.5 text-sm font-semibold"
+          >
+            <PrimaryIcon className="h-4 w-4" aria-hidden="true" />
+            {primaryAction.label}
+          </Link>
+        </div>
       </div>
 
       <NotificationPrompt />
@@ -464,17 +510,13 @@ export default function DashboardPage() {
 function AdminView({ view }: { view: Extract<View, { kind: "admin" }> }) {
   const att = view.attToday;
   const attTotal = att ? att.present + att.late + att.absent : 0;
-  const attPct = att && attTotal ? Math.round(((att.present + att.late) / attTotal) * 1000) / 10 : null;
-  const activeStaff = view.staff.filter((s) => s.status === "active").length;
-  const prevFees = view.feeBars[view.feeBars.length - 2]?.amount ?? 0;
-  const feeDelta =
-    prevFees > 0
-      ? Math.round(((view.feesMonth - prevFees) / prevFees) * 1000) / 10
+  const attPct = att ? attendancePct(att.present, att.late, att.absent) : null;
+  const attDelta =
+    attPct !== null && view.attPrevPct !== null
+      ? Math.round((attPct - view.attPrevPct) * 10) / 10
       : null;
-  const invoicePct =
-    view.invoicedMonth > 0
-      ? Math.min(100, Math.round((view.paidInvoiceMonth / view.invoicedMonth) * 100))
-      : null;
+  const feeDelta = pctChange(view.feesWeek, view.feesPrevWeek);
+  const activeStudents = view.students.filter((s) => !s.archived && !s.graduated).length;
 
   return (
     <>
@@ -482,105 +524,110 @@ function AdminView({ view }: { view: Extract<View, { kind: "admin" }> }) {
         <BentoStat
           icon={Users}
           label="Total Students"
-          value={view.students.length.toLocaleString()}
-          sub={`${view.classes.length} classes`}
+          value={activeStudents.toLocaleString("en-IN")}
+          sub={`across ${view.classes.length} classes`}
           tone="teal"
         />
         <BentoStat
-          icon={GraduationCap}
-          label="Active Staff"
-          value={activeStaff.toLocaleString()}
-          sub="Teachers & staff"
+          icon={UserRound}
+          label="Teachers"
+          value={view.teachers.toLocaleString("en-IN")}
+          chip={
+            view.teachersNew > 0
+              ? { text: `↑ ${view.teachersNew} new`, positive: true }
+              : undefined
+          }
+          sub="this academic year"
           tone="sky"
         />
         <BentoStat
           icon={CalendarCheck}
           label="Attendance Today"
           value={attPct === null ? "—" : `${attPct}%`}
-          sub={att ? `${att.present + att.late} present · ${att.absent} absent` : "Not marked yet"}
+          chip={
+            attDelta !== null
+              ? {
+                  text: `${attDelta >= 0 ? "↑" : "↓"} ${Math.abs(attDelta)}%`,
+                  positive: attDelta >= 0,
+                }
+              : undefined
+          }
+          sub={att ? `${(att.present + att.late).toLocaleString("en-IN")} present` : "Not marked yet"}
           tone="amber"
-          series={view.attSeries}
-          seriesLabel={`Attendance percentage over the last ${view.attSeries.length} recorded days: ${view.attSeries.join(", ")}`}
         />
-        {/* Gradient feature card: fees (mockup) */}
-        <div className="gradient-teal flex flex-col overflow-hidden rounded-3xl p-5 shadow-lg">
-          <span
-            className="glass-on-dark grid h-11 w-11 place-items-center rounded-2xl"
-            aria-hidden="true"
-          >
-            <Wallet className="h-5 w-5" />
-          </span>
-          <p className="mt-4 text-sm font-medium text-teal-50/90">Fees Collected (Month)</p>
-          <p className="mt-1 text-4xl font-bold tracking-tight">{CURR(view.feesMonth)}</p>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            {feeDelta !== null && (
-              <span className="rounded-full bg-white/20 px-2 py-0.5 text-xs font-semibold">
-                {feeDelta >= 0 ? "↑" : "↓"} {Math.abs(feeDelta)}% vs last month
-              </span>
-            )}
-            <p className="text-xs text-teal-50/90">
-              {view.pendingFees ? `${CURR(view.pendingFees)} still pending` : "Nothing pending"}
-            </p>
-          </div>
-          {invoicePct !== null && (
-            <div className="mt-auto pt-4">
-              <div
-                className="h-2 overflow-hidden rounded-full bg-white/25"
-                role="progressbar"
-                aria-valuenow={invoicePct}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-label={`${invoicePct}% of this month's invoiced fees collected`}
-              >
-                <div className="h-full rounded-full bg-white" style={{ width: `${invoicePct}%` }} />
-              </div>
-              <p className="mt-1.5 text-xs text-teal-50/90">
-                {invoicePct}% of {CURR(view.invoicedMonth)} invoiced this month
-              </p>
-            </div>
-          )}
-        </div>
+        <BentoStat
+          icon={Banknote}
+          label="Fees Collected"
+          value={formatNPR(view.feesMonth)}
+          chip={
+            feeDelta !== null
+              ? {
+                  text: `${feeDelta >= 0 ? "↑" : "↓"} ${Math.abs(feeDelta)}%`,
+                  positive: feeDelta >= 0,
+                }
+              : undefined
+          }
+          sub={
+            view.invoicedMonth > 0
+              ? `of ${formatNPR(view.invoicedMonth)} expected this month`
+              : "this month"
+          }
+          tone="teal"
+        />
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-12">
         <BentoCard className="lg:col-span-2 xl:col-span-5">
           <CardHeading
             title="Fee Collection"
-            sub="Monthly collection, last 6 months"
+            sub="Last 7 days"
             href="/dashboard/finance"
             hrefLabel="View report"
           />
-          <div className="mt-3">
-            <AreaChart bars={view.feeBars} format={CURR} />
+          <div className="mt-2">
+            <BarChart bars={view.feeBars} format={formatNPR} />
           </div>
-          <p className="mt-1 text-xs text-muted">
-            {CURR(view.feesMonth)} collected this month
-            {view.pendingFees ? ` · ${CURR(view.pendingFees)} pending` : ""}
-          </p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border pt-3 text-xs text-muted">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-teal-700" aria-hidden="true" />
+              This week
+            </span>
+            <span className="font-medium text-on-surface-v2">
+              {formatNPR(view.feesWeek)} collected
+            </span>
+            <span className="ml-auto">
+              {view.pendingFees
+                ? `${formatNPR(view.pendingFees)} pending this month`
+                : "Nothing pending this month"}
+            </span>
+          </div>
         </BentoCard>
 
         <BentoCard className="xl:col-span-4">
-          <CardHeading title="Attendance Today" sub="All classes" href="/dashboard/attendance" hrefLabel="Open" />
+          <CardHeading title="Attendance Today" href="/dashboard/attendance" hrefLabel="Open" />
           {att && attTotal ? (
-            <div className="mt-4 flex flex-wrap items-center gap-5">
-              <Donut present={att.present} late={att.late} absent={att.absent} pct={attPct ?? 0} />
-              <ul className="min-w-32 flex-1 space-y-2 text-sm">
-                <LegendDot className="bg-teal-700" label="Present" value={att.present} total={attTotal} />
-                <LegendDot className="bg-amber-500" label="Late" value={att.late} total={attTotal} />
-                <LegendDot className="bg-rose-500" label="Absent" value={att.absent} total={attTotal} />
-              </ul>
-            </div>
+            <>
+              <div className="mt-4 flex flex-wrap items-center gap-5">
+                <Donut present={att.present} late={att.late} absent={att.absent} pct={attPct ?? 0} />
+                <ul className="min-w-32 flex-1 space-y-2.5 text-sm">
+                  <LegendDot className="bg-teal-700" label="Present" value={att.present} total={attTotal} />
+                  <LegendDot className="bg-rose-500" label="Absent" value={att.absent} total={attTotal} />
+                  <LegendDot className="bg-amber-500" label="Late" value={att.late} total={attTotal} />
+                </ul>
+              </div>
+              <p className="mt-5 rounded-lg bg-surface-muted px-3 py-2.5 text-center text-sm font-medium text-on-surface-v2">
+                {(att.present + att.late).toLocaleString("en-IN")} of{" "}
+                {attTotal.toLocaleString("en-IN")} students marked present
+              </p>
+            </>
           ) : (
             <p className="mt-6 text-sm text-muted">
-              Attendance hasn&rsquo;t been marked yet today.
+              Attendance hasn&rsquo;t been marked yet today.{" "}
+              <Link href="/dashboard/attendance" className="font-semibold text-primary hover:underline">
+                Mark attendance
+              </Link>
             </p>
           )}
-          <div className="mt-5 grid grid-cols-2 gap-2">
-            <QuickLink href="/dashboard/students/new" icon={Plus} label="Admit Student" />
-            <QuickLink href="/dashboard/finance" icon={Wallet} label="Collect Fee" />
-            <QuickLink href="/dashboard/attendance" icon={CalendarCheck} label="Attendance" />
-            <QuickLink href="/dashboard/marks" icon={NotebookPen} label="Enter Marks" />
-          </div>
         </BentoCard>
         <ScheduleCard
           items={view.schedule}
@@ -600,7 +647,6 @@ function AdminView({ view }: { view: Extract<View, { kind: "admin" }> }) {
         />
         <SocialCard isAdmin className="md:col-span-2 xl:col-span-1" />
       </div>
-
     </>
   );
 }
