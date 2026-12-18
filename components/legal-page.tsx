@@ -1,8 +1,38 @@
+"use client";
+
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { GraduationCap } from "lucide-react";
-import { LEGAL, LEGAL_LINKS } from "@/lib/legal";
+import {
+  LEGAL_LINKS, legalPlaceholderFields, mergeLegalSettings, type LegalSettings,
+} from "@/lib/legal";
+import { getLegalSettings } from "@/lib/data";
 import { ThemeToggle } from "@/components/ui";
+
+let legalCache: Promise<LegalSettings> | null = null;
+
+/** Drop the cached legal details (after an admin saves new ones). */
+export function invalidateLegalCache() {
+  legalCache = null;
+}
+
+/**
+ * Legal details from settings/legal merged over the bracketed
+ * fallbacks. Starts with the fallbacks, then swaps in the school's
+ * filled-in values once fetched (public read, works signed-out).
+ */
+export function useLegal(): LegalSettings {
+  const [legal, setLegal] = useState<LegalSettings>(() => mergeLegalSettings(null));
+  useEffect(() => {
+    legalCache ??= getLegalSettings()
+      .then(mergeLegalSettings)
+      .catch(() => mergeLegalSettings(null));
+    let live = true;
+    void legalCache.then((v) => { if (live) setLegal(v); });
+    return () => { live = false; };
+  }, []);
+  return legal;
+}
 
 /** Shared shell for public legal pages: token colours only (light + dark). */
 export function LegalPage({
@@ -16,6 +46,8 @@ export function LegalPage({
   current: string;
   children: ReactNode;
 }) {
+  const legal = useLegal();
+  const placeholdersPresent = legalPlaceholderFields(legal).length > 0;
   return (
     <div className="min-h-screen bg-background text-on-surface">
       <header className="no-print border-b border-border bg-surface">
@@ -63,8 +95,8 @@ export function LegalPage({
       <main id="main-content" className="mx-auto max-w-3xl px-4 py-10 sm:px-6 sm:py-14">
         <h1 className="text-3xl font-bold tracking-tight text-on-surface">{title}</h1>
         <p className="mt-3 text-sm text-muted">
-          Last updated: {LEGAL.lastUpdated} · Version {LEGAL.version} · Applies to the
-          Academix portal operated by {LEGAL.schoolName}.
+          Last updated: {legal.lastUpdated} · Version {legal.version} · Applies to the
+          Academix portal operated by {legal.schoolName}.
         </p>
         <p className="mt-6 leading-relaxed text-on-surface-v2">{intro}</p>
 
@@ -73,11 +105,17 @@ export function LegalPage({
           className="mt-8 rounded-md border border-border bg-surface px-4 py-3 text-sm leading-relaxed text-muted"
         >
           <strong className="text-on-surface">Please note:</strong> this page is a
-          template provided with the software. Bracketed items such as {LEGAL.schoolName}{" "}
-          must be replaced with the school&rsquo;s real details, and the page should be
-          reviewed by a qualified lawyer in Nepal before the school relies on it. It is
-          intended to reduce risk and explain our practices; it is not legal advice and
-          does not by itself guarantee legal compliance.
+          template provided with the software.
+          {placeholdersPresent && (
+            <>
+              {" "}Bracketed items such as {legal.schoolName} must be replaced with the
+              school&rsquo;s real details (Admin Settings &rarr; Legal), and the page
+            </>
+          )}
+          {!placeholdersPresent && <> The page</>} should be reviewed by a qualified
+          lawyer in Nepal before the school relies on it. It is intended to reduce
+          risk and explain our practices; it is not legal advice and does not by
+          itself guarantee legal compliance.
         </div>
 
         <div className="mt-10 space-y-10">{children}</div>
@@ -114,17 +152,18 @@ export function LegalLink({ href, children }: { href: string; children: ReactNod
 }
 
 export function ContactBlock() {
+  const legal = useLegal();
   return (
     <address className="rounded-md border border-border bg-surface px-4 py-3 not-italic leading-relaxed">
-      {LEGAL.schoolName}
+      {legal.schoolName}
       <br />
-      {LEGAL.schoolAddress}
+      {legal.schoolAddress}
       <br />
-      Privacy / grievance contact: {LEGAL.dataContact}
+      Privacy / grievance contact: {legal.dataContact}
       <br />
-      Email: {LEGAL.privacyEmail}
+      Email: {legal.privacyEmail}
       <br />
-      Phone: {LEGAL.schoolPhone}
+      Phone: {legal.schoolPhone}
     </address>
   );
 }

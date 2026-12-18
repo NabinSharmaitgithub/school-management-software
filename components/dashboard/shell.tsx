@@ -24,12 +24,12 @@ import {
   type NavItem,
   type NavRole,
 } from "@/components/dashboard/nav";
-import { getSchoolSettings, getUserByEmail } from "@/lib/data";
+import { getLegalSettings, getSchoolSettings, getUserByEmail } from "@/lib/data";
 import { NotificationBell } from "@/components/dashboard/notification-bell";
 import { disablePushOnThisDevice } from "@/lib/notification-client";
 import { Avatar, Button, Skeleton, ThemeToggle } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import { LEGAL_LINKS, LEGAL_PLACEHOLDERS_PRESENT } from "@/lib/legal";
+import { LEGAL_LINKS, legalPlaceholderFields, mergeLegalSettings } from "@/lib/legal";
 
 const COLLAPSE_KEY = "academix-sidebar-collapsed";
 const GROUPS_KEY = "academix-sidebar-groups";
@@ -47,6 +47,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [legalPlaceholders, setLegalPlaceholders] = useState(0);
 
   useEffect(() => {
     setCollapsed(localStorage.getItem(COLLAPSE_KEY) === "true");
@@ -84,6 +85,9 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         .then((s) => {
           if (s.school_name?.trim()) setSchoolName(s.school_name.trim());
         })
+        .catch(() => {});
+      getLegalSettings()
+        .then((stored) => setLegalPlaceholders(legalPlaceholderFields(mergeLegalSettings(stored)).length))
         .catch(() => {});
     });
     return () => unsub();
@@ -333,12 +337,14 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           tabIndex={-1}
           className="mx-auto w-full max-w-[1440px] flex-1 p-4 outline-none sm:p-6 sm:pt-5"
         >
-          {role === "Admin" && LEGAL_PLACEHOLDERS_PRESENT && (
+          {role === "Admin" && legalPlaceholders > 0 && (
             <div className="no-print mb-4 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100" role="note">
-              <strong>Legal pages need your details.</strong> They still contain bracketed
-              placeholders. Fill in the single config in <code>lib/legal.ts</code> with the
-              school&rsquo;s real details and have the pages reviewed by a lawyer in Nepal
-              before relying on them.
+              <strong>Legal pages need your details.</strong> {legalPlaceholders} field
+              {legalPlaceholders === 1 ? "" : "s"} still show bracketed placeholders.{" "}
+              <Link href="/dashboard/admin-settings?tab=Legal" className="font-semibold underline">
+                Fill them in Admin Settings &rarr; Legal
+              </Link>{" "}
+              and have the pages reviewed by a lawyer in Nepal before relying on them.
             </div>
           )}
           {isKnownRole(role) && isRestrictedFor(role, pathname) ? (
