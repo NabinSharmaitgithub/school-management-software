@@ -199,7 +199,7 @@ export default function AnalyticsPage() {
     <div className="space-y-6">
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">Analytics Overview</h1>
+          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Analytics Overview</h1>
           <p className="text-sm text-on-surface/60">Enrollment, financials, attendance and performance at a glance</p>
         </div>
         <div className="flex gap-2">

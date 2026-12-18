@@ -30,7 +30,7 @@ export default function AttendancePage() {
     <div className="space-y-6">
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">Daily Attendance</h1>
+          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Daily Attendance</h1>
           <p className="text-sm text-on-surface/60">
             Mark present, late or absent for each student.
           </p>

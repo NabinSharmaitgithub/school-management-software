@@ -143,7 +143,7 @@ export default function AttendanceReportsPage() {
     <div className="space-y-6">
       <header className="card p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-slate-900">Attendance Reports</h1>
+          <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Attendance Reports</h1>
           <p className="text-sm text-slate-500">
             Class-wise and student-wise attendance with date filtering. Late counts as attended, as everywhere in the portal.
           </p>

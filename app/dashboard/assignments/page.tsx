@@ -152,7 +152,7 @@ export default function AssignmentsPage() {
   return (
     <div className="space-y-6">
       <header className="glass-panel p-4">
-        <h1 className="text-xl font-semibold">Assign Teachers</h1>
+        <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Assign Teachers</h1>
         <p className="text-sm text-on-surface/60">
           Class teachers manage their whole class (roster, attendance, marks). Subject teachers
           manage marks for their subject only.
