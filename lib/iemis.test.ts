@@ -304,6 +304,14 @@ describe("report, completeness and export", () => {
     expect(exportTablesForFlash(tables, "flash1").some((t) => t.id === "finance")).toBe(false);
     expect(exportTablesForFlash(tables, "flash2").some((t) => t.id === "finance")).toBe(true);
     expect(exportTablesForFlash(tables, "flash2").some((t) => t.id === "enrolment-by-grade")).toBe(false);
+    // Flash I and Flash II downloads must actually differ (ids + content).
+    const f1 = exportTablesForFlash(tables, "flash1");
+    const f2 = exportTablesForFlash(tables, "flash2");
+    expect(f1.map((t) => t.id)).not.toEqual(f2.map((t) => t.id));
+    expect(f1.map(exportTableToCsv).join("")).not.toBe(f2.map(exportTableToCsv).join(""));
+    // Empty working list still exports its header row (never a no-op download).
+    const missing = tables.find((t) => t.id === "missing-fields")!;
+    expect(exportTableToCsv({ ...missing, rows: [] })).toBe(missing.headers.join(",") + "\r\n");
   });
 
   it("escapes spreadsheet formula injection in CSV export", () => {
