@@ -1026,8 +1026,10 @@ export function aggregateAchievement(
   const passMark = opts.passMarkPct ?? 40;
   const classById = new Map(classes.map((c) => [c.id, c]));
   const levelOf = new Map<string, IemisLevel | null>();
+  const classOfStudent = new Map<string, string>();
   for (const st of activeStudents(students)) {
     levelOf.set(st.id, parseGrade(classById.get(st.class_id)?.name ?? st.className));
+    classOfStudent.set(st.id, st.class_id);
   }
   const deduped = new Map<string, IemisMarkInput>();
   for (const m of marks) {
@@ -1035,6 +1037,9 @@ export function aggregateAchievement(
     if (!m.published) continue; // unpublished/draft marks never count
     if (m.status === "absent" || m.status === "exempt") continue;
     if (!levelOf.has(m.student_id)) continue; // archived/graduated/unknown
+    // A mark recorded under a class the student is not enrolled in is
+    // dropped, never bucketed under that class's grade (F-33382a01ce).
+    if (m.class_id && m.class_id !== classOfStudent.get(m.student_id)) continue;
     if (opts.session) {
       const inSession = recordInSession(m.academic_year, opts.session);
       if (inSession === false) continue;
@@ -1060,8 +1065,9 @@ export function aggregateAchievement(
     if (!s) {
       s = {
         obtained: 0, max: 0, subjects: new Set(),
-        level: parseGrade(m.class_id ? classById.get(m.class_id)?.name : undefined)
-          ?? levelOf.get(m.student_id) ?? null,
+        // Level comes from the student's own class only — never from a
+        // mark's class_id, which a teacher could spoof (F-33382a01ce).
+        level: levelOf.get(m.student_id) ?? null,
       };
       perStudent.set(m.student_id, s);
     }
