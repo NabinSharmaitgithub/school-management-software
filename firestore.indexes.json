@@ -194,6 +194,38 @@
                 }
             ],
             "queryScope": "COLLECTION"
+        },
+        {
+            "collectionGroup": "marks",
+            "fields": [
+                {
+                    "fieldPath": "class_id",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "subject_id",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "exam_term",
+                    "order": "ASCENDING"
+                }
+            ],
+            "queryScope": "COLLECTION"
+        },
+        {
+            "collectionGroup": "attendance_corrections",
+            "fields": [
+                {
+                    "fieldPath": "class_id",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "corrected_at",
+                    "order": "DESCENDING"
+                }
+            ],
+            "queryScope": "COLLECTION"
         }
     ]
 }
