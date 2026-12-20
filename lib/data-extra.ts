@@ -7,7 +7,7 @@ import { dispatchNotification, notifySafely } from "@/lib/notification-client";
 import type { DispatchSummary } from "@/lib/notification-client";
 import { normalizeAcademicYear, num, todayLocal } from "@/lib/utils";
 import type { LegalSettings } from "@/lib/legal";
-import { clean, col, getInvoice, getLateFee, hydrate, listStudents, listSubjects, occurrence, writeFeeAuditLog } from "./data-core";
+import { assertStudentInClass, assertStudentsInClass, clean, col, isPermissionDenied, ownAssignments, getInvoice, getLateFee, hydrate, listStudents, listSubjects, occurrence, writeFeeAuditLog } from "./data-core";
 import type { Announcement, Assignment, AttendanceEntry, Book, Broadcast, BulkMarkEntry, Exam, ExamSession, FeeInvoice, FeeStructure, HostelFee, HostelRoom, LeaveRequest, Loan, Mark, MarkRevision, Payslip, Route, RouteAssignment, SchoolSettings, Staff, StaffAttendance, Student, Subject, TeacherRoles, Thread, ThreadMessage, TimetableEntry, UserRecord, UserRole, Vehicle, VehicleService } from "./data-core";
 
 export async function getInvoiceHydrated(id: string): Promise<FeeInvoice | null> {
@@ -53,9 +53,90 @@ export async function getUserByEmail(email: string): Promise<UserRecord | null> 
   return merged;
 }
 
-export async function listUsers(): Promise<UserRecord[]> {
+type RawUserRecord = UserRecord & { uid?: string; name?: string };
+
+/** Identity keys a users doc can be reached by: its doc id, its email
+ *  (exact + lowercase), and a uid field when present. Duplicate uid-keyed
+ *  and legacy email-keyed copies of one person share at least one key. */
+function userIdentityKeys(rec: RawUserRecord): string[] {
+  const keys = [`id:${rec.id}`];
+  const email = typeof rec.email === "string" ? rec.email.trim() : "";
+  if (email) {
+    keys.push(`id:${email}`, `id:${email.toLowerCase()}`, `email:${email.toLowerCase()}`);
+  }
+  if (rec.id.includes("@")) keys.push(`email:${rec.id.toLowerCase()}`);
+  if (typeof rec.uid === "string" && rec.uid) keys.push(`id:${rec.uid}`);
+  return keys;
+}
+
+/** Group duplicate uid/email copies of the same identity (union-find over
+ *  shared identity keys). Each group is one person, however many docs. */
+function groupUserRecords(records: RawUserRecord[]): RawUserRecord[][] {
+  const parent = records.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const seen = new Map<string, number>();
+  records.forEach((rec, i) => {
+    for (const key of userIdentityKeys(rec)) {
+      const other = seen.get(key);
+      if (other === undefined) seen.set(key, i);
+      else parent[find(i)] = find(other);
+    }
+  });
+  const groups = new Map<number, RawUserRecord[]>();
+  records.forEach((rec, i) => {
+    const root = find(i);
+    groups.set(root, [...(groups.get(root) ?? []), rec]);
+  });
+  return [...groups.values()];
+}
+
+/** The copy that actually grants access, mirroring rules me(): a uid-keyed
+ *  record with a usable role first, then an email-keyed one with a role. */
+function effectiveUserRecord(group: RawUserRecord[]): RawUserRecord {
+  const usable = (r: RawUserRecord) =>
+    ["Admin", "Teacher", "Student", "Parent"].includes(r.role);
+  return (
+    group.find((r) => !r.id.includes("@") && usable(r)) ??
+    group.find(usable) ??
+    group.find((r) => !r.id.includes("@")) ??
+    group[0]
+  );
+}
+
+async function allUserRecords(): Promise<RawUserRecord[]> {
   const snap = await getDocs(col.users());
-  return snap.docs.map((d) => ({ ...(d.data() as UserRecord), id: d.id }));
+  return snap.docs.map((d) => ({ ...(d.data() as RawUserRecord), id: d.id }));
+}
+
+/** Every doc id belonging to the identity that `id` names (uid, exact
+ *  email, and lowercase email copies), so delete/demote cannot leave a
+ *  duplicate copy in force (X-1bcf6f86ea / X-816c4092b9). Admin-only in
+ *  practice: rules allow listing users only for admins. */
+async function userRecordCopyIds(id: string): Promise<string[]> {
+  const records = await allUserRecords();
+  const group = groupUserRecords(records).find((g) =>
+    g.some((r) => r.id === id || r.uid === id ||
+      (id.includes("@") && r.email?.toLowerCase() === id.toLowerCase()))
+  );
+  const ids = new Set<string>(group?.map((r) => r.id) ?? []);
+  ids.add(id);
+  if (id.includes("@")) ids.add(id.toLowerCase());
+  for (const rec of group ?? []) {
+    if (rec.email) {
+      ids.add(rec.email);
+      ids.add(rec.email.toLowerCase());
+    }
+    if (rec.uid) ids.add(rec.uid);
+  }
+  return [...ids];
+}
+
+export async function listUsers(): Promise<UserRecord[]> {
+  // One row per identity: duplicate uid/email copies are grouped and the
+  // effective (access-granting) copy is shown, so an admin cannot delete
+  // or demote one copy while another silently keeps the old role.
+  const records = await allUserRecords();
+  return groupUserRecords(records).map((group) => effectiveUserRecord(group));
 }
 
 export async function setUserStudent(email: string, studentId: string) {
@@ -72,13 +153,32 @@ export async function setUserStudents(id: string, studentIds: string[]) {
 }
 
 export async function updateUserRole(id: string, role: UserRole) {
-  await updateDoc(doc(col.users(), id), { role });
+  // Update EVERY copy (uid + exact/lowercase email) atomically: demoting
+  // one copy while another keeps Admin was the X-816c4092b9 bypass.
+  // Copies that do not exist are skipped; if none exist, throw as the
+  // old single-doc updateDoc did.
+  const copyIds = await userRecordCopyIds(id);
+  const snaps = await Promise.all(
+    copyIds.map((copyId) => getDoc(doc(col.users(), copyId)))
+  );
+  const existing = copyIds.filter((_, i) => snaps[i].exists());
+  if (!existing.length) throw new Error("User record not found.");
+  const batch = writeBatch(db!);
+  for (const copyId of existing) batch.update(doc(col.users(), copyId), { role });
+  await batch.commit();
 }
 
-/** Delete the provisioned profile record. The Firebase Auth account itself
- *  must be disabled/deleted in the Firebase Console. */
+/** Delete the provisioned profile record — ALL copies (uid + exact/
+ *  lowercase email) atomically, so no duplicate resurrects access
+ *  (X-1bcf6f86ea). Custom claims no longer grant access (rules + server
+ *  ignore them), so no claim-clearing step is needed. The Firebase Auth
+ *  account itself must still be disabled/deleted in the Firebase Console
+ *  to stop sign-in entirely. */
 export async function deleteUserRecord(id: string) {
-  await deleteDoc(doc(col.users(), id));
+  const copyIds = await userRecordCopyIds(id);
+  const batch = writeBatch(db!);
+  for (const copyId of copyIds) batch.delete(doc(col.users(), copyId));
+  await batch.commit();
 }
 
 /** Resolve student names to a map of id → name for displays. */
@@ -87,10 +187,49 @@ export async function studentNames(): Promise<Record<string, string>> {
   return Object.fromEntries(students.map((s) => [s.id, s.name]));
 }
 
-export async function listMarks(): Promise<Mark[]> {
-  const q = query(col.marks(), orderBy("student_id"));
-  const snap = await getDocs(q);
-  return snap.docs.map((d) => ({ ...(d.data() as Mark), id: d.id }));
+/**
+ * All marks (admin), or — when `pairs` is given — only marks for those
+ * assigned class/subject pairs, queried per pair so a teacher's browser
+ * never downloads other classes'/subjects' marks (F-e9674f4d4d). An empty
+ * pairs array means no assigned scope and returns []. Legacy marks with
+ * no class_id are not returned by a scoped query (admins still see them
+ * in the full list and can backfill class_id by editing).
+ */
+export async function listMarks(
+  pairs?: { class_id: string; subject_id: string }[]
+): Promise<Mark[]> {
+  if (!pairs) {
+    try {
+      const snap = await getDocs(query(col.marks(), orderBy("student_id")));
+      return snap.docs.map((d) => ({ ...(d.data() as Mark), id: d.id }));
+    } catch (e) {
+      if (!isPermissionDenied(e)) throw e;
+      const mine = await ownAssignments();
+      const scoped = mine.flatMap((a) =>
+        a.subject_id ? [{ class_id: a.class_id, subject_id: a.subject_id }] : []
+      );
+      // Class teachers may read all subjects in their class: expand via subjects.
+      const ctClasses = [...new Set(mine.filter((a) => a.type === "class_teacher").map((a) => a.class_id))];
+      if (ctClasses.length) {
+        const subjects = await listSubjects().catch(() => []);
+        for (const c of ctClasses) for (const sub of subjects) scoped.push({ class_id: c, subject_id: sub.id });
+      }
+      return listMarks(scoped);
+    }
+  }
+  const unique = [...new Map(pairs.map((p) => [`${p.class_id}|${p.subject_id}`, p])).values()];
+  const snaps = await Promise.all(
+    unique.map((p) =>
+      getDocs(
+        query(col.marks(), where("class_id", "==", p.class_id), where("subject_id", "==", p.subject_id))
+      )
+    )
+  );
+  const byId = new Map<string, Mark>();
+  for (const snap of snaps) {
+    for (const d of snap.docs) byId.set(d.id, { ...(d.data() as Mark), id: d.id });
+  }
+  return [...byId.values()].sort((a, b) => a.student_id.localeCompare(b.student_id));
 }
 
 /** Marks for a set of students only (chunked `in` queries) — no download-all. */
@@ -125,6 +264,10 @@ export async function addMark(data: Omit<Mark, "id">) {
       throw new Error(`Practical marks must be between 0 and ${maxP}.`);
     }
   }
+  // The student must actually be enrolled in the class the mark is
+  // recorded under (F-7ed380b638) — never trust the supplied pairing.
+  if (!data.class_id) throw new Error("Class is required to record marks.");
+  await assertStudentInClass(data.student_id, data.class_id, { requireActive: true });
   const year = normalizeAcademicYear(data.academic_year) ?? data.academic_year;
   if (year) {
     // Same deterministic id as bulk entry, so single + bulk edits converge
@@ -169,6 +312,9 @@ export async function bulkSetMarks(
       }
     }
   }
+  // Every entry's student must be enrolled in its class_id before the
+  // batch is built (F-7ed380b638); one foreign student rejects the save.
+  await assertStudentsInClass(entries, { requireActive: true });
   const ids = entries.map((e) =>
     `${e.student_id}_${e.subject_id}_${e.exam_term}_${normalizeAcademicYear(e.academic_year) ?? e.academic_year}`
       .replace(/[^A-Za-z0-9._-]/g, "_")
@@ -282,6 +428,13 @@ export async function updateMarkWithRevision(
   if (obtained !== undefined && (obtained < 0 || obtained > max)) {
     throw new Error(`Marks obtained must be between 0 and ${max}.`);
   }
+  // Resulting student/class pairing must be a real enrolment
+  // (F-7ed380b638). Archived/graduated students may still be corrected,
+  // so no active-roster requirement here.
+  const studentId = data.student_id ?? cur.student_id;
+  const classId = data.class_id ?? cur.class_id;
+  if (!classId) throw new Error("Class is required to record marks.");
+  await assertStudentInClass(studentId, classId);
   const batch = writeBatch(db!);
   batch.update(doc(db!, "marks", id), clean(data));
   const revRef = doc(col.mark_revisions());
@@ -860,7 +1013,8 @@ async function uploadToCloudinary(file: File, folder: string): Promise<string> {
     const body = await res.json().catch(() => ({}));
     throw new Error((body as { error?: string }).error || "Upload failed.");
   }
-  const { cloudName, apiKey, timestamp, signature, public_id } = await res.json();
+  const { cloudName, apiKey, timestamp, signature, public_id, allowed_formats, overwrite, type } =
+    await res.json();
 
   const form = new FormData();
   form.append("file", file);
@@ -869,6 +1023,12 @@ async function uploadToCloudinary(file: File, folder: string): Promise<string> {
   form.append("signature", signature);
   form.append("public_id", public_id);
   form.append("folder", folder);
+  // Signed restrictions must be echoed exactly or Cloudinary rejects the
+  // signature. `type=authenticated` for identity documents keeps their
+  // stored URL from being publicly viewable (signed delivery instead).
+  if (allowed_formats) form.append("allowed_formats", allowed_formats);
+  if (overwrite !== undefined) form.append("overwrite", String(overwrite));
+  if (type) form.append("type", type);
 
   const up = await fetch(
     `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
@@ -938,8 +1098,15 @@ export async function deleteFeeStructure(id: string) {
 
 /** All attendance records (for reports/analytics). */
 export async function listAttendance(): Promise<AttendanceEntry[]> {
-  const snap = await getDocs(col.attendance());
-  return snap.docs.map((d) => ({ ...(d.data() as AttendanceEntry), id: d.id }));
+  try {
+    const snap = await getDocs(col.attendance());
+    return snap.docs.map((d) => ({ ...(d.data() as AttendanceEntry), id: d.id }));
+  } catch (e) {
+    if (!isPermissionDenied(e)) throw e;
+    const classIds = [...new Set((await ownAssignments()).map((a) => a.class_id).filter(Boolean))];
+    const snaps = await Promise.all(classIds.map((c) => getDocs(query(col.attendance(), where("class_id", "==", c)))));
+    return snaps.flatMap((sn) => sn.docs.map((d) => ({ ...(d.data() as AttendanceEntry), id: d.id })));
+  }
 }
 
 /** Exam definitions (selector) and their scheduled sessions. */
@@ -1266,8 +1433,16 @@ export async function collectLoanFine(id: string, fine: number) {
 }
 
 export async function listAssignments(): Promise<Assignment[]> {
-  const snap = await getDocs(col.assignments());
-  return snap.docs.map((d) => ({ ...(d.data() as Assignment), id: d.id }));
+  try {
+    const snap = await getDocs(col.assignments());
+    return snap.docs.map((d) => ({ ...(d.data() as Assignment), id: d.id }));
+  } catch (e) {
+    if (!isPermissionDenied(e)) throw e;
+    const email = auth?.currentUser?.email;
+    if (!email) return [];
+    const snap = await getDocs(query(col.assignments(), where("email", "==", email)));
+    return snap.docs.map((d) => ({ ...(d.data() as Assignment), id: d.id }));
+  }
 }
 
 /** One class teacher per class. Reassigning (or empty email to unassign) overwrites the doc. */
