@@ -10,14 +10,15 @@ import {
   canTransition,
   consentGate,
   duePosts,
-  isPlatformId,
   isStalePublishing,
+  normalizeSocialPost,
   publishClaimDecision,
   resultComplete,
   statusForResults,
   validatePost,
   validateScheduleTime,
   type PlatformId,
+  type PublishMode,
   type PlatformResult,
   type PostStatus,
   type SocialPost,
@@ -107,49 +108,39 @@ export function socialModuleStatus() {
 // ---------- post loading / validation ----------
 
 export function postFromDoc(doc: FsDoc): SocialPost {
-  const platforms = Array.isArray(doc.platforms)
-    ? (doc.platforms.filter(isPlatformId) as PlatformId[])
-    : [];
-  return {
-    id: doc.id,
-    text: typeof doc.text === "string" ? doc.text : "",
-    title: typeof doc.title === "string" ? doc.title : undefined,
-    link: typeof doc.link === "string" ? doc.link : undefined,
-    media: Array.isArray(doc.media)
-      ? (doc.media as SocialPost["media"]).filter(
-          (m) => m && (m.type === "image" || m.type === "video") && typeof m.url === "string"
-        )
-      : [],
-    platforms,
-    status: (typeof doc.status === "string" ? doc.status : "draft") as PostStatus,
-    scheduled_at: typeof doc.scheduled_at === "string" ? doc.scheduled_at : null,
-    consent:
-      doc.consent && typeof doc.consent === "object"
-        ? (doc.consent as SocialPost["consent"])
-        : {},
-    created_by_uid: typeof doc.created_by_uid === "string" ? doc.created_by_uid : "",
-    created_by_email: typeof doc.created_by_email === "string" ? doc.created_by_email : "",
-    created_at: typeof doc.created_at === "string" ? doc.created_at : "",
-    updated_at: typeof doc.updated_at === "string" ? doc.updated_at : "",
-    approved_by_uid: typeof doc.approved_by_uid === "string" ? doc.approved_by_uid : undefined,
-    approved_by_email:
-      typeof doc.approved_by_email === "string" ? doc.approved_by_email : undefined,
-    approved_at: typeof doc.approved_at === "string" ? doc.approved_at : undefined,
-    published_at: typeof doc.published_at === "string" ? doc.published_at : undefined,
-    results:
-      doc.results && typeof doc.results === "object"
-        ? (doc.results as SocialPost["results"])
-        : undefined,
-    last_error: typeof doc.last_error === "string" ? doc.last_error : undefined,
-  };
+  return normalizeSocialPost(doc.id, doc);
 }
 
-async function loadPost(db: SocialDb, postId: string): Promise<SocialPost> {
+async function loadPost(
+  db: SocialDb,
+  postId: string
+): Promise<{ post: SocialPost; updateTime: string }> {
   if (!postId || postId.length > 200 || postId.includes("/"))
     throw new SocialServiceError(400, "Invalid post id.");
-  const doc = await db.get("social_posts", postId);
-  if (!doc) throw new SocialServiceError(404, "Post not found.");
-  return postFromDoc(doc);
+  const found = await db.getWithUpdateTime("social_posts", postId);
+  if (!found) throw new SocialServiceError(404, "Post not found.");
+  return { post: postFromDoc(found.doc), updateTime: found.updateTime };
+}
+
+/** Patch preconditioned on the version we read, so a concurrent transition
+ *  or publish claim is never silently overwritten. A lost race is a 409
+ *  reload-and-retry conflict, not a partial write. */
+async function patchPostOrConflict(
+  db: SocialDb,
+  postId: string,
+  fields: Record<string, unknown>,
+  updateTime: string
+): Promise<void> {
+  try {
+    await db.patch("social_posts", postId, fields, updateTime || undefined);
+  } catch (e) {
+    if (e instanceof SocialStoreError && (e.status === 412 || e.status === 409))
+      throw new SocialServiceError(
+        409,
+        "This post changed while you were acting on it (another transition or publish won). Reload and check its status before retrying."
+      );
+    throw e;
+  }
 }
 
 /** Caption + consent validation that must pass before approval, scheduling
@@ -189,7 +180,7 @@ export async function transitionPost(
   actor: Actor,
   scheduledAt?: string
 ): Promise<SocialPost> {
-  const post = await loadPost(db, postId);
+  const { post, updateTime } = await loadPost(db, postId);
   const isAdmin = actor.role === "Admin";
   const isOwner = post.created_by_uid === actor.uid;
   const now = new Date().toISOString();
@@ -201,11 +192,12 @@ export async function transitionPost(
         `A ${post.status.replace(/_/g, " ")} post cannot move to ${to.replace(/_/g, " ")}.`
       );
     }
-    await db.patch("social_posts", post.id, {
-      status: to,
-      updated_at: now,
-      ...extra,
-    });
+    await patchPostOrConflict(
+      db,
+      post.id,
+      { status: to, updated_at: now, ...extra },
+      updateTime
+    );
     await auditSocial(db, {
       action: `post_${action}`,
       post_id: post.id,
@@ -283,13 +275,18 @@ export async function transitionPost(
         },
       };
       const status = statusForResults(results, post.platforms);
-      await db.patch("social_posts", post.id, {
-        status,
-        results,
-        updated_at: now,
-        published_at: status === "published" ? now : post.published_at ?? null,
-        last_error: status === "published" ? null : post.last_error ?? null,
-      });
+      await patchPostOrConflict(
+        db,
+        post.id,
+        {
+          status,
+          results,
+          updated_at: now,
+          published_at: status === "published" ? now : post.published_at ?? null,
+          last_error: status === "published" ? null : post.last_error ?? null,
+        },
+        updateTime
+      );
       await auditSocial(db, {
         action: "post_manual_completed",
         platform: "whatsapp",
@@ -364,7 +361,8 @@ async function accountTokens(
 export async function publishPost(
   db: SocialDb,
   stalePost: SocialPost,
-  actor: Actor
+  actor: Actor,
+  opts: { mode?: PublishMode; now?: Date } = {}
 ): Promise<SocialPost> {
   // Claim: re-read fresh and flip to `publishing` preconditioned on the
   // read version, so concurrent publish/retry/cron cannot double-post.
@@ -372,9 +370,12 @@ export async function publishPost(
   const found = await db.getWithUpdateTime("social_posts", stalePost.id);
   if (!found) throw new SocialServiceError(404, "Post not found.");
   const post = postFromDoc(found.doc);
-  assertPublishable(post, { forPublish: true });
-  const decision = publishClaimDecision(post);
+  // Claim decision on the FRESH read first: cron must still find the post
+  // scheduled+due (not unscheduled/edited to draft since selection), and a
+  // rejected claim must not be masked by content validation.
+  const decision = publishClaimDecision(post, opts.now ?? new Date(), opts.mode ?? "admin");
   if (!decision.ok) throw new SocialServiceError(409, decision.error!);
+  assertPublishable(post, { forPublish: true });
 
   const now = new Date().toISOString();
   try {
@@ -489,7 +490,12 @@ export async function dispatchDuePosts(
   const summary = { due: due.length, published: 0, partial: 0, failed: 0 };
   for (const post of due) {
     try {
-      const done = await publishPost(db, post, { uid: "cron", email: "", role: "Admin" });
+      const done = await publishPost(
+        db,
+        post,
+        { uid: "cron", email: "", role: "Admin" },
+        { mode: "cron", now }
+      );
       if (done.status === "published") summary.published += 1;
       else if (done.status === "partial") summary.partial += 1;
       else summary.failed += 1;
