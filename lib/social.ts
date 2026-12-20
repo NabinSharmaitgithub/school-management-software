@@ -297,6 +297,101 @@ export type SocialPost = {
   last_error?: string;
 };
 
+const PLATFORM_RESULT_STATUSES: PlatformResultStatus[] = [
+  "published",
+  "failed",
+  "not_configured",
+  "not_connected",
+  "manual_required",
+  "manual_completed",
+];
+
+const str = (v: unknown): string | undefined =>
+  typeof v === "string" ? v : undefined;
+const plainObject = (v: unknown): Record<string, unknown> | null =>
+  v !== null && typeof v === "object" && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : null;
+
+/** Coerce a stored social_posts document (Firestore rules only bound list
+ *  lengths, not element/field types) into a safe SocialPost. Unknown
+ *  platforms/statuses and malformed media/results/consent entries are
+ *  dropped rather than crashing renderers or the publish path. */
+export function normalizeSocialPost(id: string, raw: unknown): SocialPost {
+  const doc = plainObject(raw) ?? {};
+  const platforms: PlatformId[] = [];
+  if (Array.isArray(doc.platforms))
+    for (const p of doc.platforms)
+      if (isPlatformId(p) && !platforms.includes(p)) platforms.push(p);
+  const media: SocialMedia[] = [];
+  if (Array.isArray(doc.media))
+    for (const m of doc.media) {
+      const entry = plainObject(m);
+      if (
+        entry &&
+        (entry.type === "image" || entry.type === "video") &&
+        typeof entry.url === "string"
+      )
+        media.push({
+          type: entry.type,
+          url: entry.url,
+          ...(typeof entry.alt_text === "string" ? { alt_text: entry.alt_text } : {}),
+        });
+    }
+  const consentRaw = plainObject(doc.consent) ?? {};
+  const consent: ConsentChecklist = {};
+  for (const key of [
+    "identifiable_students",
+    "guardian_consent_confirmed",
+    "no_sensitive_info",
+    "caption_approved",
+  ] as const)
+    if (typeof consentRaw[key] === "boolean") consent[key] = consentRaw[key];
+  let results: SocialPost["results"];
+  const resultsRaw = plainObject(doc.results);
+  if (resultsRaw) {
+    results = {};
+    for (const [key, value] of Object.entries(resultsRaw)) {
+      if (!isPlatformId(key)) continue;
+      const r = plainObject(value);
+      if (!r || !PLATFORM_RESULT_STATUSES.includes(r.status as PlatformResultStatus))
+        continue;
+      results[key] = {
+        status: r.status as PlatformResultStatus,
+        external_post_id: str(r.external_post_id),
+        url: str(r.url),
+        error: str(r.error),
+        attempted_at: str(r.attempted_at),
+        manual_completed_by: str(r.manual_completed_by),
+        manual_completed_at: str(r.manual_completed_at),
+      };
+    }
+  }
+  return {
+    id,
+    text: str(doc.text) ?? "",
+    title: str(doc.title),
+    link: str(doc.link),
+    media,
+    platforms,
+    status: POST_STATUSES.includes(doc.status as PostStatus)
+      ? (doc.status as PostStatus)
+      : "draft",
+    scheduled_at: str(doc.scheduled_at) ?? null,
+    consent,
+    created_by_uid: str(doc.created_by_uid) ?? "",
+    created_by_email: str(doc.created_by_email) ?? "",
+    created_at: str(doc.created_at) ?? "",
+    updated_at: str(doc.updated_at) ?? "",
+    approved_by_uid: str(doc.approved_by_uid),
+    approved_by_email: str(doc.approved_by_email),
+    approved_at: str(doc.approved_at),
+    published_at: str(doc.published_at),
+    results,
+    last_error: str(doc.last_error),
+  };
+}
+
 /** Fields a client may write on social_posts (mirrored in firestore.rules).
  *  Status/outcome fields beyond draft/pending_approval are server-only. */
 export const CLIENT_POST_FIELDS = [
@@ -381,11 +476,31 @@ export function isStalePublishing(
   return !Number.isFinite(t) || now.getTime() - t > PUBLISHING_STALE_MS;
 }
 
-/** Whether a publish/retry may claim this post right now. */
+export type PublishMode = "admin" | "cron";
+
+/** Whether a publish/retry may claim this post right now.
+ *  Admin publish_now/retry may start from draft/approved/etc. Cron dispatch
+ *  is stricter: at claim time the post must STILL be scheduled and due (it
+ *  may have been unscheduled or edited back to draft after selection), or
+ *  a stale `publishing` post being recovered. */
 export function publishClaimDecision(
-  post: { status: PostStatus; updated_at?: string },
-  now: Date = new Date()
+  post: { status: PostStatus; updated_at?: string; scheduled_at?: string | null },
+  now: Date = new Date(),
+  mode: PublishMode = "admin"
 ): { ok: boolean; error?: string } {
+  if (mode === "cron") {
+    if (post.status === "publishing" && isStalePublishing(post, now))
+      return { ok: true };
+    const dueAt =
+      typeof post.scheduled_at === "string" ? Date.parse(post.scheduled_at) : NaN;
+    if (post.status === "scheduled" && Number.isFinite(dueAt) && dueAt <= now.getTime())
+      return { ok: true };
+    return {
+      ok: false,
+      error:
+        "This post is no longer scheduled and due (it may have been unscheduled or edited after selection), so cron will not publish it.",
+    };
+  }
   switch (post.status) {
     case "draft":
     case "approved":

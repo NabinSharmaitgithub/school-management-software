@@ -36,6 +36,9 @@ export function middleware(_req: NextRequest) {
       "https://fcm.googleapis.com",
       "https://www.googleapis.com",
       "https://api.cloudinary.com",
+      // lib/pdf-font.ts fetches the Noto Sans Devanagari TTF from gstatic
+      // at PDF-export time (fetch is governed by connect-src, not font-src)
+      "https://fonts.gstatic.com",
       // Firebase Auth popup/redirect handler + App Check (reCAPTCHA) if enabled
       "https://*.firebaseapp.com",
       "https://www.google.com",
