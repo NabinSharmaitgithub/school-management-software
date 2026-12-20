@@ -18,11 +18,13 @@ import {
   isPhoneOptedOut,
   maskPhone,
   mergePreferences,
+  mergeSchoolNotificationSettings,
   nepalLocalPhone,
   normalizeNepalPhone,
   resolveRecipients,
   smsSegments,
   smsText,
+  truncateSmsToSegments,
   templates,
   type AudienceSpec,
   type DirectoryStaff,
@@ -157,10 +159,19 @@ function decodeValue(v: FsValue | undefined): unknown {
 
 export type FsDoc = { id: string; [key: string]: unknown };
 
-function decodeDoc(doc: { name?: string; fields?: Record<string, FsValue> }): FsDoc {
+/**
+ * Decode a Firestore REST document. The real document id is re-asserted
+ * AFTER copying fields (F-5a4f09b3b6): a client-written `id` field in a
+ * student/preferences doc must never spoof another record's identity.
+ */
+export function decodeDoc(doc: { name?: string; fields?: Record<string, FsValue> }): FsDoc {
   const id = (doc.name ?? "").split("/").pop() ?? "";
   const out: FsDoc = { id };
-  for (const [k, v] of Object.entries(doc.fields ?? {})) out[k] = decodeValue(v);
+  for (const [k, v] of Object.entries(doc.fields ?? {})) {
+    if (k === "id") continue;
+    out[k] = decodeValue(v);
+  }
+  out.id = id;
   return out;
 }
 
@@ -250,6 +261,41 @@ class FirestoreAdmin {
       }),
     });
     if (!res?.ok) throw new Error(`Firestore patch ${collection} failed (${res?.status})`);
+  }
+
+  /**
+   * Atomically increment a numeric field via a Firestore transform
+   * commit and return the new value. Creates the doc if absent. This is
+   * the reservation primitive for the cumulative daily send caps: the
+   * increment is atomic across server instances, unlike read-then-patch.
+   * Throws on failure so callers can fail closed (do not send).
+   */
+  async incrementCounter(collection: string, id: string, by = 1): Promise<number> {
+    const document =
+      `projects/${this.projectId}/databases/(default)/documents/${collection}/${id}`;
+    const res = await this.call(`:commit`, {
+      method: "POST",
+      body: JSON.stringify({
+        writes: [
+          {
+            transform: {
+              document,
+              fieldTransforms: [
+                { fieldPath: "count", increment: { integerValue: String(by) } },
+              ],
+            },
+          },
+        ],
+      }),
+    });
+    if (!res?.ok) throw new Error(`Firestore counter ${collection} failed (${res?.status})`);
+    const data = (await res.json().catch(() => null)) as {
+      writeResults?: { transformResults?: FsValue[] }[];
+    } | null;
+    const value = data?.writeResults?.[0]?.transformResults?.[0];
+    const count = Number(value?.integerValue ?? value?.doubleValue);
+    if (!Number.isFinite(count)) throw new Error(`Firestore counter ${collection} unreadable`);
+    return count;
   }
 
   async delete(collection: string, id: string) {
@@ -427,12 +473,46 @@ async function sendPush(
   const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
   if (res.ok && body?.name) return { ok: true, providerMessageId: String(body.name) };
   const errText = JSON.stringify(body ?? {});
-  const invalid =
-    errText.includes("UNREGISTERED") ||
-    errText.includes("registration-token-not-registered") ||
-    errText.includes("INVALID_ARGUMENT");
-  return { ok: false, error: `fcm_${res.status}`, invalidToken: invalid };
+  return {
+    ok: false,
+    error: `fcm_${res.status}`,
+    invalidToken: isInvalidFcmTokenError(errText),
+  };
 }
+
+/**
+ * Only a genuinely unregistered token may be deleted (F-cf6c3ba327).
+ * INVALID_ARGUMENT is FCM's generic payload error (e.g. oversized body)
+ * and must never wipe a valid device registration.
+ */
+export function isInvalidFcmTokenError(errText: string): boolean {
+  return (
+    errText.includes("UNREGISTERED") ||
+    errText.includes("registration-token-not-registered")
+  );
+}
+
+const utf8Bytes = (text: string) => new TextEncoder().encode(text).length;
+
+/** Truncate to a UTF-8 byte budget (never splitting a code point). */
+export function truncateUtf8(text: string, maxBytes: number): string {
+  if (maxBytes <= 0) return "";
+  if (utf8Bytes(text) <= maxBytes) return text;
+  let out = "";
+  let bytes = 0;
+  for (const ch of text) {
+    const n = utf8Bytes(ch);
+    if (bytes + n > maxBytes) break;
+    out += ch;
+    bytes += n;
+  }
+  return out;
+}
+
+/** FCM data payloads are capped at ~4KB; keep title+body+href+category
+ *  well under it in BYTES (2000 Devanagari chars ≈ 6KB). The full text
+ *  remains in the in-app inbox the push links to. */
+export const FCM_DATA_MAX_BYTES = 3000;
 
 /**
  * Data-only FCM payload (no `notification` block): with a notification
@@ -447,9 +527,19 @@ export function fcmMessagePayload(
   category: NotificationCategory,
   appUrl = ""
 ) {
+  const href = truncateUtf8(msg.href, 500);
+  const title = truncateUtf8(msg.title, 500);
+  const bodyBudget = Math.max(
+    0,
+    FCM_DATA_MAX_BYTES - utf8Bytes(title) - utf8Bytes(href) - utf8Bytes(category) - 64
+  );
+  const body =
+    utf8Bytes(msg.body) <= bodyBudget
+      ? msg.body
+      : `${truncateUtf8(msg.body, Math.max(0, bodyBudget - 3))}…`;
   return {
     token,
-    data: { title: msg.title, body: msg.body, href: msg.href, category },
+    data: { title, body, href, category },
     webpush: {
       headers: { Urgency: "high" },
       ...(appUrl.startsWith("https://")
@@ -511,12 +601,202 @@ export class NotificationDispatchError extends Error {
 }
 
 type Job = {
+  kind: NotificationEvent["kind"];
   category: NotificationCategory;
   message: NotificationMessage;
   audience: AudienceSpec;
   dedupeBase: string;
   channels: { push: boolean; sms: boolean };
 };
+
+// ---------- teacher scope (F-8c854ee9c5 / F-e7125a58db) ----------
+
+export type AssignmentLike = {
+  [key: string]: unknown;
+  type?: unknown;
+  class_id?: unknown;
+  email?: unknown;
+};
+
+/** Classes a teacher is class/subject teacher of, by assignment email. */
+export function teacherClassIds(
+  assignments: AssignmentLike[],
+  email: string
+): Set<string> {
+  const mine = email.trim().toLowerCase();
+  const out = new Set<string>();
+  if (!mine) return out;
+  for (const a of assignments) {
+    if (
+      (a.type === "class_teacher" || a.type === "subject_teacher") &&
+      typeof a.class_id === "string" &&
+      typeof a.email === "string" &&
+      a.email.trim().toLowerCase() === mine
+    )
+      out.add(a.class_id);
+  }
+  return out;
+}
+
+/**
+ * Whether a Teacher event targets only their assigned classes/students.
+ * Admin scope is checked by the caller (full scope). Attendance/results
+ * students must exist and belong to an assigned class; a broadcast may
+ * name only assigned classes. Returns an error message, or null if in
+ * scope (or the kind needs no class scope, e.g. test-to-self).
+ */
+export function teacherScopeError(
+  event: NotificationEvent,
+  assignedClassIds: Set<string>,
+  students: { id: string; class_id?: unknown }[]
+): string | null {
+  const outOfScope =
+    "This notification targets a class or student outside your assigned classes.";
+  switch (event.kind) {
+    case "broadcast": {
+      const classIds = event.audience.class_ids ?? [];
+      if (!classIds.length || classIds.some((id) => !assignedClassIds.has(id)))
+        return outOfScope;
+      return null;
+    }
+    case "attendance_absent":
+    case "results_published": {
+      if (
+        event.kind === "attendance_absent" &&
+        event.class_id &&
+        !assignedClassIds.has(event.class_id)
+      )
+        return outOfScope;
+      const byId = new Map(students.map((st) => [st.id, st]));
+      for (const studentId of event.student_ids) {
+        const student = byId.get(studentId);
+        if (!student || typeof student.class_id !== "string") return outOfScope;
+        if (!assignedClassIds.has(student.class_id)) return outOfScope;
+        if (
+          event.kind === "attendance_absent" &&
+          event.class_id &&
+          student.class_id !== event.class_id
+        )
+          return outOfScope;
+      }
+      return null;
+    }
+    default:
+      return null;
+  }
+}
+
+// ---------- server-namespaced dedupe (F-57d1149c66 / F-e7125a58db) ----------
+
+type Actor = { uid: string; email: string; role: string | null };
+
+/**
+ * Caller occurrence discriminators are honoured for Admins only. For a
+ * teacher, varying `occurrence` must not re-send the same attendance /
+ * results event (the deterministic kind+student+date/term key dedupes).
+ */
+export function effectiveOccurrence(
+  occurrence: string | undefined,
+  actor: Actor
+): string | undefined {
+  return actor.role === "Admin" ? occurrence : undefined;
+}
+
+/**
+ * Broadcast dedupe base, always namespaced by kind + actor so a caller
+ * key can never pre-claim a fee/attendance/results/leave slot. Non-admin
+ * caller keys are ignored entirely: the base derives server-side from
+ * actor + content + audience + channels, so identical repeats dedupe
+ * (cumulative caps bound reworded repeats).
+ */
+export function broadcastDedupeBase(
+  event: Extract<NotificationEvent, { kind: "broadcast" }>,
+  actor: Actor
+): string {
+  if (actor.role !== "Admin" || !event.dedupe_key) {
+    const content = dedupeKey([
+      event.title,
+      event.body,
+      JSON.stringify(event.audience),
+      event.channels?.sms ? "sms" : "nosms",
+      event.channels?.push === false ? "nopush" : "push",
+    ]);
+    return `broadcast:${actor.uid}:${content}`;
+  }
+  return `broadcast:${actor.uid}:${event.dedupe_key}`;
+}
+
+// ---------- cumulative daily caps (F-5c2c22feb7 / F-eab085adfc) ----------
+
+export type NotificationCaps = {
+  /** SMS segments per actor per day (Asia/Kathmandu). */
+  smsActorPerDay: number;
+  /** SMS segments per actor+recipient phone per day. */
+  smsRecipientPerDay: number;
+  pushActorPerDay: number;
+  pushRecipientPerDay: number;
+  /** Test sends are capped separately and much lower, in addition. */
+  testSmsActorPerDay: number;
+  testSmsRecipientPerDay: number;
+  testPushActorPerDay: number;
+  /** Segment budget for one SMS text (cost per message). */
+  smsMaxSegments: number;
+};
+
+/**
+ * Reasonable daily ceilings: a teacher can SMS a few whole classes and
+ * send attendance/results alerts, but cannot spam or run up the bill;
+ * an admin can run school-wide sends, still capped. Test sends (incl.
+ * admin test to an entered phone) are tightly capped.
+ */
+export function notificationCaps(role: string | null): NotificationCaps {
+  return role === "Admin"
+    ? {
+        smsActorPerDay: 3000,
+        smsRecipientPerDay: 20,
+        pushActorPerDay: 10000,
+        pushRecipientPerDay: 60,
+        testSmsActorPerDay: 20,
+        testSmsRecipientPerDay: 5,
+        testPushActorPerDay: 50,
+        smsMaxSegments: 8,
+      }
+    : {
+        smsActorPerDay: 300,
+        smsRecipientPerDay: 10,
+        pushActorPerDay: 1000,
+        pushRecipientPerDay: 30,
+        testSmsActorPerDay: 10,
+        testSmsRecipientPerDay: 5,
+        testPushActorPerDay: 20,
+        smsMaxSegments: 3,
+      };
+}
+
+/**
+ * Counter doc id in notification_usage (server-only collection).
+ * Hash-only: the slug form would embed recipient phone numbers / uids
+ * in document ids.
+ */
+export function usageCounterId(parts: (string | number)[]): string {
+  return `usage-${dedupeKey(["usage", ...parts]).split("-").pop()}`;
+}
+
+/**
+ * Reserve `units` against a daily cap via an atomic counter increment.
+ * Returns false when the reservation exceeds the cap (nothing may be
+ * sent). Counter failures throw — callers fail closed.
+ */
+export async function reserveUsage(
+  increment: (counterId: string, units: number) => Promise<number>,
+  counterId: string,
+  units: number,
+  cap: number
+): Promise<boolean> {
+  if (units < 1 || cap < 1) return false;
+  const count = await increment(counterId, units);
+  return count <= cap;
+}
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 const num = (v: unknown) => (typeof v === "number" ? v : Number(v ?? 0) || 0);
@@ -550,6 +830,7 @@ async function buildJobs(
         const s = await db.get("students", studentId);
         if (!s) continue;
         jobs.push({
+          kind: event.kind,
           category: "attendance",
           message: templates.attendanceAbsent({
             studentName: str(s.name) || "Your child",
@@ -557,7 +838,7 @@ async function buildJobs(
             schoolName,
           }),
           audience: { student_ids: [studentId] },
-          dedupeBase: `attendance:${studentId}:${event.date}${event.occurrence ? `:${event.occurrence}` : ""}`,
+          dedupeBase: `attendance:${studentId}:${event.date}${effectiveOccurrence(event.occurrence, actor) ? `:${effectiveOccurrence(event.occurrence, actor)}` : ""}`,
           channels: { push: true, sms: true },
         });
       }
@@ -569,6 +850,7 @@ async function buildJobs(
         const inv = await db.get("fee_invoices", invoiceId);
         if (!inv) continue;
         jobs.push({
+          kind: event.kind,
           category: "fee",
           message: templates.feeInvoice({
             studentName: str(inv.student_name) || "your child",
@@ -577,7 +859,7 @@ async function buildJobs(
             month: str(inv.month) || undefined,
           }),
           audience: { student_ids: [str(inv.student_id)] },
-          dedupeBase: `fee-invoice:${invoiceId}${event.occurrence ? `:${event.occurrence}` : ""}`,
+          dedupeBase: `fee-invoice:${invoiceId}${effectiveOccurrence(event.occurrence, actor) ? `:${effectiveOccurrence(event.occurrence, actor)}` : ""}`,
           channels: { push: true, sms: true },
         });
       }
@@ -594,6 +876,7 @@ async function buildJobs(
         if (!outstanding || !due || inv.status === "PAID") continue;
         if (due >= today && due <= soon) {
           jobs.push({
+            kind: event.kind,
             category: "fee",
             message: templates.feeDueSoon({
               studentName: str(inv.student_name) || "your child",
@@ -609,6 +892,7 @@ async function buildJobs(
             (Date.parse(today) - Date.parse(due)) / 86_400_000
           );
           jobs.push({
+            kind: event.kind,
             category: "fee",
             message: templates.feeOverdue({
               studentName: str(inv.student_name) || "your child",
@@ -630,13 +914,14 @@ async function buildJobs(
         const s = await db.get("students", studentId);
         if (!s) continue;
         jobs.push({
+          kind: event.kind,
           category: "results",
           message: templates.resultsPublished({
             studentName: str(s.name) || "Your child",
             examTerm: event.exam_term,
           }),
           audience: { student_ids: [studentId] },
-          dedupeBase: `results:${studentId}:${event.exam_term}${event.occurrence ? `:${event.occurrence}` : ""}`,
+          dedupeBase: `results:${studentId}:${event.exam_term}${effectiveOccurrence(event.occurrence, actor) ? `:${effectiveOccurrence(event.occurrence, actor)}` : ""}`,
           channels: { push: true, sms: true },
         });
       }
@@ -647,6 +932,7 @@ async function buildJobs(
       if (!leave || (leave.status !== "approved" && leave.status !== "rejected")) return [];
       return [
         {
+          kind: event.kind,
           category: "leave",
           message: templates.leaveDecision({
             status: leave.status,
@@ -654,7 +940,7 @@ async function buildJobs(
             endDate: str(leave.end_date),
           }),
           audience: { staff_ids: [str(leave.staff_id)] },
-          dedupeBase: `leave:${event.leave_id}:${leave.status}${event.occurrence ? `:${event.occurrence}` : ""}`,
+          dedupeBase: `leave:${event.leave_id}:${leave.status}${effectiveOccurrence(event.occurrence, actor) ? `:${effectiveOccurrence(event.occurrence, actor)}` : ""}`,
           channels: { push: true, sms: true },
         },
       ];
@@ -662,10 +948,11 @@ async function buildJobs(
     case "broadcast":
       return [
         {
+          kind: event.kind,
           category: "broadcast",
           message: templates.broadcast({ title: event.title, body: event.body }),
           audience: event.audience,
-          dedupeBase: event.dedupe_key || `broadcast:${event.title}:${event.body}`,
+          dedupeBase: broadcastDedupeBase(event, actor),
           channels: {
             push: event.channels?.push !== false,
             sms: event.channels?.sms === true, // SMS costs money: explicit opt-in
@@ -675,6 +962,7 @@ async function buildJobs(
     case "test":
       return [
         {
+          kind: event.kind,
           category: "system",
           message: templates.test({ schoolName }),
           audience: { user_emails: [actor.email], phones: event.phone ? [event.phone] : undefined },
@@ -833,7 +1121,20 @@ export async function processNotificationEvent(
     };
   }
 
-  const [users, students, staff, prefsDocs, tokenDocs, schoolSettings] =
+  // Defence in depth: routes/outbox check this too, but the engine
+  // itself never sends outside the actor's role.
+  if (!eventAllowedForRole(event, actor.role)) {
+    throw new NotificationDispatchError(
+      403,
+      "You do not have permission to send this notification."
+    );
+  }
+  const needsScope =
+    actor.role === "Teacher" &&
+    (event.kind === "broadcast" ||
+      event.kind === "attendance_absent" ||
+      event.kind === "results_published");
+  const [users, students, staff, prefsDocs, tokenDocs, schoolSettings, privateSettings, assignments] =
     await Promise.all([
       db.list("users"),
       db.list("students"),
@@ -841,8 +1142,29 @@ export async function processNotificationEvent(
       db.list("notification_preferences"),
       db.list("device_tokens"),
       db.get("settings", "notifications"),
+      // Admin-only doc holding guardian SMS opt-out phones
+      // (F-8b653ee5b4); legacy opt-outs in the public doc are honoured
+      // server-side only until migrated.
+      db.get("settings", "notifications_private"),
+      needsScope ? db.list("assignments") : Promise.resolve([]),
     ]);
-  const school = (schoolSettings ?? null) as SchoolNotificationSettings | null;
+  const school = mergeSchoolNotificationSettings(
+    schoolSettings as SchoolNotificationSettings | null,
+    privateSettings as SchoolNotificationSettings | null,
+    { legacyOptOutFallback: true }
+  );
+  // Teacher scope (F-8c854ee9c5): broadcast/attendance/results targets
+  // must be in the teacher's assigned classes. Admin keeps full scope.
+  // For outbox events the actor here is the creator (see processOutbox),
+  // so an admin/cron dispatch cannot launder an out-of-scope event.
+  if (needsScope) {
+    const scopeError = teacherScopeError(
+      event,
+      teacherClassIds(assignments, actor.email),
+      students
+    );
+    if (scopeError) throw new NotificationDispatchError(403, scopeError);
+  }
   const prefsByKey = new Map<string, NotificationPreferences>();
   for (const p of prefsDocs) {
     const merged = mergePreferences(p as Partial<NotificationPreferences>);
@@ -862,7 +1184,75 @@ export async function processNotificationEvent(
 
   const jobs = await buildJobs(db, event, actor);
   const smsCap = Math.max(0, Number(process.env.SMS_MAX_PER_DISPATCH ?? 500) || 500);
-  let smsAttempted = 0;
+  let smsAttempted = 0; // segments attempted this dispatch
+  const caps = notificationCaps(actor.role);
+  const usageDay = todayKathmandu();
+  const incrementUsage = (counterId: string, units: number) =>
+    db.incrementCounter("notification_usage", counterId, units);
+  /**
+   * Reserve against the cumulative daily caps BEFORE any provider send
+   * (F-5c2c22feb7). Actor + actor/recipient counters persist in
+   * Firestore, so caps hold across dispatches, outbox and cron. Test
+   * sends reserve against their own lower caps in addition. A counter
+   * failure fails closed: the send is skipped_cap, never sent uncapped.
+   */
+  const reserveDaily = async (
+    channel: "sms" | "push",
+    recipientId: string,
+    units: number,
+    isTest: boolean
+  ): Promise<boolean> => {
+    try {
+      const actorCap =
+        channel === "sms" ? caps.smsActorPerDay : caps.pushActorPerDay;
+      const recipientCap =
+        channel === "sms" ? caps.smsRecipientPerDay : caps.pushRecipientPerDay;
+      if (
+        !(await reserveUsage(
+          incrementUsage,
+          usageCounterId([usageDay, channel, "actor", actor.uid]),
+          units,
+          actorCap
+        ))
+      )
+        return false;
+      if (
+        !(await reserveUsage(
+          incrementUsage,
+          usageCounterId([usageDay, channel, "recipient", actor.uid, recipientId]),
+          units,
+          recipientCap
+        ))
+      )
+        return false;
+      if (isTest) {
+        const testActorCap =
+          channel === "sms" ? caps.testSmsActorPerDay : caps.testPushActorPerDay;
+        if (
+          !(await reserveUsage(
+            incrementUsage,
+            usageCounterId([usageDay, channel, "test-actor", actor.uid]),
+            units,
+            testActorCap
+          ))
+        )
+          return false;
+        if (
+          channel === "sms" &&
+          !(await reserveUsage(
+            incrementUsage,
+            usageCounterId([usageDay, channel, "test-recipient", actor.uid, recipientId]),
+            units,
+            caps.testSmsRecipientPerDay
+          ))
+        )
+          return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const bump = (bag: Record<string, number>, status: string) => {
     bag[status] = (bag[status] ?? 0) + 1;
   };
@@ -961,6 +1351,13 @@ export async function processNotificationEvent(
         });
         if (!claimed) {
           summary.deduped++;
+        } else if (
+          status === "queued" &&
+          !(await reserveDaily("push", recipient.key, 1, job.kind === "test"))
+        ) {
+          status = "skipped_cap";
+          await db.patch("notification_deliveries", deliveryId, { status });
+          bump(summary.push, status);
         } else if (status === "queued") {
           let anyOk = false;
           for (const t of tokens.slice(0, 5)) {
@@ -990,7 +1387,10 @@ export async function processNotificationEvent(
       // SMS
       if (job.channels.sms) {
         const phone = recipient.phone ? normalizeNepalPhone(recipient.phone) : null;
-        const text = smsText(job.message);
+        // 480-char cap, then segment budget (teacher 3 / admin 8):
+        // a long Nepali text must not silently bill ~8 segments.
+        const text = truncateSmsToSegments(smsText(job.message), caps.smsMaxSegments);
+        const segments = smsSegments(text).segments;
         const deliveryId = dedupeKey([job.dedupeBase, recipient.key, "sms"]);
         let status: string;
         if (!channelAllowed(prefs, school, job.category, "sms")) status = "skipped_opt_out";
@@ -998,7 +1398,7 @@ export async function processNotificationEvent(
         else if (!phone) status = "skipped_no_phone";
         else if (smsPhonesDone.has(phone)) status = "skipped_duplicate_phone";
         else if (!smsProvider()?.configured) status = "not_configured";
-        else if (smsAttempted >= smsCap) status = "skipped_cap";
+        else if (smsAttempted + segments > smsCap) status = "skipped_cap";
         else status = "queued";
         const claimed = await claimDelivery(deliveryId, {
           category: job.category,
@@ -1010,14 +1410,22 @@ export async function processNotificationEvent(
           recipient_student_id: recipient.student_id,
           recipient_phone_masked: phone ? maskPhone(phone) : undefined,
           title: job.message.title,
-          segments: smsSegments(text).segments,
+          segments,
           dedupe_key: job.dedupeBase,
           created_at: now,
         });
         if (!claimed) {
           summary.deduped++;
+        } else if (
+          status === "queued" &&
+          phone &&
+          !(await reserveDaily("sms", phone, segments, job.kind === "test"))
+        ) {
+          status = "skipped_cap";
+          await db.patch("notification_deliveries", deliveryId, { status });
+          bump(summary.sms, status);
         } else if (status === "queued" && phone) {
-          smsAttempted++;
+          smsAttempted += segments;
           const result = await sendSms(phone, text);
           status = result.ok ? "sent" : "failed";
           if (result.ok) smsPhonesDone.add(phone);
@@ -1054,7 +1462,8 @@ export async function processNotificationEvent(
  * checked the category label), so it is re-validated here exactly like a
  * direct dispatch: shape via parseEvent, category bound to event.kind, and
  * kind+audience checked against BOTH the actor's role and the creator's
- * provisioned role — a teacher cannot queue a school-wide broadcast for an
+ * provisioned role and assigned-class scope — a teacher cannot queue a
+ * school-wide broadcast for an
  * admin/cron to dispatch later. Malformed or out-of-scope events are
  * marked `invalid` instead of 500ing or retrying forever. */
 export async function processOutbox(
@@ -1154,7 +1563,29 @@ export async function processOutbox(
     );
   }
 
-  const summary = await processNotificationEvent(event, actor);
+  // The creator is the effective sender: teacher scope, dedupe
+  // namespace and cumulative caps all bind to the creator, so an
+  // admin/cron dispatch cannot launder an out-of-scope or over-cap
+  // teacher event (F-8c854ee9c5). Only an orphaned event deliberately
+  // dispatched by an admin (handled above) sends as that admin.
+  const effectiveActor = creatorRole
+    ? {
+        uid: creatorUid || String(creatorDoc?.id ?? actor.uid),
+        email:
+          creatorEmail ||
+          (typeof creatorDoc?.email === "string" ? creatorDoc.email : actor.email),
+        role: creatorRole,
+      }
+    : actor;
+  let summary: DispatchSummary;
+  try {
+    summary = await processNotificationEvent(event, effectiveActor);
+  } catch (err) {
+    if (err instanceof NotificationDispatchError && err.status === 403) {
+      return markInvalid(err.message);
+    }
+    throw err;
+  }
   const outboxStatus = !summary.configured
     ? "not_configured"
     : (summary.retryable ?? 0) > 0
