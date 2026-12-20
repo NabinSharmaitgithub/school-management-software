@@ -1,9 +1,11 @@
 // Seeder: signs in as a pre-provisioned Admin via Firebase Auth REST, then
 // writes demo data via Firestore REST (subject to firestore.rules).
 //
-// Credentials come from the environment ONLY — never hardcode them here.
-// (Earlier revisions committed demo passwords; those accounts must be
-// treated as compromised and rotated/disabled. See FIREBASE_SETUP.md.)
+// Credentials come from the environment ONLY — never hardcode them here,
+// and never use a shared/demo password. (Earlier revisions committed demo
+// passwords; those accounts must be treated as compromised and
+// deleted/disabled or reset in Firebase Auth before this script is run
+// against any real project. See FIREBASE_SETUP.md.)
 //
 // Required env (shell or .env.local):
 //   NEXT_PUBLIC_FIREBASE_API_KEY, NEXT_PUBLIC_FIREBASE_PROJECT_ID
@@ -106,9 +108,10 @@ function roleOf(doc) {
 /**
  * Sign in as the seed admin and verify it is provisioned as Admin in
  * Firestore. Also ensures the teacher auth account exists (if configured)
- * and provisions users/{uid} + users/{email} Teacher records for it, plus
- * a users/{uid} record for the admin if only a legacy email record exists.
- * Returns the admin ID token.
+ * and provisions a users/{uid} Teacher record for it (uid-keyed ONLY —
+ * email-keyed duplicates resurrect deleted/demoted identities), plus a
+ * users/{uid} record for the admin if only a legacy email record exists.
+ * Legacy email-keyed copies for both are deleted. Returns the admin token.
  */
 async function getToken() {
   let admin;
@@ -125,7 +128,7 @@ async function getToken() {
   const adminUid = admin.localId;
 
   const uidDoc = await getDoc(token, "users", adminUid);
-  const emailDoc = uidDoc ? null : await getDoc(token, "users", SEED_EMAIL);
+  const emailDoc = roleOf(uidDoc) === "Admin" ? null : await getDoc(token, "users", SEED_EMAIL);
   if (roleOf(uidDoc) !== "Admin" && roleOf(emailDoc) !== "Admin") {
     throw new Error(
       `No provisioned Admin record found for ${SEED_EMAIL} ` +
@@ -134,11 +137,15 @@ async function getToken() {
         "Console first (see FIREBASE_SETUP.md). Refusing to seed."
     );
   }
-  // Migrate/ensure the uid-keyed record so legacy email-keyed access can go.
-  if (!uidDoc) {
+  // Migrate/ensure the uid-keyed record, then remove legacy email-keyed
+  // copies so a later delete/demote cannot be undone by a duplicate.
+  if (roleOf(uidDoc) !== "Admin") {
+    // Covers both missing uid record and a stale non-Admin uid copy next
+    // to a legacy Admin email copy: migrate the role before deleting it.
     await updateDoc(token, "users", adminUid, { email: SEED_EMAIL, role: "Admin" });
     console.log(`Provisioned users/${adminUid} (Admin) for the seed admin.`);
   }
+  await deleteLegacyUserCopies(token, SEED_EMAIL);
 
   if (TEACHER_EMAIL) {
     let teacher;
@@ -148,11 +155,12 @@ async function getToken() {
       teacher = await authCall("accounts:signUp", TEACHER_EMAIL, TEACHER_PASS);
       console.log(`Created teacher auth account ${TEACHER_EMAIL}.`);
     }
-    // Provision Teacher records (uid-keyed + legacy email-keyed) as admin.
-    // staff_id links the login to staff/st_1 for payslips/leave/attendance.
+    // Provision the Teacher record uid-keyed ONLY as admin; never create
+    // an email-keyed duplicate. staff_id links the login to staff/st_1
+    // for payslips/leave/attendance.
     const teacherRecord = { email: TEACHER_EMAIL, role: "Teacher", staff_id: "st_1" };
     await updateDoc(token, "users", teacher.localId, teacherRecord);
-    await updateDoc(token, "users", TEACHER_EMAIL, teacherRecord);
+    await deleteLegacyUserCopies(token, TEACHER_EMAIL);
     console.log(`Provisioned Teacher record for ${TEACHER_EMAIL}.`);
   }
   return token;
@@ -213,6 +221,29 @@ async function updateDoc(token, collectionPath, docId, data) {
   }
 }
 
+/** Delete a Firestore doc via REST; missing docs are fine. */
+async function deleteDoc(token, collectionPath, docId) {
+  const url =
+    `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/` +
+    `${collectionPath}/${encodeURIComponent(docId)}`;
+  const res = await fetch(url, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok && res.status !== 404) {
+    const body = await res.text();
+    throw new Error(`Delete ${collectionPath}/${docId} failed (${res.status}): ${body}`);
+  }
+}
+
+/** Remove legacy users/{email} + users/{lowercase email} copies. The
+ *  uid-keyed record must already exist (callers provision it first). */
+async function deleteLegacyUserCopies(token, email) {
+  for (const docId of new Set([email, email.toLowerCase()])) {
+    await deleteDoc(token, "users", docId);
+  }
+}
+
 const classes = [
   ["c7a", "Grade 7", "A"],
   ["c8a", "Grade 8", "A"],
@@ -233,11 +264,11 @@ const subjects = [
 ];
 
 const marks = [
-  ["m_1", "s_1", "subj_math", "Mid-term", 82, 100],
-  ["m_2", "s_1", "subj_eng", "Mid-term", 71, 100],
-  ["m_3", "s_2", "subj_math", "Mid-term", 95, 100],
-  ["m_4", "s_3", "subj_sci", "Final", 66, 100],
-  ["m_5", "s_4", "subj_eng", "Unit Test", 48, 50],
+  ["m_1", "s_1", "c7a", "subj_math", "Mid-term", 82, 100],
+  ["m_2", "s_1", "c7a", "subj_eng", "Mid-term", 71, 100],
+  ["m_3", "s_2", "c7a", "subj_math", "Mid-term", 95, 100],
+  ["m_4", "s_3", "c8a", "subj_sci", "Final", 66, 100],
+  ["m_5", "s_4", "c9a", "subj_eng", "Unit Test", 48, 50],
 ];
 
 const payments = [
@@ -358,9 +389,10 @@ async function main() {
     await writeDoc(token, "subjects", id, { name, code, description: desc });
   }
 
-  for (const [id, sid, subj, term, obt, max] of marks) {
+  for (const [id, sid, cls, subj, term, obt, max] of marks) {
     await writeDoc(token, "marks", id, {
-      student_id: sid, subject_id: subj, exam_term: term, marks_obtained: obt, max_marks: max,
+      student_id: sid, class_id: cls, subject_id: subj, exam_term: term,
+      marks_obtained: obt, max_marks: max, published: true,
     });
   }
 
