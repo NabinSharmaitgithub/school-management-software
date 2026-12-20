@@ -8,6 +8,7 @@ import { getInvoiceHydrated, getSchoolSettings } from "@/lib/data";
 import { invoiceBalance, pdfMoney, safeFilenamePart } from "@/lib/utils";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
+import { loadPdfFont, shapePdfText } from "@/lib/pdf-font";
 import type { FeeInvoice, SchoolSettings } from "@/lib/data";
 import { GlassButton, Skeleton, StatusPill } from "@/components/ui";
 
@@ -54,20 +55,24 @@ export default function InvoicePage({ params }: { params: { id: string } }) {
 
   const cur = (n: number) => `रु${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 
-  function downloadPdf() {
+  async function downloadPdf() {
     if (!inv || !school) return;
     const doc = new jsPDF();
+    // Devanagari font for Nepali school/student/fee-item names; helvetica fallback.
+    const font = await loadPdfFont(doc);
+    const t = (s: string) => shapePdfText(s, font);
+    doc.setFont(font, "normal");
     doc.setFontSize(16);
-    doc.text(school.school_name || "School", 14, 18);
+    doc.text(t(school.school_name || "School"), 14, 18);
     doc.setFontSize(11);
     doc.text(`Fee Invoice / Receipt #${inv.id}`, 14, 27);
-    doc.text(`Student: ${inv.student_name}  Class: ${inv.class_name}`, 14, 34);
+    doc.text(t(`Student: ${inv.student_name}  Class: ${inv.class_name}`), 14, 34);
     doc.text(`Period: ${monthLabel(inv.month)}  Due: ${inv.due_date}  Status: ${inv.status}`, 14, 41);
     autoTable(doc, {
       startY: 48,
       head: [["Fee Item", "Amount"]],
       body: [
-        ...inv.fee_items.map((f) => [f.name, pdfMoney(f.amount)]),
+        ...inv.fee_items.map((f) => [t(f.name), pdfMoney(f.amount)]),
         ["Sub-total", pdfMoney(inv.total)],
         ...(inv.discount > 0 ? [["Discount", `-${pdfMoney(inv.discount)}`]] : []),
         ...(inv.late_fee > 0 ? [["Late Fee", `+${pdfMoney(inv.late_fee)}`]] : []),
@@ -75,6 +80,8 @@ export default function InvoicePage({ params }: { params: { id: string } }) {
         ["Paid", pdfMoney(inv.paid)],
         ["Balance Due", pdfMoney(invoiceBalance(inv))],
       ],
+      styles: { font },
+      headStyles: { font },
     });
     doc.save(`invoice-${safeFilenamePart(inv.student_name, "student").toLowerCase()}-${safeFilenamePart(inv.month, "month")}.pdf`);
   }

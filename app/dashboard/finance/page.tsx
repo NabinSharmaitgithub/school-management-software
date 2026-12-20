@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
+import { loadPdfFont, shapePdfText } from "@/lib/pdf-font";
 import {
   listPayments,
   addPayment,
@@ -266,21 +267,29 @@ export default function FinancePage() {
     }
   }
 
-  function downloadReceipt(r: { number: string; inv: FeeInvoice; paid: number; method: string; date: string }) {
+  async function downloadReceipt(r: { number: string; inv: FeeInvoice; paid: number; method: string; date: string }) {
     const doc = new jsPDF({ unit: "mm", format: "a4" });
+    // Devanagari font for Nepali student/fee-item names; helvetica fallback.
+    const font = await loadPdfFont(doc);
+    const t = (s: string) => shapePdfText(s, font);
+    doc.setFont(font, "normal");
     doc.setFontSize(16);
     doc.text("Fee Payment Receipt", 14, 18);
     doc.setFontSize(10);
     doc.text(`Receipt No: ${r.number}`, 14, 28);
     doc.text(`Date: ${r.date}`, 14, 34);
-    doc.text(`Student: ${r.inv.student_name}`, 14, 44);
-    doc.text(`Class: ${r.inv.class_name}`, 14, 50);
+    doc.text(t(`Student: ${r.inv.student_name}`), 14, 44);
+    doc.text(t(`Class: ${r.inv.class_name}`), 14, 50);
     doc.text(`Period: ${monthLabel(r.inv.month)}`, 14, 56);
     const table = autoTable(doc, {
       startY: 64,
       head: [["Item", "Amount"]],
-      // pdfMoney, not CURR: jsPDF helvetica cannot render रु (Devanagari).
-      body: r.inv.fee_items.map((f) => [f.name, pdfMoney(f.amount)]),
+      // pdfMoney ("Rs.") kept for consistency even though the embedded
+      // font could render रु; helvetica fallback could not.
+      body: r.inv.fee_items.map((f) => [t(f.name), pdfMoney(f.amount)]),
+      styles: { font },
+      headStyles: { font },
+      footStyles: { font },
       foot: [
         ["Total", pdfMoney(r.inv.total)],
         ["Discount", `-${pdfMoney(r.inv.discount)}`],
@@ -291,7 +300,8 @@ export default function FinancePage() {
         ["Remaining balance", pdfMoney(Math.max(0, r.inv.payable - r.inv.paid))],
       ],
     });
-    doc.text(`Payment Method: ${r.method}`, 14, (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 10);
+    doc.setFont(font, "normal");
+    doc.text(t(`Payment Method: ${r.method}`), 14, (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 10);
     doc.save(`receipt-${safeFilenamePart(r.inv.student_name, "student").toLowerCase()}-${safeFilenamePart(r.inv.month, "month")}.pdf`);
   }
 
