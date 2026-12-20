@@ -68,15 +68,15 @@ def check(name, expect_allow, status, detail=""):
           + ("" if ok else f"  (expected {'allow' if expect_allow else 'deny'}) {detail[:300]}"))
 
 
-def sign_up(email, verified=False):
+def sign_up(email, verified=False, claims=None, uid_override=None):
     """Mint an unsigned emulator JWT (alg=none), as rules-unit-testing does.
     The Firestore emulator trusts these claims; production never sees them."""
     import base64, time
-    uid = email.split("@")[0].replace(".", "_") + "_uid"
+    uid = uid_override or email.split("@")[0].replace(".", "_") + "_uid"
     def b64(o):
         return base64.urlsafe_b64encode(json.dumps(o).encode()).rstrip(b"=").decode()
     now = int(time.time())
-    token = b64({"alg": "none", "typ": "JWT"}) + "." + b64({
+    token = b64({"alg": "none", "typ": "JWT"}) + "." + b64({**(claims or {}),
         "user_id": uid, "sub": uid, "email": email,
         "email_verified": verified, "aud": PROJECT,
         "iss": f"https://securetoken.google.com/{PROJECT}",
@@ -112,7 +112,26 @@ def list_coll(coll, token=None):
     return req("GET", f"{FS}/{coll}?pageSize=10", token=token)
 
 
+def run_query(coll, filters, token=None):
+    """Structured query with equality filters: [(field, value), ...]."""
+    def val(v):
+        if isinstance(v, bool):
+            return {"booleanValue": v}
+        return {"stringValue": v}
+    body = {"structuredQuery": {
+        "from": [{"collectionId": coll}],
+        "where": {"compositeFilter": {"op": "AND", "filters": [
+            {"fieldFilter": {"field": {"fieldPath": f}, "op": "EQUAL",
+                             "value": val(v)}} for f, v in filters]}},
+    }}
+    return req("POST", f"{FS}:runQuery", body, token=token)
+
+
 def main():
+    # Repeatable runs: clear emulator data first (demo project only).
+    req("DELETE",
+        f"http://127.0.0.1:8080/emulator/v1/projects/{PROJECT}"
+        "/databases/(default)/documents")
     # ---- users ----
     admin_uid, admin = sign_up("admin@test.school", verified=True)
     teacher_uid, teacher = sign_up("teacher@test.school", verified=True)
@@ -178,6 +197,69 @@ def main():
                                 "created_by_email": "teacher@test.school",
                                 "created_at": "2026-12-18"})
     seed("unknown_collection/u1", {"x": 1})
+    # ---- extra seeds: scoping / email-keyed / claims / binding ----
+    import datetime
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    def d(offset):
+        return (today + datetime.timedelta(days=offset)).isoformat()
+    seed("assignments/st_class2_sub1", {"type": "subject_teacher", "class_id": "class2",
+                                        "subject_id": "sub1", "email": "teacher2@test.school"})
+    seed("settings/notifications", {"sms_opt_out_phones": ["9841000000"]})
+    seed("settings/notifications_private", {"sms_opt_out_phones": ["9841000000"]})
+    seed("rooms/room1", {"block": "A", "room_number": "101", "capacity": 4,
+                         "occupants": ["s1"]})
+    seed("loans/loan1", {"book_id": "b1", "student_id": "s1"})
+    seed("loans/loan2", {"book_id": "b1", "student_id": "s2"})
+    seed("marks/m3", {"student_id": "s2", "subject_id": "sub1", "class_id": "class2",
+                      "exam_term": "first", "max_marks": 100, "marks_obtained": 60,
+                      "published": True})
+    seed("marks/mSquat", {"student_id": "s2", "subject_id": "sub1", "class_id": "class1",
+                          "exam_term": "first", "max_marks": 100, "marks_obtained": 10,
+                          "published": False})
+    seed(f"attendance/s1_{d(0)}", {"student_id": "s1", "class_id": "class1",
+                                   "date": d(0), "status": "present"})
+    seed(f"attendance/s2_{d(0)}", {"student_id": "s2", "class_id": "class2",
+                                   "date": d(0), "status": "present"})
+    seed(f"attendance/s1_{d(-30)}", {"student_id": "s1", "class_id": "class1",
+                                     "date": d(-30), "status": "present"})
+    seed("attendance_corrections/corr1",
+         {"student_id": "s1", "class_id": "class1", "date": d(-1),
+          "previous_status": "absent", "new_status": "present",
+          "corrected_by": "teacher@test.school"})
+    seed("attendance_corrections/corr2",
+         {"student_id": "s2", "class_id": "class2", "date": d(-1),
+          "previous_status": "absent", "new_status": "present",
+          "corrected_by": "admin@test.school"})
+    seed("notifications/nEmail", {"recipient_email": "parent@test.school",
+                                  "title": "Fee", "read": False})
+    # impersonators: token email is the victim's, record email is not
+    imp_uid, imp = sign_up("parent@test.school", verified=False, uid_override="imp_uid")
+    seed("users/imp_uid", {"email": "imp@test.school", "role": "Parent",
+                           "student_ids": ["s2"]})
+    imp2_uid, imp2 = sign_up("teacher@test.school", verified=False, uid_override="imp2_uid")
+    seed("users/imp2_uid", {"email": "imp2@test.school", "role": "Teacher",
+                            "staff_id": "staffX"})
+    imp3_uid, imp3 = sign_up("parent@test.school", verified=True, uid_override="imp3_uid")
+    seed("users/imp3_uid", {"email": "other@test.school", "role": "Parent",
+                            "student_ids": ["s2"]})
+    # custom-claim-only and claim-vs-demoted-record users
+    claim_uid, claim = sign_up("claim@test.school", verified=True,
+                               claims={"role": "Admin", "student_id": "s1",
+                                       "staff_id": "staff1"})
+    demoted_uid, demoted = sign_up("demoted@test.school", verified=True,
+                                   claims={"role": "Admin"})
+    seed(f"users/{demoted_uid}", {"email": "demoted@test.school", "role": "Student",
+                                  "student_id": "s1"})
+    # unverified but uid-provisioned parent (uid-keyed inbox must still work)
+    unver2_uid, unver2 = sign_up("unver2@test.school", verified=False)
+    seed(f"users/{unver2_uid}", {"email": "unver2@test.school", "role": "Parent",
+                                 "student_ids": ["s1"]})
+    seed("notifications/nUid", {"recipient_uid": unver2_uid, "title": "Hi",
+                                "read": False})
+    # duplicate uid+email copies of one teacher
+    dup_uid, dup = sign_up("dup@test.school", verified=True)
+    seed(f"users/{dup_uid}", {"email": "dup@test.school", "role": "Teacher"})
+    seed("users/dup@test.school", {"email": "dup@test.school", "role": "Teacher"})
 
     # ---- unauthenticated ----
     for path in ["students/s1", "settings/school", "notifications/n1", "classes/class1"]:
@@ -393,14 +475,167 @@ def main():
     check("preferences read other's denied", False, s, b)
 
     # ---- legacy email-keyed ----
+    s, b = get("classes/class1", legacy)
+    check("legacy email-keyed verified teacher identity works", True, s, b)
     s, b = get("students/s1", legacy)
-    check("legacy email-keyed verified teacher read student", True, s, b)
+    check("legacy teacher without assignment read student denied (scoped)", False, s, b)
     s, b = get("payslips/ps1", legacy)
     check("legacy teacher read other's payslip denied (staff9)", False, s, b)
     s, b = get("students/s1", unver)
     check("legacy email-keyed UNVERIFIED admin denied", False, s, b)
     s, b = get("settings/admin_settings", unver)
     check("unverified legacy admin_settings denied", False, s, b)
+
+    # ---- teacher read scoping (X-27fe3ecf9e / F-e9674f4d4d) ----
+    s, b = get("students/s2", teacher); check("class teacher read other-class student denied", False, s, b)
+    s, b = get("students/s2", teacher2); check("subject-only teacher read roster student denied", False, s, b)
+    s, b = list_coll("students", teacher); check("teacher unscoped list students denied", False, s, b)
+    s, b = run_query("students", [("class_id", "class1")], teacher)
+    check("class teacher query students own class", True, s, b)
+    s, b = run_query("students", [("class_id", "class2")], teacher)
+    check("class teacher query students other class denied", False, s, b)
+    s, b = get("marks/m3", teacher); check("teacher read other-class mark denied", False, s, b)
+    s, b = get("marks/m3", teacher2); check("subject teacher read own subject/class mark", True, s, b)
+    s, b = get("marks/m1", teacher2); check("subject teacher read other class mark denied", False, s, b)
+    s, b = list_coll("marks", teacher); check("teacher unscoped list marks denied", False, s, b)
+    s, b = run_query("marks", [("class_id", "class1"), ("subject_id", "sub1")], teacher)
+    check("teacher query marks own class+subject", True, s, b)
+    s, b = run_query("marks", [("class_id", "class2"), ("subject_id", "sub1")], teacher)
+    check("teacher query marks other class denied", False, s, b)
+    s, b = run_query("marks", [("class_id", "class2"), ("subject_id", "sub1")], teacher2)
+    check("subject teacher query marks own pair", True, s, b)
+    s, b = run_query("marks", [("student_id", "s1"), ("published", True)], parent)
+    check("parent query linked published marks", True, s, b)
+    s, b = get(f"attendance/s1_{d(0)}", teacher); check("class teacher read own attendance", True, s, b)
+    s, b = get(f"attendance/s2_{d(0)}", teacher); check("teacher read other-class attendance denied", False, s, b)
+    s, b = get(f"attendance/s1_{d(0)}", parent); check("parent read linked attendance", True, s, b)
+    s, b = list_coll("attendance", teacher); check("teacher unscoped list attendance denied", False, s, b)
+    s, b = run_query("attendance", [("class_id", "class1"), ("date", d(0))], teacher)
+    check("class teacher query attendance own class+date", True, s, b)
+    s, b = run_query("attendance", [("class_id", "class2"), ("date", d(0))], teacher)
+    check("teacher query attendance other class denied", False, s, b)
+    s, b = get("rooms/room1", teacher); check("teacher read rooms denied (admin only)", False, s, b)
+    s, b = get("rooms/room1", admin); check("admin read rooms", True, s, b)
+    s, b = get("loans/loan1", teacher); check("teacher read loans denied (admin/linked)", False, s, b)
+    s, b = get("loans/loan1", parent); check("parent read linked loan", True, s, b)
+    s, b = get("loans/loan2", parent); check("parent read other loan denied", False, s, b)
+    s, b = get("attendance_corrections/corr1", teacher); check("class teacher read own corrections", True, s, b)
+    s, b = get("attendance_corrections/corr2", teacher); check("teacher read other corrections denied", False, s, b)
+    s, b = list_coll("attendance_corrections", teacher); check("teacher unscoped list corrections denied", False, s, b)
+    s, b = run_query("attendance_corrections", [("class_id", "class1")], teacher)
+    check("class teacher query corrections own class", True, s, b)
+    s, b = get("assignments/ct_class1", teacher); check("teacher read own assignment", True, s, b)
+    s, b = get("assignments/st_class2_sub1", teacher); check("teacher read other's assignment denied", False, s, b)
+    s, b = run_query("assignments", [("email", "teacher@test.school")], teacher)
+    check("teacher query own assignments", True, s, b)
+    s, b = list_coll("assignments", teacher); check("teacher unscoped list assignments denied", False, s, b)
+    s, b = list_coll("assignments", admin); check("admin list assignments", True, s, b)
+
+    # ---- settings/notifications privacy (F-8b653ee5b4) ----
+    for label, tok in [("teacher", teacher), ("parent", parent), ("student", student)]:
+        s, b = get("settings/notifications", tok)
+        check(f"{label} read settings/notifications denied", False, s, b)
+        s, b = get("settings/notifications_private", tok)
+        check(f"{label} read settings/notifications_private denied", False, s, b)
+    s, b = get("settings/notifications", admin); check("admin read settings/notifications", True, s, b)
+    s, b = get("settings/notifications_private", admin); check("admin read notifications_private", True, s, b)
+    s, b = get("settings/school", parent); check("parent read settings/school (provisioned)", True, s, b)
+
+    # ---- student<->class binding + attendance window ----
+    s, b = create("marks", "mBind", {"student_id": "s2", "subject_id": "sub1",
+                                     "class_id": "class1", "exam_term": "first",
+                                     "max_marks": 100, "marks_obtained": 55}, teacher)
+    check("teacher create mark for other class's student denied (binding)", False, s, b)
+    s, b = create("marks", "mBindAdmin", {"student_id": "s2", "subject_id": "sub1",
+                                          "class_id": "class1", "exam_term": "first",
+                                          "max_marks": 100, "marks_obtained": 55}, admin)
+    check("admin create mismatched mark denied (binding)", False, s, b)
+    s, b = patch("marks/mSquat", {"student_id": "s2", "subject_id": "sub1",
+                                  "class_id": "class1", "exam_term": "first",
+                                  "max_marks": 100, "marks_obtained": 99,
+                                  "published": False}, teacher)
+    check("teacher update squatted mismatched mark denied (binding)", False, s, b)
+    s, b = patch("marks/mSquat", {"student_id": "s2", "subject_id": "sub1",
+                                  "class_id": "class1", "exam_term": "first",
+                                  "max_marks": 100, "marks_obtained": 99,
+                                  "published": False}, admin)
+    check("admin update legacy mismatched mark allowed (historical fix)", True, s, b)
+    s, b = patch("marks/m1", {"student_id": "s1", "subject_id": "sub1",
+                              "class_id": "class1", "exam_term": "first",
+                              "max_marks": 100, "marks_obtained": 81,
+                              "published": True}, teacher)
+    check("teacher update own class/subject mark", True, s, b)
+    s, b = create("attendance", f"s2_{d(-1)}",
+                  {"student_id": "s2", "class_id": "class1", "date": d(-1),
+                   "status": "absent"}, teacher)
+    check("teacher create attendance for other class's student denied", False, s, b)
+    s, b = create("attendance", f"s1_{d(-30)}x",
+                  {"student_id": "s1", "class_id": "class1", "date": d(-30),
+                   "status": "absent"}, teacher)
+    check("teacher create old attendance denied (window/id)", False, s, b)
+    s, b = create("attendance", f"s1_{d(10)}",
+                  {"student_id": "s1", "class_id": "class1", "date": d(10),
+                   "status": "present"}, teacher)
+    check("teacher create future attendance denied (window)", False, s, b)
+    s, b = create("attendance", f"s1_{d(-1)}",
+                  {"student_id": "s1", "class_id": "class1", "date": d(-1),
+                   "status": "late"}, teacher)
+    check("class teacher create recent attendance own class", True, s, b)
+    s, b = create("attendance", f"s2_{d(-30)}",
+                  {"student_id": "s2", "class_id": "class2", "date": d(-30),
+                   "status": "present"}, admin)
+    check("admin create old attendance allowed (unrestricted date)", True, s, b)
+    s, b = patch(f"attendance/s1_{d(0)}",
+                 {"student_id": "s1", "class_id": "class1", "date": d(0),
+                  "status": "late"}, teacher)
+    check("class teacher update today's attendance", True, s, b)
+    s, b = patch(f"attendance/s1_{d(-30)}",
+                 {"student_id": "s1", "class_id": "class1", "date": d(-30),
+                  "status": "absent"}, teacher)
+    check("teacher rewrite old attendance denied (window)", False, s, b)
+    s, b = patch(f"attendance/s1_{d(-30)}",
+                 {"student_id": "s1", "class_id": "class1", "date": d(-30),
+                  "status": "absent"}, admin)
+    check("admin rewrite old attendance allowed", True, s, b)
+
+    # ---- email impersonation (X-505f72c058) ----
+    s, b = get("notifications/nEmail", parent); check("parent read email-addressed inbox (verified+record)", True, s, b)
+    s, b = get("notifications/nEmail", imp); check("unverified email-change read victim inbox denied", False, s, b)
+    s, b = get("notifications/nEmail", imp3); check("verified but record-mismatch read victim inbox denied", False, s, b)
+    s, b = get("threads/t1", imp2); check("unverified email-change join victim thread denied", False, s, b)
+    s, b = create("device_tokens", "tokImp",
+                  {"uid": imp2_uid, "email": "teacher@test.school",
+                   "token": "z" * 30, "platform": "web"}, imp2)
+    check("impersonator register device token under victim email denied", False, s, b)
+    s, b = patch(f"notification_preferences/{imp2_uid}",
+                 {"uid": imp2_uid, "email": "teacher@test.school"}, imp2)
+    check("impersonator write prefs under victim email denied", False, s, b)
+    s, b = create("device_tokens", "tokParent2",
+                  {"uid": parent_uid, "email": "parent@test.school",
+                   "token": "y" * 30, "platform": "web"}, parent)
+    check("verified parent register own device token", True, s, b)
+    s, b = patch(f"notification_preferences/{parent_uid}",
+                 {"uid": parent_uid, "email": "parent@test.school"}, parent)
+    check("verified parent write own prefs", True, s, b)
+    s, b = get("notifications/nUid", unver2); check("unverified uid-provisioned read uid inbox", True, s, b)
+    s, b = create("device_tokens", "tokUnver2",
+                  {"uid": unver2_uid, "email": "unver2@test.school",
+                   "token": "w" * 30, "platform": "web"}, unver2)
+    check("unverified register device token denied (verify email first)", False, s, b)
+
+    # ---- custom claims grant nothing (X-eeaa15f1a8) ----
+    s, b = get("students/s1", claim); check("claim-only Admin read student denied", False, s, b)
+    s, b = get("settings/admin_settings", claim); check("claim-only Admin read settings denied", False, s, b)
+    s, b = get("payslips/ps1", claim); check("claim-only staff_id read payslip denied", False, s, b)
+    s, b = get("settings/admin_settings", demoted); check("demoted record + Admin claim denied", False, s, b)
+    s, b = get("students/s2", demoted); check("demoted record + Admin claim other student denied", False, s, b)
+    s, b = get("students/s1", demoted); check("demoted record linked student still works", True, s, b)
+
+    # ---- duplicate copies: deleting all copies revokes (X-1bcf6f86ea) ----
+    s, b = get("classes/class1", dup); check("duplicate-copy teacher identity works", True, s, b)
+    s, b = delete(f"users/{dup_uid}", admin); check("admin delete uid copy", True, s, b)
+    s, b = delete("users/dup@test.school", admin); check("admin delete email copy", True, s, b)
+    s, b = get("classes/class1", dup); check("deleted duplicate identity fully revoked", False, s, b)
 
     # ---- deny by default, all roles ----
     for label, tok in [("teacher", teacher), ("parent", parent), ("student", student)]:
