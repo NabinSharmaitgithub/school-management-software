@@ -1,10 +1,65 @@
 "use client";
 
 /** Documents & Identity section shared by student create/edit/detail. */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Icon } from "@/components/ui/icon";
 import { Button, Card, Field, Input } from "@/components/ui";
 import { uploadStudentDocument } from "@/lib/data";
+import { auth } from "@/lib/firebase";
+
+/**
+ * Identity documents upload as Cloudinary `authenticated` assets
+ * (X-462fdb4fb2): the stored URL alone returns 401, so viewing goes
+ * through a signed delivery URL minted by /api/cloudinary/sign for a
+ * signed-in Admin/Teacher. Legacy public URLs (uploaded before this)
+ * pass through unchanged until those assets are rotated/re-uploaded.
+ */
+const signedUrlCache = new Map<string, string>();
+
+function useSignedDocumentUrl(value: string): string {
+  const [url, setUrl] = useState(() =>
+    value.includes("/image/authenticated/") ? (signedUrlCache.get(value) ?? "") : value
+  );
+  useEffect(() => {
+    if (!value.includes("/image/authenticated/")) {
+      setUrl(value);
+      return;
+    }
+    const cached = signedUrlCache.get(value);
+    if (cached) {
+      setUrl(cached);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const user = auth?.currentUser;
+        if (!user) return;
+        const idToken = await user.getIdToken();
+        const res = await fetch("/api/cloudinary/sign", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ deliveryUrl: value }),
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { url?: string };
+        if (data.url && !cancelled) {
+          signedUrlCache.set(value, data.url);
+          setUrl(data.url);
+        }
+      } catch {
+        /* leave blank: no broken public link is rendered */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [value]);
+  return url;
+}
 import {
   STUDENT_DOCUMENT_FIELDS,
   STUDENT_IDENTITY_FIELDS,
@@ -55,15 +110,16 @@ function DocumentUpload({
   }
 
   const isPdf = value.toLowerCase().includes(".pdf");
+  const viewUrl = useSignedDocumentUrl(value);
   return (
     <Field label={label}>
       <div className="flex flex-wrap items-center gap-2">
-        {value && !isPdf && (
+        {viewUrl && !isPdf && (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={value} alt={label} className="h-12 w-12 shrink-0 rounded-md border border-slate-200 object-cover dark:border-slate-700" />
+          <img src={viewUrl} alt={label} className="h-12 w-12 shrink-0 rounded-md border border-slate-200 object-cover dark:border-slate-700" />
         )}
-        {value && (
-          <a href={value} target="_blank" rel="noreferrer" className="text-xs font-medium text-teal-600 hover:underline">
+        {value && viewUrl && (
+          <a href={viewUrl} target="_blank" rel="noreferrer" className="text-xs font-medium text-teal-600 hover:underline">
             View{isPdf ? " PDF" : ""}
           </a>
         )}
@@ -127,8 +183,10 @@ export function StudentDocumentsFields({
         ))}
       </div>
       <p className="text-xs text-slate-500">
-        Documents are stored with the student record and visible only to staff
-        and the linked student/guardian, like the rest of the record.
+        Documents are stored with the student record. New uploads are private
+        (authenticated) files opened through a signed link for signed-in
+        staff; documents uploaded before this change stay at their old links
+        until they are re-uploaded.
       </p>
     </fieldset>
   );
@@ -161,27 +219,41 @@ export function StudentDocumentsView({
       ))}
       {docs.length > 0 && (
         <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3">
-          {docs.map((f) => {
-            const url = student[f.key] as string;
-            const isPdf = url.toLowerCase().includes(".pdf");
-            return (
-              <a key={f.key} href={url} target="_blank" rel="noreferrer" className="group block">
-                {isPdf ? (
-                  <span className="grid h-24 place-items-center rounded-md border border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-700 dark:bg-slate-800">
-                    <Icon name="attach_file" className="h-8 w-8" />
-                  </span>
-                ) : (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={url} alt={f.label} className="h-24 w-full rounded-md border border-slate-200 object-cover dark:border-slate-700" />
-                )}
-                <span className="mt-1 block text-xs font-medium text-teal-600 group-hover:underline">
-                  {f.label}
-                </span>
-              </a>
-            );
-          })}
+          {docs.map((f) => (
+            <DocumentTile key={f.key} label={f.label} value={student[f.key] as string} />
+          ))}
         </div>
       )}
     </Card>
+  );
+}
+
+function DocumentTile({ label, value }: { label: string; value: string }) {
+  const url = useSignedDocumentUrl(value);
+  const isPdf = value.toLowerCase().includes(".pdf");
+  if (!url) {
+    return (
+      <span className="block">
+        <span className="grid h-24 place-items-center rounded-md border border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-700 dark:bg-slate-800">
+          <Icon name="attach_file" className="h-8 w-8" />
+        </span>
+        <span className="mt-1 block text-xs font-medium text-slate-500">{label}</span>
+      </span>
+    );
+  }
+  return (
+    <a href={url} target="_blank" rel="noreferrer" className="group block">
+      {isPdf ? (
+        <span className="grid h-24 place-items-center rounded-md border border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-700 dark:bg-slate-800">
+          <Icon name="attach_file" className="h-8 w-8" />
+        </span>
+      ) : (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={url} alt={label} className="h-24 w-full rounded-md border border-slate-200 object-cover dark:border-slate-700" />
+      )}
+      <span className="mt-1 block text-xs font-medium text-teal-600 group-hover:underline">
+        {label}
+      </span>
+    </a>
   );
 }

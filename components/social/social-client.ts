@@ -20,6 +20,7 @@ import {
   where,
 } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
+import { normalizeSocialPost } from "@/lib/social";
 import type {
   ConsentChecklist,
   PlatformId,
@@ -194,28 +195,10 @@ export async function listPosts(isAdmin: boolean): Promise<SocialPost[]> {
         limit(100)
       );
   const snap = await getDocs(q);
-  const posts = snap.docs.map((d) => {
-    const data = d.data() as Partial<SocialPost>;
-    return {
-      id: d.id,
-      text: data.text ?? "",
-      title: data.title ?? undefined,
-      link: data.link ?? undefined,
-      media: data.media ?? [],
-      platforms: data.platforms ?? [],
-      status: data.status ?? "draft",
-      scheduled_at: data.scheduled_at ?? null,
-      consent: data.consent ?? {},
-      created_by_uid: data.created_by_uid ?? "",
-      created_by_email: data.created_by_email ?? "",
-      created_at: data.created_at ?? "",
-      updated_at: data.updated_at ?? "",
-      approved_by_email: data.approved_by_email,
-      published_at: data.published_at,
-      results: data.results,
-      last_error: data.last_error,
-    } satisfies SocialPost;
-  });
+  // Stored docs are only loosely validated by Firestore rules (list lengths,
+  // not element/field types): normalise so a malformed draft cannot crash
+  // the admin queue/calendar.
+  const posts = snap.docs.map((d) => normalizeSocialPost(d.id, d.data()));
   return posts.sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""));
 }
 
@@ -243,7 +226,7 @@ export async function uploadSocialMedia(
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(body.error || "Upload signing failed. Is Cloudinary configured?");
   }
-  const { cloudName, apiKey, timestamp, signature, public_id } = await res.json();
+  const { cloudName, apiKey, timestamp, signature, public_id, allowed_formats, overwrite, type: deliveryType } = await res.json();
   const form = new FormData();
   form.append("file", file);
   form.append("api_key", apiKey);
@@ -251,6 +234,9 @@ export async function uploadSocialMedia(
   form.append("signature", signature);
   form.append("public_id", public_id);
   form.append("folder", "school");
+  if (allowed_formats) form.append("allowed_formats", allowed_formats);
+  if (overwrite !== undefined) form.append("overwrite", String(overwrite));
+  if (deliveryType) form.append("type", deliveryType);
   const up = await fetch(
     `https://api.cloudinary.com/v1_1/${cloudName}/${type}/upload`,
     { method: "POST", body: form }

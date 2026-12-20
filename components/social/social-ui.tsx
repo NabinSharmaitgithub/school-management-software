@@ -8,7 +8,7 @@ import { usePathname } from "next/navigation";
 import { BarChart3, CalendarDays, Megaphone, PenLine } from "lucide-react";
 import { Alert, PageHeader, StatusPill, type PillTone } from "@/components/ui";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
-import { PLATFORMS, type PlatformId, type PostStatus } from "@/lib/social";
+import { PLATFORMS, isPlatformId, type PlatformId, type PostStatus } from "@/lib/social";
 import { cn } from "@/lib/cn";
 
 export const SOCIAL_TABS = [
@@ -73,17 +73,21 @@ const STATUS_TONES: Record<PostStatus, PillTone> = {
 };
 
 export function PostStatusPill({ status }: { status: PostStatus }) {
+  const label = typeof status === "string" && status ? status : "unknown";
   return (
-    <StatusPill tone={STATUS_TONES[status]} dot>
-      {status.replace(/_/g, " ")}
+    <StatusPill tone={STATUS_TONES[status] ?? "neutral"} dot>
+      {label.replace(/_/g, " ")}
     </StatusPill>
   );
 }
 
 export function PlatformPills({ platforms }: { platforms: PlatformId[] }) {
+  // Stored platform lists may contain unknown values (rules bound only the
+  // list length): skip anything unrecognised instead of crashing the page.
+  const known = [...new Set((platforms ?? []).filter(isPlatformId))];
   return (
     <span className="inline-flex flex-wrap gap-1">
-      {platforms.map((p) => (
+      {known.map((p) => (
         <StatusPill key={p} tone="neutral">
           {PLATFORMS[p].label}
         </StatusPill>

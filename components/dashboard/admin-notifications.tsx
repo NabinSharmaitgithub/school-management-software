@@ -14,7 +14,8 @@ import {
   listOutbox,
   retryOutbox,
   runFeeReminders,
-  saveSchoolNotificationSettings,
+  saveSchoolNotificationSwitch,
+  saveSmsOptOutPhones,
   sendTestNotification,
   type DeliveryLog,
   type NotificationStatus,
@@ -74,6 +75,13 @@ export function AdminNotifications() {
   const [optOutPhone, setOptOutPhone] = useState("");
   const [logLimit, setLogLimit] = useState(200);
   const [school, setSchool] = useState<SchoolNotificationSettings>({});
+  // Switches/opt-outs stay disabled until stored settings have loaded:
+  // saving from the empty initial state would wipe opt-outs and other
+  // switches (F-bb0a269041).
+  const [schoolLoaded, setSchoolLoaded] = useState(false);
+  const [schoolLoading, setSchoolLoading] = useState(true);
+  const [schoolError, setSchoolError] = useState("");
+  const [schoolSaving, setSchoolSaving] = useState(false);
   const [log, setLog] = useState<DeliveryLog[]>([]);
   const [logError, setLogError] = useState("");
   const [channelFilter, setChannelFilter] = useState("all");
@@ -115,15 +123,32 @@ export function AdminNotifications() {
     }
   }
 
+  async function loadSchoolSettings() {
+    setSchoolLoading(true);
+    setSchoolLoaded(false);
+    try {
+      setSchool(await getSchoolNotificationSettings());
+      setSchoolLoaded(true);
+      setSchoolError("");
+    } catch (err) {
+      setSchoolError(
+        (err as Error).message || "Could not load school notification settings."
+      );
+    } finally {
+      setSchoolLoading(false);
+    }
+  }
+
   useEffect(() => {
     loadStatus();
-    getSchoolNotificationSettings().then(setSchool).catch(() => {});
+    loadSchoolSettings();
     loadLog(200);
     loadOutbox();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function toggle(cat: NotificationCategory, channel: "push" | "sms", value: boolean) {
+    if (!schoolLoaded || schoolSaving) return;
     const next: SchoolNotificationSettings = {
       ...school,
       categories: {
@@ -133,12 +158,16 @@ export function AdminNotifications() {
     };
     const previous = school;
     setSchool(next);
+    setSchoolSaving(true);
     try {
-      await saveSchoolNotificationSettings(next);
+      // Merge-save only the changed switch; never rewrite the whole doc.
+      await saveSchoolNotificationSwitch(cat, channel, value);
       setMessage("School notification settings saved.");
     } catch (err) {
       setSchool(previous); // roll back the optimistic toggle
       setError((err as Error).message || "Could not save settings.");
+    } finally {
+      setSchoolSaving(false);
     }
   }
 
@@ -193,19 +222,25 @@ export function AdminNotifications() {
   }
 
   async function saveOptOuts(phones: string[]) {
+    if (!schoolLoaded || schoolSaving) return;
     const previous = school;
     const next = { ...school, sms_opt_out_phones: phones };
     setSchool(next);
+    setSchoolSaving(true);
     try {
-      await saveSchoolNotificationSettings(next);
+      // Opt-out phones live in the admin-only private doc, merge-saved.
+      await saveSmsOptOutPhones(phones);
       setMessage("SMS opt-out list saved.");
     } catch (err) {
       setSchool(previous);
       setError((err as Error).message || "Could not save the opt-out list.");
+    } finally {
+      setSchoolSaving(false);
     }
   }
 
   function addOptOut() {
+    if (!schoolLoaded || schoolSaving) return;
     const phone = normalizeNepalPhone(optOutPhone);
     if (!phone) {
       setError("Enter a valid Nepal mobile number (98XXXXXXXX) to opt out.");
@@ -336,6 +371,21 @@ export function AdminNotifications() {
             preferences say. In-app alerts always stay on. Broadcast SMS is additionally
             opt-in per message because it costs money.
           </p>
+          {schoolLoading ? (
+            <p role="status" className="mt-3 text-sm text-muted">
+              Loading saved switches…
+            </p>
+          ) : !schoolLoaded ? (
+            <div className="mt-3 space-y-2">
+              <p role="alert" className="text-sm font-medium text-rose-700 dark:text-rose-300">
+                Could not load saved settings: {schoolError} Switches and the
+                opt-out list stay disabled so nothing is overwritten.
+              </p>
+              <Button type="button" variant="ghost" onClick={loadSchoolSettings}>
+                Retry loading settings
+              </Button>
+            </div>
+          ) : null}
           <div className="mt-3 overflow-x-auto">
             <table className="w-full min-w-[400px] text-sm">
               <thead>
@@ -358,8 +408,9 @@ export function AdminNotifications() {
                           type="checkbox"
                           aria-label={`${CATEGORY_LABELS[cat]} ${channel} school-wide`}
                           checked={school.categories?.[cat]?.[channel] !== false}
+                          disabled={!schoolLoaded || schoolSaving}
                           onChange={(e) => toggle(cat, channel, e.target.checked)}
-                          className="h-5 w-5 accent-teal-700"
+                          className="h-5 w-5 accent-teal-700 disabled:opacity-50"
                         />
                       </td>
                     ))}
@@ -483,12 +534,25 @@ export function AdminNotifications() {
             aria-label="Guardian phone to opt out of SMS"
             placeholder="98XXXXXXXX"
             value={optOutPhone}
+            disabled={!schoolLoaded || schoolSaving}
             onChange={(e) => setOptOutPhone(e.target.value)}
-            className="min-h-11 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-on-surface"
+            className="min-h-11 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-on-surface disabled:opacity-50"
           />
-          <Button type="button" variant="ghost" onClick={addOptOut}>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={!schoolLoaded || schoolSaving}
+            onClick={addOptOut}
+          >
             Add opt-out
           </Button>
+          {!schoolLoaded && (
+            <span className="text-xs text-muted">
+              {schoolLoading
+                ? "Loading saved opt-outs…"
+                : "Opt-outs unavailable until settings load."}
+            </span>
+          )}
         </div>
         {(school.sms_opt_out_phones ?? []).length > 0 && (
           <ul className="mt-3 flex flex-wrap gap-2">
@@ -501,7 +565,8 @@ export function AdminNotifications() {
                 <button
                   type="button"
                   aria-label={`Remove opt-out for ${phone}`}
-                  className="text-rose-700 hover:underline dark:text-rose-300"
+                  disabled={!schoolLoaded || schoolSaving}
+                  className="text-rose-700 hover:underline disabled:opacity-50 dark:text-rose-300"
                   onClick={() =>
                     saveOptOuts(
                       (school.sms_opt_out_phones ?? []).filter((o) => o !== phone)
