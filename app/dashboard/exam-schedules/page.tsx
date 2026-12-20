@@ -4,6 +4,7 @@ import { Icon } from "@/components/ui/icon";
 import { useEffect, useMemo, useState } from "react";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
+import { loadPdfFont, shapePdfText } from "@/lib/pdf-font";
 import {
   listClasses,
   listSubjects,
@@ -283,6 +284,10 @@ export default function ExamSchedulesPage() {
     const venues = Array.from(new Set(sorted.map((s) => s.room).filter((r): r is string => !!r)));
 
     const doc = new jsPDF({ unit: "mm", format: "a4" });
+    // Devanagari font (school/subject/invigilator names may be Nepali);
+    // falls back to helvetica if the font cannot load. t() shapes ि.
+    const font = await loadPdfFont(doc);
+    const t = (s: string) => shapePdfText(s, font);
     const M = 14;
     const W = 210;
     const primary = settings.primary_color || "#0F766E";
@@ -313,8 +318,9 @@ export default function ExamSchedulesPage() {
     }
     // No logo set: print no logo rather than an invented initial badge.
     doc.setTextColor(30, 30, 30);
+    doc.setFont(font, "normal");
     doc.setFontSize(18);
-    doc.text(settings.school_name, nameX, y);
+    doc.text(t(settings.school_name), nameX, y);
 
     // Divider only below the body area, clear of the logo/name row
     doc.setDrawColor(primary);
@@ -327,18 +333,18 @@ export default function ExamSchedulesPage() {
     const notice =
       `This is to notify all students, parents, and faculty members that the ${exam.name} Examination ` +
       `for the academic session ${yr} is scheduled to commence on ${fmtDateFull(startDate)} and conclude on ${fmtDateFull(endDate)}.`;
-    doc.setFont("helvetica", "normal");
+    doc.setFont(font, "normal");
     doc.setFontSize(11);
-    const noticeLines = doc.splitTextToSize(notice, W - M * 2) as string[];
+    const noticeLines = doc.splitTextToSize(t(notice), W - M * 2) as string[];
     doc.text(noticeLines, M, y);
     y += doc.getTextDimensions(noticeLines.join("\n")).h + 8;
 
     // Key Examination Details
-    doc.setFont("helvetica", "bold");
+    doc.setFont(font, "bold");
     doc.setFontSize(12);
     doc.text("Key Examination Details", M, y);
     y += 7;
-    doc.setFont("helvetica", "normal");
+    doc.setFont(font, "normal");
     doc.setFontSize(10.5);
     const details: [string, string][] = [
       ["Classes / Grades:", classNames.join(", ") || "—"],
@@ -346,11 +352,11 @@ export default function ExamSchedulesPage() {
       ["Venue:", venues.join(", ") || "—"],
     ];
     for (const [k, v] of details) {
+      doc.setFont(font, "bold");
       const labelW = doc.getTextDimensions(k).w + 3;
-      doc.setFont("helvetica", "bold");
       doc.text(k, M, y);
-      doc.setFont("helvetica", "normal");
-      const valueLines = doc.splitTextToSize(v, W - M * 2 - labelW) as string[];
+      doc.setFont(font, "normal");
+      const valueLines = doc.splitTextToSize(t(v), W - M * 2 - labelW) as string[];
       doc.text(valueLines, M + labelW, y);
       // Advance by the WRAPPED height, not one line, or long class lists
       // overlap the next detail row.
@@ -359,7 +365,7 @@ export default function ExamSchedulesPage() {
     y += 6;
 
     // Exam Routine Table
-    doc.setFont("helvetica", "bold");
+    doc.setFont(font, "bold");
     doc.setFontSize(12);
     doc.text("Exam Routine", M, y);
     y += 4;
@@ -371,14 +377,14 @@ export default function ExamSchedulesPage() {
       body: sorted.map((s) => [
         fmtDate(s.date),
         dayName(s.date),
-        subjName(s.subject_id),
+        t(subjName(s.subject_id)),
         `${s.start} – ${s.end}`,
-        s.room || "—",
-        s.invigilator || "—",
+        t(s.room || "—"),
+        t(s.invigilator || "—"),
       ]),
       theme: "grid",
-      headStyles: { fillColor: primary, fontSize: 10, fontStyle: "bold" },
-      styles: { fontSize: 10, cellPadding: 2.5 },
+      headStyles: { fillColor: primary, fontSize: 10, fontStyle: "bold", font },
+      styles: { fontSize: 10, cellPadding: 2.5, font },
       columnStyles: { 0: { cellWidth: 24 }, 1: { cellWidth: 20 }, 2: { cellWidth: 52 }, 3: { cellWidth: 28 }, 4: { cellWidth: 28 }, 5: { cellWidth: 30 } },
     });
 
@@ -388,7 +394,7 @@ export default function ExamSchedulesPage() {
     doc.setLineWidth(0.3);
     doc.line(M, pageH - 28, W - M, pageH - 28);
     const clearance = settings.fee_clearance_date ? fmtDateFull(settings.fee_clearance_date) : fmtDateFull(startDate);
-    doc.setFont("helvetica", "italic");
+    doc.setFont(font, "italic");
     doc.setFontSize(10);
     doc.setTextColor(80, 80, 80);
     const feeNote =

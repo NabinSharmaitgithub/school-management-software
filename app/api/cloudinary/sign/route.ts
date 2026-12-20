@@ -2,38 +2,45 @@ import { createHash, randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
   rateLimit,
-  isAllowedUploadFolder,
-  sanitizeUploadPublicId,
+  uploadFolderPolicy,
+  canUploadToFolder,
+  parseAuthenticatedDocumentUrl,
 } from "@/lib/security";
+import { firebaseServerConfig, verifyCaller } from "@/lib/server/firebase-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * POST /api/cloudinary/sign — sign a Cloudinary upload.
+ * POST /api/cloudinary/sign — sign a Cloudinary upload, or mint a signed
+ * delivery URL for an authenticated identity document.
  *
- * Auth: `Authorization: Bearer <Firebase ID token>` is required. The token
- * is verified with Google's Identity Toolkit `accounts:lookup` endpoint
- * (signature, expiry and revocation are checked server-side by Google; no
- * firebase-admin dependency needed), then the caller's provisioned role is
- * read from Firestore (`users/{uid}`, falling back to legacy
- * `users/{email}` for verified emails, then to a `role` custom claim).
- * Only Admin/Teacher may obtain a signature.
+ * Auth: `Authorization: Bearer <Firebase ID token>` is required and verified
+ * by the shared server verifier (lib/server/firebase-auth verifyCaller:
+ * Identity Toolkit lookup + provisioned users record / role claim).
+ *
+ * Upload signing (body `{ folder }`): the folder must be allowlisted and
+ * the caller's role must be allowed for that folder (lib/security
+ * UPLOAD_FOLDER_POLICIES — settings/logo is Admin-only). The public_id is
+ * ALWAYS server-generated (a client-supplied publicId is ignored, so an
+ * existing asset can never be targeted), and the signature binds
+ * allowed_formats (per folder), overwrite=false and the delivery type —
+ * identity documents (`students`) upload as type=authenticated, so their
+ * stored URL is not publicly viewable. The client must echo every signed
+ * parameter back to Cloudinary exactly as returned.
+ *
+ * Delivery signing (body `{ deliveryUrl }`): for a stored authenticated
+ * identity-document URL, returns a signed delivery URL. Admin/Teacher
+ * only, same as document upload/view in the staff UI. Legacy public
+ * document URLs are rejected here (they need no signature — and should be
+ * rotated to authenticated assets; see SECURITY-AUDIT-2026-12-20 X-462fdb4fb2).
  *
  * Because auth rides in an Authorization header (never attached cross-site
- * by browsers), no CSRF cookie/token is needed — the previous double-submit
- * scheme was broken anyway (the cookie was httpOnly, so the client could
- * never read it back to echo in the header).
+ * by browsers), no CSRF cookie/token is needed.
  *
- * Client contract:
- *   const idToken = await auth.currentUser.getIdToken();
- *   fetch("/api/cloudinary/sign", {
- *     method: "POST",
- *     headers: { "Content-Type": "application/json",
- *                Authorization: `Bearer ${idToken}` },
- *     body: JSON.stringify({ folder }), // allowlisted folder, see lib/security
- *   })
- * Response: { cloudName, apiKey, timestamp, signature, folder, public_id }
+ * Response (upload): { cloudName, apiKey, timestamp, signature, folder,
+ *   public_id, allowed_formats, overwrite, type }
+ * Response (delivery): { url }
  */
 
 function getClientIp(req: NextRequest): string {
@@ -54,112 +61,8 @@ export async function GET() {
   return jsonError("Method not allowed. POST with a Firebase ID token.", 405);
 }
 
-type VerifiedUser = {
-  uid: string;
-  email: string;
-  emailVerified: boolean;
-  customRole: string;
-};
-
-/**
- * Verify a Firebase ID token via Identity Toolkit. Returns null for any
- * invalid/expired/revoked token or disabled account.
- */
-async function verifyIdToken(
-  idToken: string,
-  apiKey: string,
-  projectId: string
-): Promise<VerifiedUser | null> {
-  // Cheap consistency checks on the (still unverified) payload; the lookup
-  // call below is what actually verifies the signature with Google.
-  try {
-    const parts = idToken.split(".");
-    if (parts.length !== 3) return null;
-    const payload = JSON.parse(
-      Buffer.from(parts[1], "base64url").toString("utf8")
-    ) as Record<string, unknown>;
-    const now = Math.floor(Date.now() / 1000);
-    if (payload.aud !== projectId) return null;
-    if (payload.iss !== `https://securetoken.google.com/${projectId}`) return null;
-    if (typeof payload.exp !== "number" || payload.exp <= now) return null;
-    if (typeof payload.iat !== "number" || payload.iat > now + 300) return null;
-    if (typeof payload.sub !== "string" || !payload.sub) return null;
-  } catch {
-    return null;
-  }
-
-  let res: Response;
-  try {
-    res = await fetch(
-      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idToken }),
-        signal: AbortSignal.timeout(5000),
-        cache: "no-store",
-      }
-    );
-  } catch {
-    return null;
-  }
-  if (!res.ok) return null;
-  const data = (await res.json().catch(() => null)) as {
-    users?: Array<Record<string, unknown>>;
-  } | null;
-  const user = data?.users?.[0];
-  if (!user || typeof user.localId !== "string" || user.disabled === true) {
-    return null;
-  }
-  let customRole = "";
-  if (typeof user.customAttributes === "string") {
-    try {
-      const claims = JSON.parse(user.customAttributes) as Record<string, unknown>;
-      if (typeof claims.role === "string") customRole = claims.role;
-    } catch {
-      /* ignore malformed claims */
-    }
-  }
-  return {
-    uid: user.localId,
-    email: typeof user.email === "string" ? user.email : "",
-    emailVerified: user.emailVerified === true,
-    customRole,
-  };
-}
-
-/** Read users/{docId}.role via Firestore REST, authorised as the caller. */
-async function fetchProvisionedRole(
-  idToken: string,
-  projectId: string,
-  docId: string
-): Promise<string | null> {
-  let res: Response;
-  try {
-    res = await fetch(
-      `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}` +
-        `/databases/(default)/documents/users/${encodeURIComponent(docId)}`,
-      {
-        headers: { Authorization: `Bearer ${idToken}` },
-        signal: AbortSignal.timeout(5000),
-        cache: "no-store",
-      }
-    );
-  } catch {
-    return null;
-  }
-  if (!res.ok) return null;
-  const doc = (await res.json().catch(() => null)) as {
-    fields?: Record<string, { stringValue?: string }>;
-  } | null;
-  return doc?.fields?.role?.stringValue ?? null;
-}
-
 export async function POST(req: NextRequest) {
   const ip = getClientIp(req);
-  if (!rateLimit(`sign:ip:${ip}`, 30, 60_000).allowed) {
-    return jsonError("Too many requests.", 429);
-  }
 
   // Defence in depth: reject cross-origin browser calls outright.
   const origin = req.headers.get("origin");
@@ -178,69 +81,92 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const authHeader = req.headers.get("authorization") ?? "";
-  const idToken = authHeader.startsWith("Bearer ")
-    ? authHeader.slice("Bearer ".length).trim()
-    : "";
-  if (!idToken || idToken.length > 8192) {
-    return jsonError("Sign-in required.", 401);
-  }
-
-  const apiKey =
-    process.env.FIREBASE_API_KEY || process.env.NEXT_PUBLIC_FIREBASE_API_KEY;
-  const projectId =
-    process.env.FIREBASE_PROJECT_ID ||
-    process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
   const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME;
   const cloudinaryApiKey = process.env.NEXT_PUBLIC_CLOUDINARY_API_KEY;
   const apiSecret = process.env.CLOUDINARY_API_SECRET;
+  const { apiKey, projectId } = firebaseServerConfig();
   if (!apiKey || !projectId || !cloudName || !cloudinaryApiKey || !apiSecret) {
     return jsonError("Uploads are not configured.", 500);
-  }
-
-  const user = await verifyIdToken(idToken, apiKey, projectId);
-  if (!user) return jsonError("Invalid or expired sign-in.", 401);
-
-  if (!rateLimit(`sign:uid:${user.uid}`, 30, 60_000).allowed) {
-    return jsonError("Too many requests.", 429);
-  }
-
-  // Authorise: provisioned Admin/Teacher only. users/{uid} first, then the
-  // legacy email-keyed record (verified email only), then custom claims.
-  let role = await fetchProvisionedRole(idToken, projectId, user.uid);
-  if (!role && user.email && user.emailVerified) {
-    role = await fetchProvisionedRole(idToken, projectId, user.email);
-  }
-  if (!role) role = user.customRole || null;
-  if (role !== "Admin" && role !== "Teacher") {
-    return jsonError("You do not have permission to upload files.", 403);
   }
 
   const contentLength = Number(req.headers.get("content-length") ?? 0);
   if (contentLength > 4096) return jsonError("Request too large.", 413);
   const body = (await req.json().catch(() => null)) as {
     folder?: unknown;
-    publicId?: unknown;
+    deliveryUrl?: unknown;
   } | null;
-  if (!body || !isAllowedUploadFolder(body.folder)) {
+  if (!body) return jsonError("A valid upload folder is required.", 400);
+
+  // Upload signatures stay tightly limited; delivery-URL minting is a
+  // per-document read (a student page mints several), so it gets its own,
+  // roomier bucket. Both are checked before any signing happens.
+  const isDelivery = body.deliveryUrl !== undefined;
+  const limit = isDelivery ? 240 : 30;
+  if (!rateLimit(`${isDelivery ? "deliver" : "sign"}:ip:${ip}`, limit, 60_000).allowed) {
+    return jsonError("Too many requests.", 429);
+  }
+
+  const user = await verifyCaller(req.headers.get("authorization"));
+  if (!user) return jsonError("Invalid or expired sign-in.", 401);
+
+  if (!rateLimit(`${isDelivery ? "deliver" : "sign"}:uid:${user.uid}`, limit, 60_000).allowed) {
+    return jsonError("Too many requests.", 429);
+  }
+
+  // Signed delivery URL for an authenticated identity document.
+  if (body.deliveryUrl !== undefined) {
+    if (user.role !== "Admin" && user.role !== "Teacher") {
+      return jsonError("You do not have permission to view documents.", 403);
+    }
+    const parsed = parseAuthenticatedDocumentUrl(body.deliveryUrl, cloudName);
+    if (!parsed) return jsonError("Not an authenticated document URL.", 400);
+    // Cloudinary signed-delivery signature: first 8 chars of the
+    // URL-safe base64 SHA-1 of "<public_id>.<format>" + API secret.
+    const signature = createHash("sha1")
+      .update(`${parsed.path}${apiSecret}`, "utf8")
+      .digest("base64")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .slice(0, 8);
+    return NextResponse.json(
+      {
+        url: `https://res.cloudinary.com/${cloudName}/image/authenticated/s--${signature}--/${parsed.path}`,
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  const policy = uploadFolderPolicy(body.folder);
+  if (!policy || typeof body.folder !== "string") {
     return jsonError("A valid upload folder is required.", 400);
   }
   const folder = body.folder;
-
-  // Server-generated public_id unless the client supplies a safe one.
-  let publicId: string;
-  if (body.publicId === undefined || body.publicId === null) {
-    publicId = randomUUID().replace(/-/g, "");
-  } else {
-    const sanitised = sanitizeUploadPublicId(body.publicId);
-    if (!sanitised) return jsonError("Invalid publicId.", 400);
-    publicId = sanitised;
+  if (!canUploadToFolder(user.role, folder)) {
+    return jsonError("You do not have permission to upload to this folder.", 403);
   }
 
+  // Always server-generated: a client-chosen public_id could target an
+  // existing asset (logo, another student's photo) for overwrite.
+  const publicId = randomUUID().replace(/-/g, "");
   const timestamp = Math.floor(Date.now() / 1000);
   // Cloudinary signature: alphabetically sorted params + API secret, SHA-1
-  // (Cloudinary's default signature algorithm).
-  const toSign = `folder=${folder}&public_id=${publicId}&timestamp=${timestamp}${apiSecret}`;
+  // (Cloudinary's default signature algorithm). Binding allowed_formats,
+  // overwrite=false and type means the client cannot widen the upload to
+  // other formats, overwrite an existing asset, or downgrade an identity
+  // document to public delivery.
+  const params: Record<string, string> = {
+    allowed_formats: policy.allowedFormats,
+    folder,
+    overwrite: "false",
+    public_id: publicId,
+    timestamp: String(timestamp),
+    type: policy.deliveryType,
+  };
+  const toSign =
+    Object.keys(params)
+      .sort()
+      .map((k) => `${k}=${params[k]}`)
+      .join("&") + apiSecret;
   const signature = createHash("sha1").update(toSign, "utf8").digest("hex");
 
   return NextResponse.json(
@@ -251,6 +177,9 @@ export async function POST(req: NextRequest) {
       signature,
       folder,
       public_id: publicId,
+      allowed_formats: policy.allowedFormats,
+      overwrite: false,
+      type: policy.deliveryType,
     },
     { headers: { "Cache-Control": "no-store" } }
   );
