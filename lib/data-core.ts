@@ -726,10 +726,32 @@ export async function listLoansPaginated(
   return { items, lastDoc: last, hasMore };
 }
 
+
+/** Teacher read-scope fallback (X-27fe3ecf9e): rules deny unscoped teacher
+ * lists, so on permission-denied retry scoped to the teacher's assigned
+ * classes (assignments are readable for own email). Admin/linked flows use
+ * the unscoped query and never reach here. */
+export async function ownAssignments(): Promise<{ class_id: string; subject_id?: string; type?: string }[]> {
+  const email = auth?.currentUser?.email;
+  if (!email) return [];
+  const snap = await getDocs(query(col.assignments(), where("email", "==", email)));
+  return snap.docs.map((d) => d.data() as { class_id: string; subject_id?: string; type?: string });
+}
+export function isPermissionDenied(e: unknown): boolean {
+  return (e as { code?: string })?.code === "permission-denied";
+}
+
 export async function listStudents({ includeArchived = false }: { includeArchived?: boolean } = {}): Promise<Student[]> {
-  const q = query(col.students(), orderBy("name"));
-  const snap = await getDocs(q);
-  let students = snap.docs.map((d) => ({ ...(d.data() as Student), id: d.id }));
+  let docs;
+  try {
+    docs = (await getDocs(query(col.students(), orderBy("name")))).docs;
+  } catch (e) {
+    if (!isPermissionDenied(e)) throw e;
+    const classIds = [...new Set((await ownAssignments()).map((a) => a.class_id).filter(Boolean))];
+    const snaps = await Promise.all(classIds.map((c) => getDocs(query(col.students(), where("class_id", "==", c)))));
+    docs = snaps.flatMap((sn) => sn.docs);
+  }
+  let students = docs.map((d) => ({ ...(d.data() as Student), id: d.id }));
   if (!includeArchived) {
     students = students.filter((s) => !s.archived && !s.graduated);
   }
@@ -992,6 +1014,47 @@ export async function attendanceSince(since: string): Promise<AttendanceEntry[]>
 export const occurrence = () =>
   `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
+/**
+ * Reject a write that pairs a student with a class they are not enrolled
+ * in (F-7c70c428b5 / F-7ed380b638). Without this, a teacher authorised for
+ * one class could create attendance/marks for another class's student
+ * under their own class_id, squatting the deterministic doc and blocking
+ * the legitimate teacher. Firestore rules mirror the same binding.
+ */
+export async function assertStudentInClass(
+  studentId: string,
+  classId: string,
+  { requireActive = false }: { requireActive?: boolean } = {}
+): Promise<Student> {
+  const student = await getStudent(studentId);
+  if (!student) throw new Error("Student not found.");
+  if (!classId || student.class_id !== classId) {
+    throw new Error("This student is not enrolled in the selected class.");
+  }
+  if (requireActive && (student.archived || student.graduated)) {
+    throw new Error("This student is archived/graduated and not on the active roster.");
+  }
+  return student;
+}
+
+/** Batch form of assertStudentInClass: one fetch per distinct student. */
+export async function assertStudentsInClass(
+  entries: { student_id: string; class_id: string }[],
+  opts: { requireActive?: boolean } = {}
+) {
+  const pairs = new Map<string, string>();
+  for (const e of entries) {
+    const prev = pairs.get(e.student_id);
+    if (prev !== undefined && prev !== e.class_id) {
+      throw new Error("A student appears under two different classes in one save.");
+    }
+    pairs.set(e.student_id, e.class_id);
+  }
+  await Promise.all(
+    [...pairs].map(([studentId, classId]) => assertStudentInClass(studentId, classId, opts))
+  );
+}
+
 export async function setAttendance(
   classId: string,
   studentId: string,
@@ -1000,6 +1063,7 @@ export async function setAttendance(
   correctedBy?: string,
   reason?: string
 ) {
+  await assertStudentInClass(studentId, classId, { requireActive: true });
   const ref = doc(col.attendance(), `${studentId}_${date}`);
   const existing = await getDoc(ref);
   const previous = existing.exists() ? (existing.data() as AttendanceEntry).status : undefined;
@@ -1032,6 +1096,12 @@ export async function setClassAttendance(
   correctedBy?: string,
   reason?: string
 ) {
+  // Whole-roster check before any write/notification: one foreign
+  // student_id must not create a record (or absent SMS) under this class.
+  await assertStudentsInClass(
+    entries.map((e) => ({ student_id: e.student_id, class_id: classId })),
+    { requireActive: true }
+  );
   const existing = await attendanceFor(classId, date);
   const batch = writeBatch(db!);
   for (const e of entries) {
