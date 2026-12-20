@@ -8,6 +8,7 @@ import {
   addMark,
   deleteMark,
   listStudents,
+  studentsInClass,
   subjectNames,
   listExams,
   listClasses,
@@ -54,7 +55,23 @@ export default function MarksPage() {
 
   async function load() {
     try {
-      const [m, studs, subj, e, cls] = await Promise.all([listMarks(), listStudents(), subjectNames(), listExams(), listClasses()]);
+      // Scope the queries themselves, not just the display (F-e9674f4d4d):
+      // admins get the full list; teachers only ever download marks for
+      // their assigned class/subject pairs and the rosters of those
+      // classes. No assigned pairs = no marks/roster download at all.
+      const pairs = Object.entries(scope.subjectByClass).flatMap(([class_id, subjectIds]) =>
+        subjectIds.map((subject_id) => ({ class_id, subject_id }))
+      );
+      const [m, studs, subj, e, cls] = await Promise.all([
+        scope.isAdmin ? listMarks() : listMarks(pairs),
+        scope.isAdmin
+          ? listStudents()
+          : Promise.all(Object.keys(scope.subjectByClass).map((cid) => studentsInClass(cid)))
+              .then((rosters) => rosters.flat()),
+        subjectNames(),
+        listExams(),
+        listClasses(),
+      ]);
       const classOf: Record<string, string> = {};
       const names: Record<string, string> = {};
       for (const st of studs) {
@@ -62,14 +79,7 @@ export default function MarksPage() {
         names[st.id] = st.name;
       }
       setStudents(names); // populate the student dropdown + table names
-      let visible = m;
-      if (!scope.isAdmin) {
-        visible = m.filter((mk) => {
-          const cid = classOf[mk.student_id];
-          return !!cid && scope.subjectByClass[cid]?.includes(mk.subject_id);
-        });
-      }
-      setMarks(visible);
+      setMarks(m);
       setStudentClass(classOf);
       setClasses(cls);
       setSubjects(subj);

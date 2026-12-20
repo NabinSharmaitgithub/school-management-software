@@ -44,7 +44,17 @@ export default function StaffProfilePage() {
         setLoadState("not_found");
         return;
       }
-      setStaff(s);
+      // Payroll is admin-or-own only (F-fdf1a53adc): for anyone else it is
+      // stripped before it reaches component/form state, not just hidden
+      // in the render. (Durable fix is rules-side: payroll fields off the
+      // staff-readable doc.)
+      const own = !!s.email && s.email.toLowerCase() === scope.email?.toLowerCase();
+      const canSeePayroll = scope.isAdmin || own;
+      setStaff(
+        canSeePayroll
+          ? s
+          : { ...s, basic_salary: undefined, allowances: undefined, deductions: undefined }
+      );
       setForm({
         name: s.name ?? "",
         role: s.role ?? "",
@@ -54,15 +64,14 @@ export default function StaffProfilePage() {
         joined: s.joined ?? "",
         status: s.status ?? "active",
         photo_url: s.photo_url ?? "",
-        basic_salary: s.basic_salary != null ? String(s.basic_salary) : "",
-        allowances: s.allowances != null ? String(s.allowances) : "",
-        deductions: s.deductions != null ? String(s.deductions) : "",
+        basic_salary: canSeePayroll && s.basic_salary != null ? String(s.basic_salary) : "",
+        allowances: canSeePayroll && s.allowances != null ? String(s.allowances) : "",
+        deductions: canSeePayroll && s.deductions != null ? String(s.deductions) : "",
       });
       setLoadState("ready");
       // Leave history is admin-or-own only in rules; don't even query it
       // for another teacher's profile (the unscoped list used to fail
       // the whole page load for teachers).
-      const own = s.email?.toLowerCase() === scope.email?.toLowerCase();
       if (scope.isAdmin || own) {
         setLeaves(await listLeaves(id!).catch(() => []));
       } else {
@@ -89,11 +98,19 @@ export default function StaffProfilePage() {
     setSaving(true);
     try {
       const { basic_salary, allowances, deductions, ...rest } = form;
+      // Payroll is only ever written by an Admin; a non-admin save must
+      // omit the fields entirely rather than zeroing them.
       const patch = {
         ...rest,
-        ...(basic_salary.trim() ? { basic_salary: Math.max(0, Number(basic_salary) || 0) } : {}),
-        allowances: Math.max(0, Number(allowances) || 0),
-        deductions: Math.max(0, Number(deductions) || 0),
+        ...(scope.isAdmin && basic_salary.trim()
+          ? { basic_salary: Math.max(0, Number(basic_salary) || 0) }
+          : {}),
+        ...(scope.isAdmin
+          ? {
+              allowances: Math.max(0, Number(allowances) || 0),
+              deductions: Math.max(0, Number(deductions) || 0),
+            }
+          : {}),
       };
       await updateStaff(id!, patch);
       setStaff((s) => (s ? { ...s, ...patch } : s));
@@ -164,7 +181,8 @@ export default function StaffProfilePage() {
     );
   }
 
-  const isOwn = isTeacher && staff.email?.toLowerCase() === scope.email?.toLowerCase();
+  const isOwn = isTeacher && !!staff.email && staff.email.toLowerCase() === scope.email?.toLowerCase();
+  const canSeePayroll = scope.isAdmin || isOwn;
 
   return (
     <div className="max-w-3xl space-y-6">
@@ -253,15 +271,19 @@ export default function StaffProfilePage() {
                 </Select>
               </Field>
 
-              <Field label="Basic salary (रु/month)">
-                <Input type="number" min={0} placeholder="Leave blank if not set yet" value={form.basic_salary} onChange={(e) => set("basic_salary", e.target.value)} />
-            </Field>
-              <Field label="Allowances (रु/month)">
-                <Input type="number" min={0} placeholder="0" value={form.allowances} onChange={(e) => set("allowances", e.target.value)} />
-            </Field>
-              <Field label="Deductions (रु/month)">
-                <Input type="number" min={0} placeholder="0" value={form.deductions} onChange={(e) => set("deductions", e.target.value)} />
-            </Field>
+              {scope.isAdmin && (
+                <>
+                  <Field label="Basic salary (रु/month)">
+                    <Input type="number" min={0} placeholder="Leave blank if not set yet" value={form.basic_salary} onChange={(e) => set("basic_salary", e.target.value)} />
+                  </Field>
+                  <Field label="Allowances (रु/month)">
+                    <Input type="number" min={0} placeholder="0" value={form.allowances} onChange={(e) => set("allowances", e.target.value)} />
+                  </Field>
+                  <Field label="Deductions (रु/month)">
+                    <Input type="number" min={0} placeholder="0" value={form.deductions} onChange={(e) => set("deductions", e.target.value)} />
+                  </Field>
+                </>
+              )}
               <Field label="Photo" className="sm:col-span-2">
                 <PhotoUpload
                   value={form.photo_url}
@@ -294,9 +316,13 @@ export default function StaffProfilePage() {
             <InfoRow label="Department" value={staff.department || "—"} />
             <InfoRow label="Joined" value={staff.joined || "—"} />
             <InfoRow label="Status" value={staff.status.replace("_", " ")} />
-            <InfoRow label="Basic salary" value={staff.basic_salary != null ? `रु${staff.basic_salary.toLocaleString()}` : "Not set"} />
-            <InfoRow label="Allowances" value={`रु${(staff.allowances ?? 0).toLocaleString()}`} />
-            <InfoRow label="Deductions" value={`रु${(staff.deductions ?? 0).toLocaleString()}`} />
+            {canSeePayroll && (
+              <>
+                <InfoRow label="Basic salary" value={staff.basic_salary != null ? `रु${staff.basic_salary.toLocaleString()}` : "Not set"} />
+                <InfoRow label="Allowances" value={`रु${(staff.allowances ?? 0).toLocaleString()}`} />
+                <InfoRow label="Deductions" value={`रु${(staff.deductions ?? 0).toLocaleString()}`} />
+              </>
+            )}
           </GlassCard>
           <GlassCard className="p-6">
             <h2 className="font-semibold mb-4 text-sm text-on-surface/60 uppercase tracking-wide">

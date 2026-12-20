@@ -4,6 +4,7 @@ import { Icon } from "@/components/ui/icon";
 import { useEffect, useState } from "react";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
+import { loadPdfFont, shapePdfText } from "@/lib/pdf-font";
 import { getStudent, getUserByEmail, listInvoicesForStudent } from "@/lib/data";
 import { useAuthState } from "@/components/dashboard/teacher-scope";
 import type { FeeInvoice } from "@/lib/data";
@@ -72,19 +73,27 @@ export default function MyFeesPage() {
     return () => { cancelled = true; };
   }, [email, authReady, reloadKey]);
 
-  function downloadReceipt(inv: FeeInvoice) {
+  async function downloadReceipt(inv: FeeInvoice) {
     const doc = new jsPDF({ unit: "mm", format: "a4" });
+    // Devanagari font for Nepali student/fee-item names; helvetica fallback.
+    const font = await loadPdfFont(doc);
+    const t = (s: string) => shapePdfText(s, font);
+    doc.setFont(font, "normal");
     doc.setFontSize(16);
     doc.text("Fee Statement", 14, 18);
     doc.setFontSize(10);
-    doc.text(`Student: ${inv.student_name}`, 14, 30);
-    doc.text(`Class: ${inv.class_name}`, 14, 36);
+    doc.text(t(`Student: ${inv.student_name}`), 14, 30);
+    doc.text(t(`Class: ${inv.class_name}`), 14, 36);
     doc.text(`Period: ${monthLabel(inv.month)}`, 14, 42);
     autoTable(doc, {
       startY: 50,
       head: [["Item", "Amount"]],
-      // pdfMoney, not CURR: jsPDF helvetica cannot render रु (Devanagari).
-      body: inv.fee_items.map((f) => [f.name, pdfMoney(f.amount)]),
+      // pdfMoney ("Rs.") kept for consistency even though the embedded
+      // font could render रु; helvetica fallback could not.
+      body: inv.fee_items.map((f) => [t(f.name), pdfMoney(f.amount)]),
+      styles: { font },
+      headStyles: { font },
+      footStyles: { font },
       foot: [
         ["Total", pdfMoney(inv.total)],
         ["Discount", `-${pdfMoney(inv.discount)}`],
@@ -94,6 +103,7 @@ export default function MyFeesPage() {
         ["Balance due", pdfMoney(invoiceBalance(inv))],
       ],
     });
+    doc.setFont(font, "normal");
     doc.text(`Status: ${inv.status}`, 14, (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 10);
     doc.save(`fees-${safeFilenamePart(inv.student_name, "student").toLowerCase()}-${safeFilenamePart(inv.month, "month")}.pdf`);
   }
