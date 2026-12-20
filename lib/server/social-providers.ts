@@ -13,6 +13,8 @@
  * Setup per platform (developer app, env vars, review/audit gates) is in
  * SOCIAL.md.
  */
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import {
   PLATFORMS,
   captionForPlatform,
@@ -166,10 +168,101 @@ const form = (data: Record<string, string>) => ({
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Download public media bytes for platforms that need an upload (YouTube,
- *  X, LinkedIn). https-only, no private/loopback hosts, size-capped —
- *  the URL is staff-supplied but the server must not become an SSRF proxy. */
+ *  X, LinkedIn). https-only, DNS-resolved addresses must all be public,
+ *  redirects re-validated hop-by-hop, body streamed with a byte cap — the
+ *  URL is staff-supplied but the server must not become an SSRF proxy.
+ *
+ *  Residual TOCTOU: we validate the addresses DNS returns, then fetch()
+ *  re-resolves the hostname itself, so a TTL-0 rebinding attacker could in
+ *  principle swap in a private address between the check and the connect.
+ *  Closing that fully needs connection pinning (custom dispatcher/agent
+ *  whose lookup returns the validated address); global fetch here has no
+ *  such hook, so this is defence-in-depth, not a pin. */
 const MAX_MEDIA_BYTES = 128 * 1024 * 1024;
+const MAX_MEDIA_REDIRECTS = 3;
 
+/** True only for a globally routable unicast IP. Everything private,
+ *  loopback, link-local, CGNAT, documentation, benchmarking, multicast,
+ *  reserved, or otherwise special-purpose (IANA registries) is rejected. */
+export function isPublicIpAddress(ip: string): boolean {
+  const kind = isIP(ip);
+  if (kind === 4) {
+    const [a, b, c] = ip.split(".").map(Number);
+    if (a === 0 || a === 10 || a === 127) return false; // this-host, private, loopback
+    if (a === 100 && b >= 64 && b <= 127) return false; // 100.64.0.0/10 CGNAT
+    if (a === 169 && b === 254) return false; // link-local / cloud metadata
+    if (a === 172 && b >= 16 && b <= 31) return false; // private
+    if (a === 192 && b === 0 && c === 0) return false; // 192.0.0.0/24 IETF special
+    if (a === 192 && b === 0 && c === 2) return false; // TEST-NET-1
+    if (a === 192 && b === 88 && c === 99) return false; // 6to4 relay (deprecated)
+    if (a === 192 && b === 168) return false; // private
+    if (a === 198 && (b === 18 || b === 19)) return false; // 198.18.0.0/15 benchmarking
+    if (a === 198 && b === 51 && c === 100) return false; // TEST-NET-2
+    if (a === 203 && b === 0 && c === 113) return false; // TEST-NET-3
+    if (a >= 224) return false; // multicast (224/4) + reserved (240/4, incl. broadcast)
+    return true;
+  }
+  if (kind === 6) {
+    const groups = parseIpv6Groups(ip);
+    if (!groups) return false;
+    const [g0, g1] = groups;
+    // Only global unicast 2000::/3 is even a candidate. This alone rejects
+    // ::1, ::, ::ffff:a.b.c.d (mapped), fc00::/7, fe80::/10, ff00::/8,
+    // 64:ff9b::/96 NAT64, 100::/64 discard, fec0::/10, etc.
+    if ((g0 & 0xe000) !== 0x2000) return false;
+    if (g0 === 0x2001 && g1 < 0x0200) return false; // 2001::/23 IETF special (Teredo, ORCHID, benchmarking…)
+    if (g0 === 0x2001 && g1 === 0x0db8) return false; // documentation
+    if (g0 === 0x2002) return false; // 6to4 (embeds an IPv4 address)
+    if (g0 === 0x3fff && (g1 & 0xf000) === 0) return false; // 3fff::/20 documentation
+    if (g0 === 0x5f00) return false; // SRv6 SIDs (outside 2000::/3 anyway, explicit)
+    return true;
+  }
+  return false;
+}
+
+/** Expand an IPv6 literal to its 8 hextets, or null if unparseable.
+ *  Handles `::` compression and a dotted-quad tail. Zone ids rejected. */
+function parseIpv6Groups(ip: string): number[] | null {
+  if (ip.includes("%")) return null;
+  let s = ip.toLowerCase();
+  const v4Tail = s.match(/(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4Tail) {
+    const octets = v4Tail.slice(1).map(Number);
+    if (octets.some((o) => o > 255)) return null;
+    const hi = ((octets[0] << 8) | octets[1]).toString(16);
+    const lo = ((octets[2] << 8) | octets[3]).toString(16);
+    s = `${s.slice(0, v4Tail.index)}${hi}:${lo}`;
+  }
+  const halves = s.split("::");
+  if (halves.length > 2) return null;
+  const parse = (part: string): number[] | null => {
+    if (part === "") return [];
+    const out: number[] = [];
+    for (const g of part.split(":")) {
+      if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+      out.push(parseInt(g, 16));
+    }
+    return out;
+  };
+  const head = parse(halves[0]);
+  const tail = halves.length === 2 ? parse(halves[1]) : [];
+  if (!head || !tail) return null;
+  if (halves.length === 1) return head.length === 8 ? head : null;
+  const missing = 8 - head.length - tail.length;
+  if (missing < 1) return null;
+  return [...head, ...Array(missing).fill(0), ...tail];
+}
+
+function literalHostIp(hostname: string): string | null {
+  const host = hostname.startsWith("[") && hostname.endsWith("]")
+    ? hostname.slice(1, -1)
+    : hostname;
+  return isIP(host) ? host : null;
+}
+
+/** Synchronous literal check (no DNS): https, no credentials, host is not
+ *  localhost/*.local/*.internal and, if an IP literal, is public. The
+ *  fetch path additionally resolves DNS — see validatePublicHttpsUrl. */
 export function isPublicHttpsUrl(raw: string): boolean {
   let u: URL;
   try {
@@ -177,47 +270,141 @@ export function isPublicHttpsUrl(raw: string): boolean {
   } catch {
     return false;
   }
-  if (u.protocol !== "https:") return false;
-  const host = u.hostname.toLowerCase();
-  if (host === "localhost" || host.endsWith(".local") || host.endsWith(".internal"))
+  if (u.protocol !== "https:" || u.username || u.password) return false;
+  const host = u.hostname.toLowerCase().replace(/\.$/, "");
+  if (!host) return false;
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal")
+  )
     return false;
-  const ip = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (ip) {
-    const [a, b] = [Number(ip[1]), Number(ip[2])];
-    if (
-      a === 10 || a === 127 || a === 0 ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 169 && b === 254)
-    )
-      return false;
-  }
-  if (host.includes(":")) return false; // IPv6 literals: refuse rather than parse ranges
+  const ip = literalHostIp(u.hostname);
+  if (ip) return isPublicIpAddress(ip);
   return true;
+}
+
+export type DnsLookupFn = (
+  hostname: string
+) => Promise<{ address: string; family: number }[]>;
+
+const systemLookup: DnsLookupFn = (hostname) =>
+  lookup(hostname, { all: true, verbatim: true });
+
+/** Full SSRF validation of one URL (initial or redirect hop): literal
+ *  checks plus DNS — EVERY resolved address must be public, since fetch
+ *  may connect to any of them. Throws ProviderError(media_error). */
+export async function validatePublicHttpsUrl(
+  raw: string,
+  lookupFn: DnsLookupFn = systemLookup
+): Promise<URL> {
+  if (!isPublicHttpsUrl(raw))
+    throw new ProviderError(
+      "media_error",
+      "Media URL must be a public https URL for this platform's upload."
+    );
+  const u = new URL(raw);
+  if (literalHostIp(u.hostname)) return u; // already classified above
+  let addresses: { address: string; family: number }[];
+  try {
+    addresses = await lookupFn(u.hostname.replace(/\.$/, ""));
+  } catch {
+    throw new ProviderError("media_error", "Media URL host could not be resolved.");
+  }
+  if (
+    addresses.length === 0 ||
+    addresses.some((a) => !isPublicIpAddress(a.address))
+  )
+    throw new ProviderError(
+      "media_error",
+      "Media URL must resolve only to public addresses for this platform's upload."
+    );
+  return u;
+}
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+/** GET a public https URL, following at most MAX_MEDIA_REDIRECTS redirects
+ *  manually and re-validating (https + DNS) every hop. */
+export async function fetchPublicHttps(
+  raw: string,
+  opts: {
+    fetchFn?: typeof fetch;
+    lookupFn?: DnsLookupFn;
+    timeoutMs?: number;
+  } = {}
+): Promise<Response> {
+  const fetchFn = opts.fetchFn ?? fetch;
+  const signal = AbortSignal.timeout(opts.timeoutMs ?? 60_000);
+  let current = raw;
+  for (let hop = 0; ; hop++) {
+    const u = await validatePublicHttpsUrl(current, opts.lookupFn);
+    let res: Response;
+    try {
+      res = await fetchFn(u, { redirect: "manual", signal, cache: "no-store" });
+    } catch {
+      throw new ProviderError("media_error", "Media URL could not be downloaded.");
+    }
+    if (!REDIRECT_STATUSES.has(res.status)) return res;
+    const location = res.headers.get("location");
+    await res.body?.cancel().catch(() => {});
+    if (!location)
+      throw new ProviderError("media_error", "Media download redirect had no target.");
+    if (hop >= MAX_MEDIA_REDIRECTS)
+      throw new ProviderError("media_error", "Media URL redirected too many times.");
+    try {
+      current = new URL(location, u).toString();
+    } catch {
+      throw new ProviderError("media_error", "Media download redirect was invalid.");
+    }
+  }
+}
+
+/** Read a response body streaming, aborting as soon as it exceeds the cap
+ *  instead of buffering an unbounded (e.g. chunked) body first. */
+export async function readBodyWithCap(
+  res: Response,
+  maxBytes: number
+): Promise<Buffer> {
+  if (!res.body) return Buffer.alloc(0);
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new ProviderError(
+          "media_error",
+          "Media file is larger than the 128 MB server upload limit."
+        );
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total);
 }
 
 async function fetchMediaBytes(
   url: string
 ): Promise<{ bytes: Buffer; contentType: string }> {
-  if (!isPublicHttpsUrl(url)) {
-    throw new ProviderError(
-      "media_error",
-      "Media URL must be a public https URL for this platform's upload."
-    );
+  const res = await fetchPublicHttps(url);
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    throw new ProviderError("media_error", `Media download failed (HTTP ${res.status}).`);
   }
-  let res: Response;
-  try {
-    res = await fetch(url, { signal: AbortSignal.timeout(60_000), cache: "no-store" });
-  } catch {
-    throw new ProviderError("media_error", "Media URL could not be downloaded.");
-  }
-  if (!res.ok) throw new ProviderError("media_error", `Media download failed (HTTP ${res.status}).`);
   const declared = Number(res.headers.get("content-length") ?? 0);
-  if (declared > MAX_MEDIA_BYTES)
+  if (declared > MAX_MEDIA_BYTES) {
+    await res.body?.cancel().catch(() => {});
     throw new ProviderError("media_error", "Media file is larger than the 128 MB server upload limit.");
-  const bytes = Buffer.from(await res.arrayBuffer());
-  if (bytes.length > MAX_MEDIA_BYTES)
-    throw new ProviderError("media_error", "Media file is larger than the 128 MB server upload limit.");
+  }
+  const bytes = await readBodyWithCap(res, MAX_MEDIA_BYTES);
   if (bytes.length === 0) throw new ProviderError("media_error", "Media file is empty.");
   return { bytes, contentType: res.headers.get("content-type") || "application/octet-stream" };
 }
@@ -904,6 +1091,22 @@ async function publishInstagram(account: AccountTokens, post: PostContent): Prom
   return { ok: true, externalPostId: id, url };
 }
 
+/** Fail-closed TikTok privacy: when creator-info answered, the configured
+ *  level must be among the offered options, otherwise refuse to post
+ *  rather than substitute options[0] (which may be public). A null options
+ *  list means creator-info was unreachable; the configured level is sent
+ *  unchanged (TikTok validates it) and is never widened here. */
+export function assertTikTokPrivacyAllowed(
+  configured: string,
+  options: string[] | null
+): void {
+  if (options !== null && !options.includes(configured))
+    throw new ProviderError(
+      "provider_error",
+      `TikTok does not offer the configured privacy level ${configured} for this account (offered: ${options.join(", ") || "none"}). Refusing to post at a different privacy level — check TIKTOK_PRIVACY_LEVEL and the app's TikTok audit status.`
+    );
+}
+
 async function publishTikTok(account: AccountTokens, post: PostContent): Promise<PublishOutcome> {
   const caption = captionForPlatform("tiktok", post).slice(0, 2_200);
   const headers = {
@@ -911,20 +1114,26 @@ async function publishTikTok(account: AccountTokens, post: PostContent): Promise
     "Content-Type": "application/json; charset=UTF-8",
   };
   // TikTok requires querying creator info; privacy must be one of the
-  // options it returns. Unaudited apps only get SELF_ONLY.
-  let privacy = env("TIKTOK_PRIVACY_LEVEL") || "SELF_ONLY";
+  // options it returns. Unaudited apps only get SELF_ONLY. Fail closed:
+  // never substitute another (possibly more public) level — if the
+  // configured level is not offered, do not post at all.
+  const privacy = env("TIKTOK_PRIVACY_LEVEL") || "SELF_ONLY";
+  let options: string[] | null = null;
   try {
     const info = await fetchJson(
       "https://open.tiktokapis.com/v2/post/publish/creator_info/query/",
       { method: "POST", headers, body: JSON.stringify({}) }
     );
-    const options =
-      ((info.body?.data as Record<string, unknown> | undefined)
-        ?.privacy_level_options as string[] | undefined) ?? [];
-    if (options.length > 0 && !options.includes(privacy)) privacy = options[0];
+    const raw = (info.body?.data as Record<string, unknown> | undefined)
+      ?.privacy_level_options;
+    options = Array.isArray(raw)
+      ? raw.filter((o): o is string => typeof o === "string")
+      : [];
   } catch {
-    /* fall through with the configured/default privacy level */
+    /* Creator-info unreachable: send the configured level unchanged and
+       let TikTok reject it if invalid — never widen it ourselves. */
   }
+  assertTikTokPrivacyAllowed(privacy, options);
 
   const video = post.media.find((m) => m.type === "video");
   const images = post.media.filter((m) => m.type === "image");
