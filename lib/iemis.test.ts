@@ -606,3 +606,70 @@ describe("QA regressions: validation and parseGrade", () => {
     expect(parseGrade("Grade 13")).toBeNull();
   });
 });
+
+describe("security regressions: achievement class binding (F-33382a01ce)", () => {
+  it("drops marks recorded under a class the student is not in, level from student only", () => {
+    const rows = aggregateAchievement([
+      // s1 is Grade 1 (c1a); this spoofed mark claims Grade 5 (c5).
+      { student_id: "s1", class_id: "c5", subject_id: "math", exam_term: "Final", marks_obtained: 100, max_marks: 100, published: true },
+      { student_id: "s1", class_id: "c1a", subject_id: "eng", exam_term: "Final", marks_obtained: 50, max_marks: 100, published: true },
+      // s4 is Grade 5; untagged-class mark still counts under Grade 5.
+      { student_id: "s4", subject_id: "math", exam_term: "Final", marks_obtained: 80, max_marks: 100, published: true },
+    ], students, classes, { examTerm: "Final" });
+    const g1 = rows.find((r) => r.level === "1")!;
+    expect(g1.studentsAssessed).toBe(1);
+    expect(g1.avgPct).toBe(50); // spoofed 100 not counted anywhere for s1
+    const g5 = rows.find((r) => r.level === "5")!;
+    expect(g5.studentsAssessed).toBe(1); // only s4, not s1 shifted in
+    expect(g5.avgPct).toBe(80);
+  });
+});
+
+describe("security regressions: import dedupe (F-73c0db54de)", () => {
+  it("duplicate admission_number is an error even when class/section vary", () => {
+    const result = parseIemisImportCsv(
+      "admission_number,class_name,section,iemis_ethnicity\n"
+      + "ADM-1,Grade 1,A,dalit\n"
+      + "ADM-1,Grade 5,B,janajati",
+      "students");
+    expect(result.updates).toHaveLength(1);
+    expect(result.errors.some((e) => e.line === 3 && e.message.includes("Duplicate key"))).toBe(true);
+  });
+
+  it("duplicate staff email/id is an error even when class columns vary", () => {
+    const result = parseIemisImportCsv(
+      "email,class_name,iemis_training\n"
+      + "a@example.com,Grade 1,trained\n"
+      + "A@example.com,Grade 5,untrained",
+      "staff");
+    expect(result.updates).toHaveLength(1);
+    expect(result.errors.some((e) => e.message.includes("Duplicate key"))).toBe(true);
+  });
+
+  it("roll_number rows for different classes are still distinct", () => {
+    const result = parseIemisImportCsv(
+      "roll_number,class_name,section,iemis_ethnicity\n"
+      + "1,Grade 1,A,dalit\n"
+      + "1,Grade 5,A,janajati",
+      "students");
+    expect(result.errors).toHaveLength(0);
+    expect(result.updates).toHaveLength(2);
+  });
+
+  it("resolveImportMatches rejects a second row resolving to the same record", () => {
+    // Different keys (admission_number vs roll_number rows cannot mix in one
+    // CSV, so simulate with two roll rows scoped to the same student).
+    const roster: IemisStudentInput[] = [
+      { id: "x1", name: "X1", class_id: "c1a", roll_number: "1", admission_number: "ADM-1" },
+    ];
+    const parsed = parseIemisImportCsv(
+      "roll_number,class_name,section,iemis_ethnicity\n"
+      + "1,Grade 1,A,dalit\n"
+      + "1,Grade 1,,janajati",
+      "students");
+    const matches = resolveImportMatches(parsed.updates, "students", roster, [], classes);
+    expect(matches[0].id).toBe("x1");
+    expect(matches[1].id).toBeNull();
+    expect(matches[1].error).toContain("already matched");
+  });
+});

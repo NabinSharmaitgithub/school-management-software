@@ -23,6 +23,8 @@ import {
   categoryForEventKind,
   dedupeKey,
   mergePreferences,
+  mergeSchoolNotificationSettings,
+  splitSchoolNotificationSettings,
   type NotificationCategory,
   type NotificationPreferences,
   type SchoolNotificationSettings,
@@ -268,18 +270,75 @@ export async function saveMyPreferences(prefs: NotificationPreferences) {
   });
 }
 
+/**
+ * School switches (settings/notifications, provisioned-readable) plus
+ * guardian SMS opt-out phones from the admin-only
+ * settings/notifications_private doc (F-8b653ee5b4). Opt-outs are never
+ * read back from the public doc on the client; the server alone keeps a
+ * legacy fallback. Throws on load failure so callers can gate editing
+ * instead of saving over stored settings from defaults (F-bb0a269041).
+ */
 export async function getSchoolNotificationSettings(): Promise<SchoolNotificationSettings> {
-  if (!db) return {};
-  const snap = await getDoc(doc(db, "settings", "notifications")).catch(() => null);
-  return snap?.exists() ? (snap.data() as SchoolNotificationSettings) : {};
+  if (!db) throw new Error("Firebase is not configured.");
+  const [publicSnap, privateSnap] = await Promise.all([
+    getDoc(doc(db, "settings", "notifications")),
+    getDoc(doc(db, "settings", "notifications_private")),
+  ]);
+  return mergeSchoolNotificationSettings(
+    publicSnap.exists() ? (publicSnap.data() as SchoolNotificationSettings) : null,
+    privateSnap.exists() ? (privateSnap.data() as SchoolNotificationSettings) : null
+  );
 }
 
+/**
+ * Merge-save school settings: only the supplied fields are written, and
+ * sms_opt_out_phones (if supplied) goes to the private doc only — never
+ * into the provisioned-readable switches doc, and a switches save can
+ * never wipe the opt-out list (F-bb0a269041 / F-8b653ee5b4).
+ */
 export async function saveSchoolNotificationSettings(s: SchoolNotificationSettings) {
   if (!db) throw new Error("Sign in required.");
-  await setDoc(doc(db, "settings", "notifications"), {
-    ...s,
-    updated_at: new Date().toISOString(),
-  });
+  const { publicSettings, privateSettings } = splitSchoolNotificationSettings(s);
+  const updated_at = new Date().toISOString();
+  await setDoc(
+    doc(db, "settings", "notifications"),
+    { ...publicSettings, updated_at },
+    { merge: true }
+  );
+  if (privateSettings) {
+    await setDoc(
+      doc(db, "settings", "notifications_private"),
+      { ...privateSettings, updated_at },
+      { merge: true }
+    );
+  }
+}
+
+/** Merge-save one school-wide category/channel switch (changed path only). */
+export async function saveSchoolNotificationSwitch(
+  category: NotificationCategory,
+  channel: "push" | "sms",
+  value: boolean
+) {
+  if (!db) throw new Error("Sign in required.");
+  await setDoc(
+    doc(db, "settings", "notifications"),
+    {
+      categories: { [category]: { [channel]: value } },
+      updated_at: new Date().toISOString(),
+    },
+    { merge: true }
+  );
+}
+
+/** Merge-save the guardian SMS opt-out list to the admin-only doc. */
+export async function saveSmsOptOutPhones(phones: string[]) {
+  if (!db) throw new Error("Sign in required.");
+  await setDoc(
+    doc(db, "settings", "notifications_private"),
+    { sms_opt_out_phones: phones, updated_at: new Date().toISOString() },
+    { merge: true }
+  );
 }
 
 // ---------- delivery log (admin) ----------
