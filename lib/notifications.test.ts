@@ -10,10 +10,14 @@ import {
   mergePreferences,
   nepalLocalPhone,
   normalizeNepalPhone,
+  mergeSchoolNotificationSettings,
   resolveRecipients,
   smsSegments,
   smsText,
+  splitSchoolNotificationSettings,
   templates,
+  truncateSmsToSegments,
+  unprovisionedStaffMatchesRole,
 } from "./notifications";
 
 describe("Nepal phone normalisation", () => {
@@ -96,8 +100,10 @@ const directory = {
     { id: "stu-3", name: "Old", class_id: "class-1", phone: "9811111111", archived: true },
   ],
   staff: [
-    { id: "staff-1", name: "Teacher One", email: "teacher@example.com", phone: "9841234567" },
-    { id: "staff-2", name: "No Account", email: "other@example.com", phone: "9861234567" },
+    { id: "staff-1", name: "Teacher One", email: "teacher@example.com", phone: "9841234567", role: "Teacher" },
+    { id: "staff-2", name: "No Account", email: "other@example.com", phone: "9861234567", role: "Mathematics Teacher" },
+    { id: "staff-3", name: "Accountant", email: "accounts@example.com", phone: "9851234567", role: "Accountant" },
+    { id: "staff-4", name: "Office Head", email: "office@example.com", phone: "9841112222", role: "Administrator" },
   ],
 };
 
@@ -188,10 +194,19 @@ describe("broadcast guardian phones", () => {
     expect(r.some((x) => x.student_id === "stu-2" && x.phone === "+9779851112222")).toBe(true);
     expect(r.some((x) => x.student_id === "stu-3")).toBe(false); // archived
   });
-  it("Students role resolves guardian phones too", () => {
+  it("Students role never carries the guardian phone (parent opt-out)", () => {
     const r = resolveRecipients({ roles: ["Student"] }, directory);
-    expect(r.find((x) => x.uid === "uid-student")?.phone).toBe("+9779812345678");
-    expect(r.some((x) => x.student_id === "stu-2" && x.phone)).toBe(true);
+    // Student account gets in-app/push only; the guardian number rides
+    // on the Parent recipient whose preferences govern it.
+    expect(r.find((x) => x.uid === "uid-student")?.phone).toBeUndefined();
+    expect(r.some((x) => x.phone)).toBe(false);
+    expect(r.some((x) => x.student_id === "stu-2")).toBe(false);
+  });
+  it("Parent+Student broadcast: phone only on the Parent recipient", () => {
+    const r = resolveRecipients({ roles: ["Parent", "Student"] }, directory);
+    const withPhone = r.filter((x) => x.phone === "+9779812345678");
+    expect(withPhone).toHaveLength(1);
+    expect(withPhone[0].role).toBe("Parent");
   });
 });
 
@@ -232,5 +247,70 @@ describe("dedupe retry + honest outcome", () => {
     expect(
       dispatchOutcome({ ...base, inapp: 3 }, { push: true, sms: true }).status
     ).toBe("partial");
+  });
+});
+
+describe("unprovisioned staff designation (role broadcasts)", () => {
+  it("Teacher role includes only teaching-designation unprovisioned staff", () => {
+    const r = resolveRecipients({ roles: ["Teacher"] }, directory);
+    expect(r.some((x) => x.staff_id === "staff-2")).toBe(true); // Mathematics Teacher
+    expect(r.some((x) => x.staff_id === "staff-3")).toBe(false); // Accountant
+    expect(r.some((x) => x.staff_id === "staff-4")).toBe(false); // Administrator
+  });
+  it("Admin role never expands to unprovisioned staff", () => {
+    const r = resolveRecipients({ roles: ["Admin"] }, directory);
+    expect(r.map((x) => x.uid)).toEqual(["uid-admin"]);
+    expect(r.some((x) => x.phone)).toBe(false);
+  });
+  it("designation matching is strict", () => {
+    expect(unprovisionedStaffMatchesRole({ id: "x", role: "Teacher" }, "Teacher")).toBe(true);
+    expect(unprovisionedStaffMatchesRole({ id: "x", designation: "Head Teacher" }, "Teacher")).toBe(true);
+    expect(unprovisionedStaffMatchesRole({ id: "x", role: "Teacher Assistant" }, "Teacher")).toBe(false);
+    expect(unprovisionedStaffMatchesRole({ id: "x" }, "Teacher")).toBe(false);
+    expect(unprovisionedStaffMatchesRole({ id: "x", role: "Administrator" }, "Admin")).toBe(false);
+  });
+});
+
+describe("school settings split/merge (private opt-outs)", () => {
+  it("split keeps opt-out phones out of the public settings", () => {
+    const { publicSettings, privateSettings } = splitSchoolNotificationSettings({
+      categories: { fee: { sms: false } },
+      sms_opt_out_phones: ["9812345678"],
+    });
+    expect(publicSettings).not.toHaveProperty("sms_opt_out_phones");
+    expect(publicSettings.categories?.fee?.sms).toBe(false);
+    expect(privateSettings).toEqual({ sms_opt_out_phones: ["9812345678"] });
+    expect(splitSchoolNotificationSettings({}).privateSettings).toBeNull();
+  });
+  it("merge reads opt-outs from private; legacy public only with server fallback", () => {
+    const pub = { sms_opt_out_phones: ["9811111111"] };
+    const priv = { sms_opt_out_phones: ["9822222222"] };
+    expect(mergeSchoolNotificationSettings(pub, priv).sms_opt_out_phones).toEqual([
+      "9822222222",
+    ]);
+    expect(
+      mergeSchoolNotificationSettings(pub, priv, { legacyOptOutFallback: true })
+        .sms_opt_out_phones
+    ).toEqual(["9822222222", "9811111111"]);
+    // Duplicate numbers in different forms collapse.
+    expect(
+      mergeSchoolNotificationSettings(
+        { sms_opt_out_phones: ["+9779822222222"] },
+        priv,
+        { legacyOptOutFallback: true }
+      ).sms_opt_out_phones
+    ).toEqual(["9822222222"]);
+  });
+});
+
+describe("SMS segment budget", () => {
+  it("480-char cap kept, then truncated to the segment budget", () => {
+    const long = smsText(templates.broadcast({ title: "Notice", body: "क".repeat(1000) }));
+    expect(long.length).toBeLessThanOrEqual(480);
+    expect(smsSegments(long).segments).toBeGreaterThan(3);
+    const capped = truncateSmsToSegments(long, 3);
+    expect(smsSegments(capped).segments).toBeLessThanOrEqual(3);
+    expect(capped.endsWith("…")).toBe(true);
+    expect(truncateSmsToSegments("short", 3)).toBe("short");
   });
 });

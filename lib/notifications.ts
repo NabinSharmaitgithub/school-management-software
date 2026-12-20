@@ -100,6 +100,53 @@ export function isPhoneOptedOut(
   return optOuts.some((o) => normalizeNepalPhone(o) === target);
 }
 
+/**
+ * Split school settings for storage: switches live in the provisioned-
+ * readable settings/notifications doc, guardian opt-out phone numbers in
+ * the admin-only settings/notifications_private doc (F-8b653ee5b4). The
+ * public half never carries sms_opt_out_phones.
+ */
+export function splitSchoolNotificationSettings(s: SchoolNotificationSettings): {
+  publicSettings: Omit<SchoolNotificationSettings, "sms_opt_out_phones">;
+  privateSettings: { sms_opt_out_phones: string[] } | null;
+} {
+  const { sms_opt_out_phones, ...publicSettings } = s;
+  return {
+    publicSettings,
+    privateSettings:
+      sms_opt_out_phones === undefined ? null : { sms_opt_out_phones },
+  };
+}
+
+/**
+ * Recombine the public switches doc with the private opt-out doc.
+ * `legacyOptOutFallback` (server-side only) also honours opt-outs still
+ * stored in the old public doc so existing opt-outs keep blocking SMS
+ * until they are migrated; the client must not read them back from the
+ * provisioned-readable doc.
+ */
+export function mergeSchoolNotificationSettings(
+  publicSettings: SchoolNotificationSettings | null | undefined,
+  privateSettings: SchoolNotificationSettings | null | undefined,
+  opts: { legacyOptOutFallback?: boolean } = {}
+): SchoolNotificationSettings {
+  const phones: string[] = [];
+  const seen = new Set<string>();
+  const addPhones = (list: string[] | undefined) => {
+    for (const phone of list ?? []) {
+      const key = normalizeNepalPhone(phone) ?? phone;
+      if (!seen.has(key)) {
+        seen.add(key);
+        phones.push(phone);
+      }
+    }
+  };
+  addPhones(privateSettings?.sms_opt_out_phones);
+  if (opts.legacyOptOutFallback) addPhones(publicSettings?.sms_opt_out_phones);
+  const { sms_opt_out_phones: _legacy, ...rest } = publicSettings ?? {};
+  return { ...rest, sms_opt_out_phones: phones };
+}
+
 export function channelAllowed(
   prefs: NotificationPreferences,
   school: SchoolNotificationSettings | null | undefined,
@@ -231,10 +278,29 @@ export const templates = {
   },
 };
 
+/** Hard SMS length cap (chars) before segment-aware truncation. */
+export const SMS_MAX_CHARS = 480;
+
 /** SMS text: title + body, trimmed to a sane provider length. */
-export function smsText(msg: NotificationMessage, maxChars = 480): string {
+export function smsText(msg: NotificationMessage, maxChars = SMS_MAX_CHARS): string {
   const text = `${msg.title}: ${msg.body}`.replace(/\s+/g, " ").trim();
   return text.length <= maxChars ? text : `${text.slice(0, maxChars - 1)}…`;
+}
+
+/**
+ * Truncate an SMS text to a segment budget (cost awareness): a 480-char
+ * Nepali message is ~8 billed segments, so length alone does not bound
+ * cost. The full text still reaches recipients in-app/push.
+ */
+export function truncateSmsToSegments(text: string, maxSegments: number): string {
+  if (maxSegments < 1) return "";
+  if (smsSegments(text).segments <= maxSegments) return text;
+  let out = text;
+  while (out.length > 1 && smsSegments(`${out}…`).segments > maxSegments) {
+    // Drop ~10% at a time so long texts converge in a few checks.
+    out = out.slice(0, Math.max(1, Math.floor(out.length * 0.9)));
+  }
+  return `${out.trimEnd()}…`;
 }
 
 export type NotificationEventKind =
@@ -341,7 +407,31 @@ export type DirectoryStaff = {
   email?: string;
   phone?: string;
   status?: string;
+  /** Staff designation as stored on the staff record (`role` field,
+   *  e.g. "Teacher", "Administrator"); `designation` accepted as alias. */
+  role?: string;
+  designation?: string;
 };
+
+/**
+ * Whether an unprovisioned staff record may join a role broadcast
+ * (F-368201cc47). Admin: never — an Admin audience is provisioned Admin
+ * accounts only, so admin-addressed content is not texted to staff who
+ * merely have a phone on file. Teacher: only a teaching designation
+ * ("Teacher", "Mathematics Teacher", "Head Teacher"), never support
+ * staff (assistant/aide/accountant/…) or a missing designation.
+ */
+export function unprovisionedStaffMatchesRole(
+  staff: DirectoryStaff,
+  role: string
+): boolean {
+  if (role !== "Teacher") return false;
+  const designation = (staff.designation ?? staff.role ?? "").trim().toLowerCase();
+  if (!designation) return false;
+  if (/assistant|aide|account|admin|librar|peon|driver|nurse|reception|security|cleaner|cook|clerk/.test(designation))
+    return false;
+  return /\bteacher\b/.test(designation);
+}
 
 const lower = (s?: string) => (s ?? "").trim().toLowerCase();
 
@@ -433,15 +523,21 @@ export function resolveRecipients(
     for (const u of dir.users) {
       if (u.role !== role) continue;
       const staffRec = dir.staff.find((s) => lower(s.email) === lower(u.email));
-      // Parent/Student accounts carry no phone of their own: SMS for a
-      // Parents/Students broadcast goes to the guardian number on the
-      // linked student record.
+      // Parent accounts carry no phone of their own: SMS for a Parents
+      // broadcast goes to the guardian number on the linked student
+      // record, governed by the Parent recipient's preferences. A
+      // Student recipient must never carry the guardian number
+      // (F-5350e40dc2): that would send SMS to the parent's phone under
+      // the student's preferences, bypassing the parent's opt-out.
       const linkedIds = [u.student_id, ...(u.student_ids ?? [])].filter(
         (x): x is string => Boolean(x)
       );
-      const guardianPhone = linkedIds
-        .map((id) => normalizeNepalPhone(dir.students.find((s) => s.id === id)?.phone))
-        .find(Boolean);
+      const guardianPhone =
+        role === "Parent"
+          ? linkedIds
+              .map((id) => normalizeNepalPhone(dir.students.find((s) => s.id === id)?.phone))
+              .find(Boolean)
+          : undefined;
       add({
         key: u.id,
         uid: u.id,
@@ -453,9 +549,11 @@ export function resolveRecipients(
         phone: normalizeNepalPhone(staffRec?.phone) ?? guardianPhone ?? undefined,
       });
     }
-    // Guardians/students with no provisioned account are still part of a
-    // Parents/Students broadcast: reach them on the guardian number.
-    if (role === "Parent" || role === "Student") {
+    // Guardians with no provisioned account are still part of a Parents
+    // broadcast: reach them on the guardian number. Not for a Students
+    // broadcast — the number is the guardian's, not the student's
+    // (F-5350e40dc2).
+    if (role === "Parent") {
       for (const s of dir.students) {
         if (s.archived || s.graduated) continue;
         const phone = normalizeNepalPhone(s.phone) ?? undefined;
@@ -476,10 +574,13 @@ export function resolveRecipients(
         }
       }
     }
-    // Staff without a provisioned account can still get SMS.
+    // Staff without a provisioned account can still get SMS, but only
+    // when their designation actually matches the role (F-368201cc47);
+    // Admin audiences never expand to unprovisioned staff.
     if (role === "Teacher" || role === "Admin") {
       for (const s of dir.staff) {
         if (s.status === "inactive") continue;
+        if (!unprovisionedStaffMatchesRole(s, role)) continue;
         if (dir.users.some((u) => lower(u.email) === lower(s.email) && s.email)) continue;
         const phone = normalizeNepalPhone(s.phone) ?? undefined;
         if (phone) add({ key: `staff:${s.id}`, role, name: s.name, staff_id: s.id, phone });
