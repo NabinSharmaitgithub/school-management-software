@@ -7,14 +7,20 @@ rules_version = '2';
 //   anything not listed is denied by default.
 // - Access requires a *provisioned* identity: a users/{uid} document created
 //   by an admin (or, during migration, a legacy users/{email} document used
-//   only when the token's email is verified), or equivalent custom claims
-//   (role / student_id / staff_id) set via the Admin SDK.
+//   only when the token's email is verified). The users record is the SOLE
+//   source of truth for role/linkage: role/student_id/staff_id custom claims
+//   are deliberately ignored, so deleting/demoting the record revokes access
+//   even if a stale claim was once issued (X-eeaa15f1a8).
 // - Self-provisioning is denied: a signed-in account with no provisioned
 //   record can read nothing. Admins create users records; see
 //   FIREBASE_SETUP.md for bootstrap + migration steps.
 // - Roles: Admin (full, except audit logs are append-only for everyone),
-//   Teacher (school operational data; scoped writes for marks/attendance;
-//   no finance, payroll of others, settings or audit logs),
+//   Teacher (own-class students/attendance as class teacher, own
+//   class/subject marks; no finance, payroll of others, settings or audit
+//   logs). NOTE: a subject-only teacher cannot list a class roster in rules
+//   (assignments are per-subject docs and rules cannot enumerate subjects),
+//   so bulk-marks roster loading for subject-only teachers needs a future
+//   teacher-class index doc; class-teacher and admin flows are unaffected.
 //   Student/Parent (only records linked via users.student_id /
 //   users.student_ids, plus school-public reference data).
 // - Teacher scoping uses the deterministic assignment docs the app already
@@ -77,18 +83,23 @@ service cloud.firestore {
     // uid record first, then exact/lowercase email record; a record
     // without a usable role does not shadow one that has a role.
     function me() {
-      return !signedIn() ? {}
-        : uidRecord().get('role', '') in ['Admin', 'Teacher', 'Student', 'Parent']
-            ? uidRecord()
-        : emailRecord().keys().size() > 0 ? emailRecord()
-        : uidRecord();
+      // let-bindings keep this to one uid-record fetch (and an email-record
+      // fetch only when needed): repeated me() calls in complex rules
+      // otherwise blow the 1000-expression evaluation limit.
+      let uidRec = signedIn() ? uidRecord() : {};
+      let emailRec = uidRec.get('role', '')
+          in ['Admin', 'Teacher', 'Student', 'Parent'] ? {} : emailRecord();
+      return uidRec.get('role', '') in ['Admin', 'Teacher', 'Student', 'Parent']
+          ? uidRec
+        : emailRec.keys().size() > 0 ? emailRec
+        : uidRec;
     }
 
-    // Role from the provisioned record, falling back to a custom claim
-    // (claims can only be set with the Admin SDK, so they are trustworthy).
+    // Role from the provisioned record ONLY. No custom-claim fallback:
+    // a claim survives record deletion/demotion, so honouring it would
+    // resurrect revoked access (X-eeaa15f1a8).
     function role() {
-      return me().get('role',
-        signedIn() ? request.auth.token.get('role', '') : '');
+      return me().get('role', '');
     }
 
     function provisioned() {
@@ -117,21 +128,56 @@ service cloud.firestore {
       return tokenEmail() != '' && myEmail().lower() == tokenEmail().lower();
     }
 
-    // Student/Parent linkage: users.student_id and/or users.student_ids[],
-    // or a student_id custom claim.
+    // Email-keyed access (notifications/threads/device tokens/prefs) needs
+    // BOTH a verified token email AND that email matching the provisioned
+    // record: an unverified email change must not impersonate a recipient
+    // (X-505f72c058). Uid-keyed branches do not need this.
+    function verifiedRecordEmail() {
+      return emailVerified() && emailMatchesRecord();
+    }
+
+    // Student/Parent linkage from the provisioned record only
+    // (users.student_id / users.student_ids[]); claims are ignored.
     function linkedStudent(studentId) {
       return studentId is string && studentId != '' && (
         me().get('student_id', '') == studentId
         || studentId in me().get('student_ids', [])
-        || (signedIn() && request.auth.token.get('student_id', '') == studentId)
       );
     }
 
     function linkedStaff(staffId) {
-      return staffId is string && staffId != '' && (
-        me().get('staff_id', '') == staffId
-        || (signedIn() && request.auth.token.get('staff_id', '') == staffId)
-      );
+      return staffId is string && staffId != ''
+        && me().get('staff_id', '') == staffId;
+    }
+
+    // The student must actually be enrolled in the class a mark/attendance
+    // record claims (F-7c70c428b5 / F-7ed380b638): a teacher may not write
+    // records for another class's student under their own class_id.
+    function studentInClass(studentId, classId) {
+      return studentId is string && studentId != ''
+        && classId is string && classId != ''
+        && exists(/databases/$(database)/documents/students/$(studentId))
+        && get(/databases/$(database)/documents/students/$(studentId))
+             .data.get('class_id', '') == classId;
+    }
+
+    function dateStrOf(ts) {
+      return string(ts.year()) + '-'
+        + (ts.month() < 10 ? '0' : '') + string(ts.month()) + '-'
+        + (ts.day() < 10 ? '0' : '') + string(ts.day());
+    }
+
+    // Teacher attendance writes: recent window only (UTC date -7d..+1d,
+    // which covers the last 7 local days through tomorrow in Nepal time
+    // with a day of slack at the edges). Older/future history cannot be
+    // silently rewritten by a class teacher (X-146345c3ef); admins are
+    // unrestricted. Within the window a correction audit doc is still a
+    // client-side duty — rules cannot require a companion batch doc with
+    // a client-chosen id.
+    function attendanceDateInWindow(dateStr) {
+      return isDateStr(dateStr)
+        && dateStr >= dateStrOf(request.time - duration.value(7, 'd'))
+        && dateStr <= dateStrOf(request.time + duration.value(1, 'd'));
     }
 
     // Teacher assignment scoping (deterministic doc ids written by the app).
@@ -152,7 +198,7 @@ service cloud.firestore {
         && classId is string && classId != ''
         && subjectId is string && subjectId != ''
         && (assignmentEmail('ct_' + classId).lower() == tokenEmail().lower()
-            || assignmentEmail('st_' + classId + '_' + subjectId) == tokenEmail());
+            || assignmentEmail('st_' + classId + '_' + subjectId).lower() == tokenEmail().lower());
     }
 
     // ---------- validation helpers ----------
@@ -430,13 +476,20 @@ service cloud.firestore {
     // ---------- students ----------
 
     match /students/{studentId} {
-      // Staff see the roster; Student/Parent only their linked record
-      // (or a record whose email matches their verified token email).
-      allow get: if isStaffRole()
+      // Admins see the roster; a teacher only students in a class they are
+      // class teacher of (identity/guardian/document fields are on this doc,
+      // X-27fe3ecf9e — a subject-only teacher cannot list a roster, see the
+      // header note); Student/Parent only their linked record (or a record
+      // whose email matches their verified token email). Teacher list
+      // queries must constrain class_id == their class.
+      allow get: if isAdmin()
+        || isClassTeacher(resource.data.get('class_id', ''))
         || linkedStudent(studentId)
         || (emailVerified() && tokenEmail() != ''
             && resource.data.get('email', '').lower() == tokenEmail().lower());
-      allow list: if isStaffRole();
+      allow list: if isAdmin()
+        || isClassTeacher(resource.data.get('class_id', ''))
+        || linkedStudent(studentId);
       // Admins manage the roster; a class teacher may add/edit/archive
       // students in their own class and promote them out (class_id-only
       // change). Hard delete stays admin-only.
@@ -486,14 +539,30 @@ service cloud.firestore {
     // ---------- marks & attendance (teacher-scoped writes) ----------
 
     match /marks/{markId} {
-      allow get, list: if isStaffRole()
+      // Teacher reads are scoped to class/subject pairs they teach
+      // (class teachers: every subject in their class); list queries must
+      // constrain class_id + subject_id accordingly (F-e9674f4d4d).
+      // Linked Student/Parent read published marks only.
+      allow get, list: if isAdmin()
+        || teachesSubject(resource.data.get('class_id', ''),
+                          resource.data.get('subject_id', ''))
         || (linkedStudent(resource.data.get('student_id', ''))
             && resource.data.get('published', false) == true);
-      allow create: if validMark(request.resource.data) && (
-        isAdmin()
-        || teachesSubject(request.resource.data.get('class_id', ''),
-                          request.resource.data.get('subject_id', ''))
-      );
+      // The student must belong to the mark's class (F-7ed380b638), for
+      // admins too on create, so a false mark cannot be squatted under
+      // another class. Legacy marks without class_id must be given one
+      // by an admin before a teacher can touch them.
+      allow create: if validMark(request.resource.data)
+        && studentInClass(request.resource.data.get('student_id', ''),
+                          request.resource.data.get('class_id', ''))
+        && (
+          isAdmin()
+          || teachesSubject(request.resource.data.get('class_id', ''),
+                            request.resource.data.get('subject_id', ''))
+        );
+      // Admin update is exempt from the class binding so historical marks
+      // (student since promoted, legacy class_id) can still be published/
+      // corrected; teacher update must keep student+class binding valid.
       allow update: if validMark(request.resource.data) && (
         isAdmin()
         || (teachesSubject(resource.data.get('class_id', ''),
@@ -501,7 +570,9 @@ service cloud.firestore {
             && teachesSubject(request.resource.data.get('class_id', ''),
                               request.resource.data.get('subject_id', ''))
             // A teacher may not reassign a mark to another student.
-            && request.resource.data.student_id == resource.data.student_id)
+            && request.resource.data.student_id == resource.data.student_id
+            && studentInClass(request.resource.data.get('student_id', ''),
+                              request.resource.data.get('class_id', '')))
       );
       allow delete: if isAdmin()
         || (teachesSubject(resource.data.get('class_id', ''),
@@ -510,16 +581,40 @@ service cloud.firestore {
     }
 
     match /attendance/{attendanceId} {
-      allow get, list: if isStaffRole()
+      // Teacher reads: own class only (list queries constrain class_id).
+      allow get, list: if isAdmin()
+        || isClassTeacher(resource.data.get('class_id', ''))
         || linkedStudent(resource.data.get('student_id', ''));
-      allow create: if validAttendance(request.resource.data) && (
-        isAdmin() || isClassTeacher(request.resource.data.get('class_id', ''))
-      );
+      // Student must belong to the supplied class (F-7c70c428b5).
+      // Teacher writes additionally: deterministic doc id
+      // ({student_id}_{date}, as the client writes) so duplicate records
+      // for one student/date cannot be planted under random ids, and the
+      // recent-date window (X-146345c3ef). Admins: binding on create,
+      // unrestricted date; admin update exempt from binding/window so
+      // historical records stay correctable after promotion.
+      allow create: if validAttendance(request.resource.data)
+        && studentInClass(request.resource.data.get('student_id', ''),
+                          request.resource.data.get('class_id', ''))
+        && (
+          isAdmin()
+          || (isClassTeacher(request.resource.data.get('class_id', ''))
+              && attendanceId == request.resource.data.student_id + '_'
+                   + request.resource.data.date
+              && attendanceDateInWindow(request.resource.data.date))
+        );
       allow update: if validAttendance(request.resource.data) && (
         isAdmin()
         || (isClassTeacher(resource.data.get('class_id', ''))
-            && isClassTeacher(request.resource.data.get('class_id', ''))
-            && request.resource.data.student_id == resource.data.student_id)
+            // A teacher edits in place only: same class, student and date
+            // (moving a record between classes/dates is an admin action).
+            && request.resource.data.class_id == resource.data.class_id
+            && request.resource.data.student_id == resource.data.student_id
+            && request.resource.data.date == resource.data.date
+            && studentInClass(request.resource.data.get('student_id', ''),
+                              request.resource.data.get('class_id', ''))
+            && attendanceId == request.resource.data.student_id + '_'
+                 + request.resource.data.date
+            && attendanceDateInWindow(request.resource.data.date))
       );
       allow delete: if isAdmin();
     }
@@ -664,7 +759,14 @@ service cloud.firestore {
 
     // Teacher class/subject assignments (identity-adjacent: admin writes).
     match /assignments/{assignmentId} {
-      allow read: if isStaffRole();
+      // Admins manage assignments; a teacher reads only their own
+      // (assignmentsFor queries where email == own exact/lowercase form).
+      allow read: if isAdmin()
+        || (isTeacher() && emailMatchesRecord()
+            && (resource.data.get('email', '') == tokenEmail()
+                || resource.data.get('email', '') == tokenEmail().lower()
+                || resource.data.get('email', '').lower()
+                     == tokenEmail().lower()));
       allow create, update: if isAdmin() && saneDoc(request.resource.data)
         && request.resource.data.get('type', '')
              in ['class_teacher', 'subject_teacher']
@@ -678,7 +780,9 @@ service cloud.firestore {
     // ---------- library / hostel / transport operations ----------
 
     match /loans/{loanId} {
-      allow get, list: if isStaffRole()
+      // Library is admin-run; teachers do not need every student's loans/
+      // fines (X-27fe3ecf9e). Linked Student/Parent keep their own.
+      allow get, list: if isAdmin()
         || linkedStudent(resource.data.get('student_id', ''));
       allow create, update: if isAdmin() && saneDoc(request.resource.data)
         && isStr(request.resource.data.get('book_id', ''), 128)
@@ -691,8 +795,9 @@ service cloud.firestore {
     }
 
     match /rooms/{roomId} {
-      // Occupant lists identify where students sleep: staff only.
-      allow read: if isStaffRole();
+      // Occupant lists identify where students sleep: admin only
+      // (hostel is admin-run; X-27fe3ecf9e).
+      allow read: if isAdmin();
       allow create, update: if isAdmin() && saneDoc(request.resource.data)
         && optStr(request.resource.data, 'block', 16)
         && optStr(request.resource.data, 'room_number', 32)
@@ -798,7 +903,10 @@ service cloud.firestore {
     // Messenger threads are participant-scoped: staff cannot read each
     // other's conversations. participant_keys are lowercase emails.
     function threadParticipant() {
-      return isStaffRole()
+      // participant_keys are emails, so require verified + record-matching
+      // email (X-505f72c058): changing the auth email unverified must not
+      // join a colleague's thread.
+      return isStaffRole() && verifiedRecordEmail()
         && tokenEmail().lower() in resource.data.get('participant_keys', []);
     }
     match /threads/{threadId} {
@@ -807,7 +915,8 @@ service cloud.firestore {
       // unauthenticated/non-staff callers get no existence oracle).
       allow get: if (isStaffRole() && resource == null) || threadParticipant();
       allow list: if threadParticipant();
-      allow create: if isStaffRole() && saneDoc(request.resource.data)
+      allow create: if isStaffRole() && verifiedRecordEmail()
+        && saneDoc(request.resource.data)
         && isStr(request.resource.data.get('name', ''), 200)
         && request.resource.data.get('participant_keys', []) is list
         && request.resource.data.participant_keys.size() == 2
@@ -840,7 +949,12 @@ service cloud.firestore {
         (!('recipient_uid' in resource.data) && !('recipient_email' in resource.data)
           && !('recipient_student_id' in resource.data))
         || resource.data.get('recipient_uid', '') == uid()
-        || resource.data.get('recipient_email', '').lower() == tokenEmail().lower()
+        // Email-addressed inbox: verified + record-matching email only
+        // (X-505f72c058). Uid/student/staff linkage branches are unchanged
+        // so existing inbox queries keep working.
+        || (verifiedRecordEmail()
+            && resource.data.get('recipient_email', '').lower()
+                 == tokenEmail().lower())
         || linkedStudent(resource.data.get('recipient_student_id', ''))
         || linkedStaff(resource.data.get('recipient_staff_id', ''))
         || isAdmin()
@@ -913,7 +1027,10 @@ service cloud.firestore {
     // one person's device; other users must never read or claim it.
     function validDeviceToken() {
       let d = request.resource.data;
-      return d.keys().hasOnly(['uid', 'email', 'token', 'platform', 'user_agent', 'updated_at'])
+      // Server sends push to tokens keyed by email, so registration needs
+      // verified + record-matching email (X-505f72c058), not just uid.
+      return verifiedRecordEmail()
+        && d.keys().hasOnly(['uid', 'email', 'token', 'platform', 'user_agent', 'updated_at'])
         && d.uid == uid()
         && d.email.lower() == tokenEmail().lower()
         && d.token is string && d.token.size() > 10 && d.token.size() < 1000
@@ -931,6 +1048,7 @@ service cloud.firestore {
     match /notification_preferences/{prefUid} {
       allow read, delete: if provisioned() && prefUid == uid();
       allow create, update: if provisioned() && prefUid == uid()
+        && verifiedRecordEmail()
         && request.resource.data.uid == uid()
         && request.resource.data.email.lower() == tokenEmail().lower();
     }
@@ -955,12 +1073,14 @@ service cloud.firestore {
 
     match /settings/{settingId} {
       // Legal-page details are public (the legal pages are public);
-      // writes stay admin-only below. School branding + timetable
-      // layout are readable by provisioned users; admin_settings
-      // (and anything else) is admin-only.
+      // writes stay admin-only below. School branding + timetable layout
+      // are readable by provisioned users. Everything else — including
+      // 'notifications' (holds guardian SMS opt-out phone numbers,
+      // F-8b653ee5b4), 'notifications_private' and 'admin_settings' —
+      // is admin-only; the server reads them with the service account.
       allow get: if settingId == 'legal'
         || isAdmin()
-        || (provisioned() && settingId in ['school', 'timetable', 'notifications']);
+        || (provisioned() && settingId in ['school', 'timetable']);
       allow list: if isAdmin();
       allow create, update: if isAdmin()
         && saneDoc(request.resource.data)
@@ -986,8 +1106,15 @@ service cloud.firestore {
     }
 
     match /attendance_corrections/{logId} {
-      allow read: if isStaffRole();
-      allow create: if isStaffRole() && saneDoc(request.resource.data)
+      // Correction reasons are sensitive: admin, or the class teacher of
+      // the corrected class (list queries constrain class_id).
+      allow get, list: if isAdmin()
+        || isClassTeacher(resource.data.get('class_id', ''));
+      allow create: if saneDoc(request.resource.data)
+        && (isAdmin()
+            || (isClassTeacher(request.resource.data.get('class_id', ''))
+                && studentInClass(request.resource.data.get('student_id', ''),
+                                  request.resource.data.get('class_id', ''))))
         && isStr(request.resource.data.get('student_id', ''), 128)
         && isStr(request.resource.data.get('class_id', ''), 128)
         && isDateStr(request.resource.data.get('date', ''))
