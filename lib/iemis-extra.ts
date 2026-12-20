@@ -1265,8 +1265,15 @@ export function parseIemisImportCsv(text: string, kind: ImportKind): ImportResul
     }
     const className = classIdx >= 0 ? (cells[classIdx] ?? "").trim() || undefined : undefined;
     const section = sectionIdx >= 0 ? (cells[sectionIdx] ?? "").trim() || undefined : undefined;
-    const dedupeKey = [keyField, key.toLowerCase(),
-      (className ?? "").toLowerCase(), (section ?? "").toLowerCase()].join("|");
+    // Duplicate detection is on the key alone for unique keys
+    // (admission_number/id/email): varying class_name/section must not
+    // let a second row for the same record through to silently override
+    // the first (F-73c0db54de). Only roll_number, which repeats across
+    // classes, is scoped by class/section.
+    const dedupeKey = keyField === "roll_number"
+      ? [keyField, key.toLowerCase(),
+          (className ?? "").toLowerCase(), (section ?? "").toLowerCase()].join("|")
+      : [keyField, key.toLowerCase()].join("|");
     if (seenKeys.has(dedupeKey)) {
       result.errors.push({ line, message: `Duplicate key "${key}" — each record may appear once.` });
       continue;
@@ -1322,6 +1329,7 @@ export function resolveImportMatches(
   classes: IemisClassInput[] = []
 ): ImportMatch[] {
   const classById = new Map(classes.map((c) => [c.id, c]));
+  const matchedIds = new Set<string>();
   return updates.map((update) => {
     const k = update.key.trim().toLowerCase();
     let hits: { id: string }[] = [];
@@ -1349,7 +1357,19 @@ export function resolveImportMatches(
         ? x.id.toLowerCase() === k
         : (x.email ?? "").trim().toLowerCase() === k);
     }
-    if (hits.length === 1) return { update, id: hits[0].id, error: null };
+    if (hits.length === 1) {
+      // Two rows resolving to the same record would batch-update it twice
+      // with the last row winning (F-73c0db54de) — reject the repeat,
+      // whatever keys the rows used.
+      if (matchedIds.has(hits[0].id)) {
+        return {
+          update, id: null,
+          error: `${update.keyField} "${update.key}" resolves to a record already matched by an earlier row — each record may appear once.`,
+        };
+      }
+      matchedIds.add(hits[0].id);
+      return { update, id: hits[0].id, error: null };
+    }
     if (hits.length === 0) {
       return { update, id: null, error: `No ${kind === "students" ? "student" : "staff"} record matches ${update.keyField} "${update.key}"${update.className ? ` in class "${update.className}"` : ""}.` };
     }
