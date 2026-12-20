@@ -2,16 +2,21 @@
  * Server-side Firebase ID-token verification without firebase-admin.
  *
  * The token is verified with Google's Identity Toolkit `accounts:lookup`
- * endpoint (signature, expiry and revocation are checked by Google), then
- * the caller's provisioned role is read from Firestore as the caller
- * (users/{uid}, falling back to legacy users/{email} for verified emails,
- * then to a `role` custom claim). Same pattern as the Cloudinary sign route.
+ * endpoint (signature/expiry/disabled checked by Google). Revocation is
+ * NOT checked by that endpoint, so we compare the token's `auth_time`
+ * against the account's `validSince` ourselves (X-5ab1d3e0da). The
+ * caller's provisioned role is then read from Firestore as the caller
+ * (users/{uid}, falling back to legacy users/{email} for verified emails).
+ * The users record is the sole source of truth: `role` custom claims are
+ * deliberately ignored so deleting/demoting a record revokes API access
+ * even if a stale claim exists (X-eeaa15f1a8).
  */
 
 export type VerifiedUser = {
   uid: string;
   email: string;
   emailVerified: boolean;
+  /** @deprecated Always "" — custom claims no longer grant a role. */
   customRole: string;
   role: string | null;
   student_id?: string;
@@ -27,7 +32,48 @@ export function firebaseServerConfig() {
   };
 }
 
+/**
+ * True when the token was issued before the account's revocation boundary.
+ * `validSince` (accounts:lookup) is seconds since epoch as a string;
+ * `tokensValidAfterTime` (Admin SDK shape) may be ms or an ISO string.
+ * A token with no usable auth_time is revoked whenever a boundary exists.
+ */
+export function tokenRevoked(
+  authTime: unknown,
+  validSince: unknown,
+  tokensValidAfterTime?: unknown
+): boolean {
+  let boundary: number | null = null;
+  if (typeof validSince === "string" && validSince.trim() !== "") {
+    const n = Number(validSince);
+    if (Number.isFinite(n)) boundary = n;
+  } else if (typeof validSince === "number" && Number.isFinite(validSince)) {
+    boundary = validSince;
+  }
+  if (boundary === null && tokensValidAfterTime !== undefined) {
+    if (typeof tokensValidAfterTime === "number" && Number.isFinite(tokensValidAfterTime)) {
+      // Admin SDK reports milliseconds; values past ~year 33658 in seconds
+      // are really ms.
+      boundary = tokensValidAfterTime > 1e11
+        ? tokensValidAfterTime / 1000
+        : tokensValidAfterTime;
+    } else if (typeof tokensValidAfterTime === "string") {
+      const parsed = Date.parse(tokensValidAfterTime);
+      if (Number.isFinite(parsed)) boundary = parsed / 1000;
+      else if (tokensValidAfterTime.trim() !== "" && Number.isFinite(Number(tokensValidAfterTime))) {
+        const n = Number(tokensValidAfterTime);
+        boundary = n > 1e11 ? n / 1000 : n;
+      }
+    }
+  }
+  if (boundary === null) return false;
+  return typeof authTime !== "number" || !Number.isFinite(authTime)
+    || authTime < boundary;
+}
+
 async function lookupUser(idToken: string, apiKey: string, projectId: string) {
+  let authTime: unknown;
+  let subject = "";
   try {
     const parts = idToken.split(".");
     if (parts.length !== 3) return null;
@@ -40,6 +86,8 @@ async function lookupUser(idToken: string, apiKey: string, projectId: string) {
     if (typeof payload.exp !== "number" || payload.exp <= now) return null;
     if (typeof payload.iat !== "number" || payload.iat > now + 300) return null;
     if (typeof payload.sub !== "string" || !payload.sub) return null;
+    subject = payload.sub;
+    authTime = payload.auth_time;
   } catch {
     return null;
   }
@@ -64,20 +112,15 @@ async function lookupUser(idToken: string, apiKey: string, projectId: string) {
   } | null;
   const user = data?.users?.[0];
   if (!user || typeof user.localId !== "string" || user.disabled === true) return null;
-  let customRole = "";
-  if (typeof user.customAttributes === "string") {
-    try {
-      const claims = JSON.parse(user.customAttributes) as Record<string, unknown>;
-      if (typeof claims.role === "string") customRole = claims.role;
-    } catch {
-      /* ignore malformed claims */
-    }
-  }
+  if (user.localId !== subject) return null;
+  // Revoked refresh tokens / password reset: reject ID tokens issued
+  // before validSince instead of honouring them until expiry.
+  if (tokenRevoked(authTime, user.validSince, user.tokensValidAfterTime)) return null;
   return {
     uid: user.localId,
     email: typeof user.email === "string" ? user.email : "",
     emailVerified: user.emailVerified === true,
-    customRole,
+    customRole: "",
   };
 }
 
@@ -161,9 +204,11 @@ export async function verifyCaller(
   const studentIdsRaw = fields?.student_ids?.arrayValue as
     | { values?: Array<{ stringValue?: string }> }
     | undefined;
+  const recordRole = fsString(fields ?? undefined, "role");
   return {
     ...user,
-    role: fsString(fields ?? undefined, "role") ?? (user.customRole || null),
+    // Record only — no custom-claim fallback (see header).
+    role: recordRole && hasUsableRole(fields) ? recordRole : null,
     student_id: fsString(fields ?? undefined, "student_id"),
     student_ids: studentIdsRaw?.values
       ?.map((v) => v.stringValue)

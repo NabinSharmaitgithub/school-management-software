@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
   rateLimit,
+  rateLimitStoreSize,
+  RATE_LIMIT_MAX_KEYS,
   generateCsrfToken,
   validateCsrfToken,
   constantTimeEqual,
@@ -8,6 +10,9 @@ import {
   csvRow,
   isAllowedUploadFolder,
   sanitizeUploadPublicId,
+  uploadFolderPolicy,
+  canUploadToFolder,
+  parseAuthenticatedDocumentUrl,
 } from "@/lib/security";
 
 describe("rateLimit", () => {
@@ -34,6 +39,21 @@ describe("rateLimit", () => {
     rateLimit("key-a");
     const result = rateLimit("key-b");
     expect(result.allowed).toBe(true);
+  });
+
+  it("store is bounded: attacker keys evict oldest, size never exceeds cap", () => {
+    const prefix = `flood-${Date.now()}-`;
+    for (let i = 0; i < RATE_LIMIT_MAX_KEYS + 500; i++) {
+      rateLimit(`${prefix}${i}`, 5, 60_000);
+    }
+    expect(rateLimitStoreSize()).toBeLessThanOrEqual(RATE_LIMIT_MAX_KEYS);
+    // The earliest flood key was evicted, so it starts fresh...
+    const evicted = rateLimit(`${prefix}0`, 5, 60_000);
+    expect(evicted).toEqual({ allowed: true, remaining: 4 });
+    // ...while a recent key still carries its count.
+    const recentKey = `${prefix}${RATE_LIMIT_MAX_KEYS + 499}`;
+    expect(rateLimit(recentKey, 5, 60_000).remaining).toBe(3);
+    expect(rateLimitStoreSize()).toBeLessThanOrEqual(RATE_LIMIT_MAX_KEYS);
   });
 });
 
@@ -141,5 +161,59 @@ describe("upload target validation", () => {
     expect(sanitizeUploadPublicId("-leading-dash")).toBeNull();
     expect(sanitizeUploadPublicId("x".repeat(101))).toBeNull();
     expect(sanitizeUploadPublicId(null)).toBeNull();
+  });
+});
+
+describe("upload folder policies", () => {
+  it("settings/logo is Admin-only; other folders are Admin/Teacher", () => {
+    expect(canUploadToFolder("Admin", "settings/logo")).toBe(true);
+    expect(canUploadToFolder("Teacher", "settings/logo")).toBe(false);
+    expect(canUploadToFolder("Teacher", "photos/students")).toBe(true);
+    expect(canUploadToFolder("Teacher", "students")).toBe(true);
+    expect(canUploadToFolder("Teacher", "school")).toBe(true);
+    expect(canUploadToFolder("Student", "photos/students")).toBe(false);
+    expect(canUploadToFolder("Parent", "students")).toBe(false);
+    expect(canUploadToFolder(null, "students")).toBe(false);
+    expect(canUploadToFolder("Admin", "random")).toBe(false);
+    expect(canUploadToFolder("Admin", undefined)).toBe(false);
+  });
+
+  it("identity documents are authenticated-delivery with document formats", () => {
+    const docs = uploadFolderPolicy("students")!;
+    expect(docs.deliveryType).toBe("authenticated");
+    expect(docs.allowedFormats.split(",")).toContain("pdf");
+    expect(docs.allowedFormats.split(",")).not.toContain("mp4");
+    for (const folder of ["photos/students", "photos/staff", "settings/logo", "staff"]) {
+      const policy = uploadFolderPolicy(folder)!;
+      expect(policy.deliveryType).toBe("upload");
+      expect(policy.allowedFormats.split(",")).not.toContain("pdf");
+      expect(policy.allowedFormats.split(",")).not.toContain("svg");
+    }
+    // Social media legitimately needs video, but nothing executable/raw.
+    const school = uploadFolderPolicy("school")!;
+    expect(school.allowedFormats.split(",")).toContain("mp4");
+    expect(school.allowedFormats.split(",")).not.toContain("pdf");
+    expect(uploadFolderPolicy("nope")).toBeNull();
+  });
+
+  it("parses only authenticated document URLs for this cloud", () => {
+    const base = "https://res.cloudinary.com/myschool/image/authenticated";
+    expect(parseAuthenticatedDocumentUrl(`${base}/students/abc123.jpg`, "myschool"))
+      .toEqual({ path: "students/abc123.jpg" });
+    expect(parseAuthenticatedDocumentUrl(`${base}/v1700000000/students/abc123.pdf`, "myschool"))
+      .toEqual({ path: "students/abc123.pdf" });
+    expect(parseAuthenticatedDocumentUrl(`${base}/abc123.jpg`, "myschool"))
+      .toEqual({ path: "abc123.jpg" });
+    // Legacy public URL, other cloud, other folder, signed, bad format,
+    // traversal and non-URLs are all rejected.
+    expect(parseAuthenticatedDocumentUrl(
+      "https://res.cloudinary.com/myschool/image/upload/students/abc123.jpg", "myschool")).toBeNull();
+    expect(parseAuthenticatedDocumentUrl(`${base}/students/abc123.jpg`, "othercloud")).toBeNull();
+    expect(parseAuthenticatedDocumentUrl(`${base}/photos/students/abc123.jpg`, "myschool")).toBeNull();
+    expect(parseAuthenticatedDocumentUrl(`${base}/s--deadbeef--/students/abc123.jpg`, "myschool")).toBeNull();
+    expect(parseAuthenticatedDocumentUrl(`${base}/students/abc123.exe`, "myschool")).toBeNull();
+    expect(parseAuthenticatedDocumentUrl(`${base}/students/../settings/logo.jpg`, "myschool")).toBeNull();
+    expect(parseAuthenticatedDocumentUrl("not a url", "myschool")).toBeNull();
+    expect(parseAuthenticatedDocumentUrl(undefined, "myschool")).toBeNull();
   });
 });

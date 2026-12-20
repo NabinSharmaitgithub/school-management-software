@@ -17,6 +17,27 @@ const rateLimitStore = new Map<string, { count: number; resetAt: number }>();
 
 const RATE_LIMIT_WINDOW_MS = 60 * 1000; // 1 minute
 const RATE_LIMIT_MAX = 30; // max requests per window per key
+/** Hard bound on tracked keys (F-faab019e95): attacker-chosen keys
+ *  (spoofed forwarding headers) cannot grow the map without limit. */
+export const RATE_LIMIT_MAX_KEYS = 10_000;
+const RATE_LIMIT_PRUNE_INTERVAL_MS = 10_000;
+let rateLimitLastPrune = 0;
+
+/** Current number of tracked rate-limit keys (tests / diagnostics). */
+export function rateLimitStoreSize(): number {
+  return rateLimitStore.size;
+}
+
+/** Drop expired entries, at most once per interval — never a full-map
+ *  scan on every call. Eviction of the oldest entry when full is O(1)
+ *  via Map insertion order (entries are re-inserted on use: LRU). */
+function pruneRateLimitStore(now: number) {
+  if (now - rateLimitLastPrune < RATE_LIMIT_PRUNE_INTERVAL_MS) return;
+  rateLimitLastPrune = now;
+  for (const [k, v] of rateLimitStore) {
+    if (now > v.resetAt) rateLimitStore.delete(k);
+  }
+}
 
 /**
  * Check and increment a rate-limit counter. Returns { allowed, remaining }.
@@ -28,22 +49,29 @@ export function rateLimit(
   windowMs: number = RATE_LIMIT_WINDOW_MS
 ): { allowed: boolean; remaining: number } {
   const now = Date.now();
-  // Opportunistic prune so attacker-chosen keys cannot grow the map forever.
-  if (rateLimitStore.size > 10000) {
-    for (const [k, v] of rateLimitStore) {
-      if (now > v.resetAt) rateLimitStore.delete(k);
-    }
+  const boundedKey = String(key).slice(0, 256);
+  const limit = Math.max(1, Math.floor(max) || RATE_LIMIT_MAX);
+  pruneRateLimitStore(now);
+  const entry = rateLimitStore.get(boundedKey);
+  if (entry && now <= entry.resetAt) {
+    // Refresh LRU position so active keys survive eviction longest.
+    rateLimitStore.delete(boundedKey);
+    rateLimitStore.set(boundedKey, entry);
+    if (entry.count >= limit) return { allowed: false, remaining: 0 };
+    entry.count += 1;
+    return { allowed: true, remaining: limit - entry.count };
   }
-  const entry = rateLimitStore.get(key);
-  if (!entry || now > entry.resetAt) {
-    rateLimitStore.set(key, { count: 1, resetAt: now + windowMs });
-    return { allowed: true, remaining: max - 1 };
+  if (entry) rateLimitStore.delete(boundedKey); // expired
+  // Make room before inserting a new key: evict oldest (least recently
+  // used) entries. An evicted key's counter resets — the bounded-memory
+  // trade-off; the alternative is unbounded growth + O(n) scans.
+  while (rateLimitStore.size >= RATE_LIMIT_MAX_KEYS) {
+    const oldest = rateLimitStore.keys().next().value;
+    if (oldest === undefined) break;
+    rateLimitStore.delete(oldest);
   }
-  if (entry.count >= max) {
-    return { allowed: false, remaining: 0 };
-  }
-  entry.count += 1;
-  return { allowed: true, remaining: max - entry.count };
+  rateLimitStore.set(boundedKey, { count: 1, resetAt: now + Math.max(1, windowMs) });
+  return { allowed: true, remaining: limit - 1 };
 }
 
 /** Constant-time string comparison (length difference still leaks length). */
@@ -122,6 +150,95 @@ export function isAllowedUploadFolder(folder: unknown): folder is string {
     typeof folder === "string" &&
     (ALLOWED_UPLOAD_FOLDERS as readonly string[]).includes(folder)
   );
+}
+
+export type UploadFolderPolicy = {
+  /** Provisioned roles allowed to obtain a signature for this folder. */
+  roles: readonly string[];
+  /** Cloudinary `allowed_formats` value signed into every upload. */
+  allowedFormats: string;
+  /**
+   * Cloudinary delivery type signed into every upload. Identity documents
+   * (`students`) are `authenticated`: the stored URL alone is not enough to
+   * view them, a signed delivery URL must be minted server-side for a
+   * signed-in staff member. Everything else stays public `upload` (photos
+   * and the logo are rendered by URL, social media must be fetchable by
+   * the platforms).
+   */
+  deliveryType: "upload" | "authenticated";
+};
+
+const IMAGE_FORMATS = "jpg,jpeg,png,webp,gif,heic,heif";
+
+/**
+ * Per-folder upload policy (F-8cce8fd517 / X-462fdb4fb2 / X-fe0d2e9641).
+ * The sign route authorises the caller's role against `roles` and signs
+ * `allowed_formats`, `overwrite=false` and `type` so the client cannot
+ * widen them. `settings/logo` is Admin-only (only the Admin settings flow
+ * uploads a logo); identity documents are authenticated-delivery.
+ */
+export const UPLOAD_FOLDER_POLICIES: Record<string, UploadFolderPolicy> = {
+  students: {
+    roles: ["Admin", "Teacher"],
+    allowedFormats: `${IMAGE_FORMATS},pdf`,
+    deliveryType: "authenticated",
+  },
+  staff: { roles: ["Admin", "Teacher"], allowedFormats: IMAGE_FORMATS, deliveryType: "upload" },
+  school: {
+    roles: ["Admin", "Teacher"],
+    allowedFormats: `${IMAGE_FORMATS},mp4,mov,webm,m4v`,
+    deliveryType: "upload",
+  },
+  "photos/students": { roles: ["Admin", "Teacher"], allowedFormats: IMAGE_FORMATS, deliveryType: "upload" },
+  "photos/staff": { roles: ["Admin", "Teacher"], allowedFormats: IMAGE_FORMATS, deliveryType: "upload" },
+  "settings/logo": { roles: ["Admin"], allowedFormats: IMAGE_FORMATS, deliveryType: "upload" },
+};
+
+export function uploadFolderPolicy(folder: unknown): UploadFolderPolicy | null {
+  if (!isAllowedUploadFolder(folder)) return null;
+  return UPLOAD_FOLDER_POLICIES[folder] ?? null;
+}
+
+export function canUploadToFolder(role: string | null | undefined, folder: unknown): boolean {
+  const policy = uploadFolderPolicy(folder);
+  return !!policy && !!role && policy.roles.includes(role);
+}
+
+/**
+ * Parse a stored authenticated identity-document URL back to the
+ * `students/<public_id>.<format>` path a signed delivery URL is minted
+ * for. Returns null for anything else: legacy public (`/image/upload/`)
+ * URLs, other folders, other clouds, already-signed URLs, traversal.
+ * The caller (sign route) still checks the viewer's role before signing.
+ */
+export function parseAuthenticatedDocumentUrl(
+  value: unknown,
+  cloudName: string
+): { path: string } | null {
+  if (typeof value !== "string" || !cloudName) return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.hostname !== "res.cloudinary.com") return null;
+  const prefix = `/${cloudName}/image/authenticated/`;
+  if (!url.pathname.startsWith(prefix)) return null;
+  let rest = decodeURIComponent(url.pathname.slice(prefix.length));
+  // Stored secure_urls may carry a version segment (v<digits>/); it is not
+  // part of the signed string and the minted URL omits it.
+  rest = rest.replace(/^v\d+\//, "");
+  // Exactly students/<id>.<format> — or a bare <id>.<format> when the
+  // Cloudinary account uses dynamic folders (public_id without the folder
+  // prefix; only identity documents are authenticated, so a bare
+  // authenticated asset is a document by construction). No signature
+  // segment (s--…--), other folders or traversal.
+  const match = /^(?:students\/)?([A-Za-z0-9][A-Za-z0-9_-]{0,99})\.([a-z0-9]+)$/.exec(rest);
+  if (!match) return null;
+  const formats = UPLOAD_FOLDER_POLICIES.students.allowedFormats.split(",");
+  if (!formats.includes(match[2])) return null;
+  return { path: rest };
 }
 
 /**
