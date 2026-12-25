@@ -27,7 +27,7 @@ export default function AccessibilityContent() {
             "Keyboard access with a visible focus indicator and a “skip to main content” link.",
             "Form labels associated with their inputs, error messages in text (not colour alone), and status shown with text as well as colour.",
             "Light and dark themes following your system preference, with a manual toggle.",
-            "Touch targets of at least about 44px for key controls, including attendance marking.",
+            "Touch targets of at least about 44px for most key controls; a few compact admin icon buttons are smaller and are being enlarged.",
             "Responsive layouts: tables become cards on small screens, and navigation collapses on mobile.",
             "Text that can be enlarged in the browser without losing content or function in the main journeys.",
           ]}
@@ -40,7 +40,7 @@ export default function AccessibilityContent() {
             "Some older administration screens and dense tables may still be difficult with a screen reader or at high zoom; we are improving these as screens are rebuilt.",
             "Printed documents (report cards, ID cards, certificates) are generated for paper/PDF and may not be fully tagged for screen readers. Ask the school office for the same information in an accessible format.",
             "Uploaded photos and scanned documents may not have text alternatives unless the uploader provides them.",
-            "Charts summarise data visually; the underlying figures are available in the related tables or from the school office on request.",
+            "Dashboard charts summarise data visually with text labels; full figures are available in the related module screens, exports, or from the school office on request.",
           ]}
         />
       </Section>

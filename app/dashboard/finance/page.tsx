@@ -44,9 +44,9 @@ const MONTHS = monthOptions(12);
 const STATUS_STYLE: Record<string, string> = {
   PAID: "text-success",
   PARTIAL: "text-amber-600",
-  PENDING: "text-on-surface/50",
+  PENDING: "text-muted",
   OVERDUE: "text-rose",
-  VOID: "text-on-surface/40 line-through",
+  VOID: "text-muted line-through",
 };
 const METHODS = ["Cash", "eSewa", "Khalti", "Bank Transfer", "Card", "Cheque"];
 
@@ -334,7 +334,7 @@ export default function FinancePage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Finance</h1>
-            <p className="text-sm text-on-surface/60">
+            <p className="text-sm text-on-surface-v2">
               {tab === "payroll"
                 ? "Staff salaries, payslips and payment tracking"
                 : tab === "fees"
@@ -372,7 +372,7 @@ export default function FinancePage() {
               className={`pb-2 px-3 text-sm font-medium capitalize border-b-2 transition-colors ${
                 tab === t
                   ? "border-primary text-primary"
-                  : "border-transparent text-on-surface/50 hover:text-on-surface"
+                  : "border-transparent text-muted hover:text-on-surface"
               }`}
             >
               {t === "collections" ? "Collections" : t === "payroll" ? "Payroll" : "Fees"}
@@ -395,14 +395,14 @@ export default function FinancePage() {
         {loading ? (
           <div className="space-y-3" role="status" aria-label="Loading payments"><Skeleton className="h-10 w-full" /><Skeleton className="h-40 w-full" /></div>
         ) : payments.length === 0 ? (
-          <p className="text-sm text-on-surface/60 py-8 text-center">
+          <p className="text-sm text-on-surface-v2 py-8 text-center">
             No payments yet. Click “Record Payment” to add the first one.
           </p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm min-w-[700px]">
               <thead>
-                <tr className="text-left text-xs uppercase tracking-wide text-on-surface/50">
+                <tr className="text-left text-xs uppercase tracking-wide text-muted">
                   <th className="pb-3 pr-4">Student</th>
                   <th className="pb-3 pr-4 hidden sm:table-cell">Description</th>
                   <th className="pb-3 pr-4 hidden md:table-cell">Method</th>
@@ -428,7 +428,7 @@ export default function FinancePage() {
                     <td className="py-3 text-right">
                       <button
                         onClick={() => setConfirm(p.id)}
-                        className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose"
+                        className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface-v2 hover:text-rose"
                        aria-label={`Delete payment for ${students[p.student_id] ?? "student"}`}>
                         <Icon name="delete" className="h-5 w-5" />
                       </button>
@@ -474,7 +474,7 @@ export default function FinancePage() {
               </Select>
             </Field>
             {genMsg && (
-              <p className="text-xs text-on-surface/60 bg-slate-50 border border-on-surface/10 rounded-lg px-3 py-2">
+              <p className="text-xs text-on-surface-v2 bg-slate-50 border border-on-surface/10 rounded-lg px-3 py-2">
                 {genMsg}
               </p>
             )}
@@ -488,7 +488,7 @@ export default function FinancePage() {
             return loading ? (
               <div className="space-y-3" role="status" aria-label="Loading invoices"><Skeleton className="h-10 w-full" /><Skeleton className="h-40 w-full" /></div>
             ) : rows.length === 0 ? (
-              <p className="text-sm text-on-surface/60 py-8 text-center">
+              <p className="text-sm text-on-surface-v2 py-8 text-center">
                 No invoices for {monthLabel(invMonth)}. Click “Generate Invoices” to create them.
               </p>
             ) : (
@@ -499,7 +499,7 @@ export default function FinancePage() {
               <div className="overflow-x-auto">
                 <table className="w-full text-sm min-w-[680px]">
                   <thead>
-                    <tr className="text-left text-xs uppercase tracking-wide text-on-surface/50 border-b border-on-surface/10">
+                    <tr className="text-left text-xs uppercase tracking-wide text-muted border-b border-on-surface/10">
                       <th className="py-2 pr-2">Student</th>
                       <th className="py-2 pr-2 hidden md:table-cell">Class</th>
                       <th className="py-2 pr-2 hidden lg:table-cell">Due date</th>
@@ -522,7 +522,7 @@ export default function FinancePage() {
                           {b.paid > 0 ? CURR(b.paid) : "—"}
                         </td>
                         <td className="py-3 pr-2">
-                          <span className={STATUS_STYLE[b.status] ?? "text-on-surface/50"}>{b.status}</span>
+                          <span className={STATUS_STYLE[b.status] ?? "text-muted"}>{b.status}</span>
                         </td>
                         <td className="py-3 text-right">
                           <div className="flex items-center justify-end gap-1">
@@ -607,7 +607,7 @@ export default function FinancePage() {
               ))}
             </Select>
           </Field>
-          <p className="text-xs text-on-surface/60">
+          <p className="text-xs text-on-surface-v2">
             Invoices pull line items and amounts from the class fee structure. Discounts and late fees apply automatically.
           </p>
           {genMsg && <Alert message={genMsg} type="error" />}
@@ -717,7 +717,7 @@ export default function FinancePage() {
                   <Input type="number" min="0" max={lateFee.penalty_type === "PERCENT" ? 100 : undefined} value={lateFee.penalty_value} onChange={(e) => setLateFeeState({ ...lateFee, penalty_value: Number(e.target.value) || 0 })} />
                 </Field>
               </div>
-              <p className="text-xs text-on-surface/60">Applied to unpaid invoices past the due date + grace period.</p>
+              <p className="text-xs text-on-surface-v2">Applied to unpaid invoices past the due date + grace period.</p>
               <div className="flex justify-end">
                 <GlassButton type="submit">Save late fee</GlassButton>
               </div>
@@ -757,14 +757,14 @@ export default function FinancePage() {
             </form>
             {feeError && <Alert message={feeError} type="error" />}
             {discounts.length === 0 ? (
-              <p className="text-xs text-on-surface/60">No discounts yet.</p>
+              <p className="text-xs text-on-surface-v2">No discounts yet.</p>
             ) : (
               <ul className="space-y-1 text-sm">
                 {discounts.map((d) => (
                   <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 text-on-surface/80">
                     <span>{students[d.student_id] ?? d.student_id} — {d.type === "PERCENT" ? `${d.value}%` : CURR(d.value)} {d.reason && `(${d.reason})`}</span>
                     <span className="flex items-center gap-2">
-                      <span className="text-on-surface/50">{d.active ? "Active" : "Inactive"}</span>
+                      <span className="text-muted">{d.active ? "Active" : "Inactive"}</span>
                       <GlassButton variant="ghost" onClick={() => { setEditingDiscount(d); setDiscountStudent(d.student_id); setDiscountType(d.type); setDiscountValue(String(d.value)); setDiscountReason(d.reason ?? ""); }}>Edit</GlassButton>
                       <GlassButton variant="ghost" onClick={async () => {
                         try { await updateDiscount(d.id, { active: !d.active }); load(); }
@@ -850,7 +850,7 @@ export default function FinancePage() {
                   </option>
                 ))}
             </Select>
-            <p className="mt-1 text-xs text-on-surface/60">
+            <p className="mt-1 text-xs text-on-surface-v2">
               {form.invoice_id
                 ? "This payment will reduce that invoice's balance."
                 : "Standalone payments are recorded in Collections only and do not change any invoice balance — pick an invoice to apply it."}

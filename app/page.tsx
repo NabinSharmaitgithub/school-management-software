@@ -66,8 +66,8 @@ const FEATURES = [
   },
   {
     icon: Landmark,
-    title: "IEMIS-Ready Reports",
-    sub: "Compliant with CDC & CEHRD formats",
+    title: "IEMIS-Format Reports",
+    sub: "Prepared for manual entry into the CEHRD IEMIS portal",
   },
 ];
 
@@ -78,7 +78,7 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [rememberMe, setRememberMe] = useState(true);
+  const [rememberMe, setRememberMe] = useState(false);
   // Session restore: Firebase persists sign-in locally, so on every
   // visit first check for an existing session instead of always
   // showing the login form. "checking" shows a loading state (no
@@ -320,7 +320,7 @@ export default function LoginPage() {
                     onChange={(e) => setRememberMe(e.target.checked)}
                     className="h-5 w-5 shrink-0 accent-teal-700"
                   />
-                  Remember me
+                  Remember me (not on shared devices)
                 </label>
               </div>
 
@@ -360,6 +360,14 @@ export default function LoginPage() {
               <Link href="/privacy-policy" className="py-1 font-medium hover:text-primary hover:underline">Privacy</Link>
               <span aria-hidden="true">·</span>
               <Link href="/children-privacy" className="py-1 font-medium hover:text-primary hover:underline">Children&rsquo;s Privacy</Link>
+              <span aria-hidden="true">·</span>
+              <Link href="/cookie-policy" className="py-1 font-medium hover:text-primary hover:underline">Cookies</Link>
+              <span aria-hidden="true">·</span>
+              <Link href="/refund-policy" className="py-1 font-medium hover:text-primary hover:underline">Fees &amp; Refunds</Link>
+              <span aria-hidden="true">·</span>
+              <Link href="/accessibility" className="py-1 font-medium hover:text-primary hover:underline">Accessibility</Link>
+              <span aria-hidden="true">·</span>
+              <Link href="/data-deletion" className="py-1 font-medium hover:text-primary hover:underline">Data Deletion</Link>
             </nav>
           </footer>
         </div>

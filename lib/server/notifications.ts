@@ -427,6 +427,10 @@ async function sendSms(phoneE164: string, text: string): Promise<SendResult> {
     }
     // Generic HTTP provider: POST JSON {to, text, from} with a bearer key.
     // Verify the exact contract with your provider before relying on this.
+    // HTTPS only: a misconfigured http:// URL must not leak the bearer key.
+    if (!process.env.SMS_GENERIC_URL!.startsWith("https://")) {
+      return { ok: false, error: "generic_url_not_https" };
+    }
     const res = await fetch(process.env.SMS_GENERIC_URL!, {
       method: "POST",
       headers: {

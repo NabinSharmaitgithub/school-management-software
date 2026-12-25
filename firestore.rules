@@ -246,12 +246,15 @@ service cloud.firestore {
     function validUser(data) {
       return saneDoc(data)
         && data.keys().hasOnly(['email', 'role', 'student_id', 'student_ids',
-                                'staff_id', 'name', 'uid', 'createdAt'])
+                                'staff_id', 'name', 'uid', 'createdAt',
+                                'terms_version', 'terms_accepted_at'])
         && isStr(data.get('email', ''), 254)
         && data.get('role', '') in ['Admin', 'Teacher', 'Student', 'Parent']
         && optStr(data, 'student_id', 128)
         && optStr(data, 'staff_id', 128)
         && optStr(data, 'name', 200)
+        && optStr(data, 'terms_version', 32)
+        && optStr(data, 'terms_accepted_at', 64)
         && (!('student_ids' in data)
             || (data.student_ids is list && data.student_ids.size() <= 20));
     }
@@ -300,7 +303,13 @@ service cloud.firestore {
         && optDate(data, 'citizenship_issue_date')
         && optStr(data, 'guardian_citizenship_number', 64)
         && optStr(data, 'guardian_citizenship_issue_place', 200)
-        && optDate(data, 'guardian_citizenship_issue_date');
+        && optDate(data, 'guardian_citizenship_issue_date')
+        && (!('guardian_consent' in data) || (data.guardian_consent is map
+            && data.guardian_consent.keys().hasOnly(
+                 ['photo_internal', 'photo_public', 'sms',
+                  'recorded_by', 'recorded_at'])
+            && optStr(data.guardian_consent, 'recorded_by', 254)
+            && optStr(data.guardian_consent, 'recorded_at', 64)));
     }
 
     function validMark(data) {
@@ -392,7 +401,16 @@ service cloud.firestore {
         || (emailVerified()
             && (userId == tokenEmail() || userId == tokenEmail().lower()));
       allow list: if isAdmin();
-      allow create, update: if isAdmin() && validUser(request.resource.data);
+      allow create: if isAdmin() && validUser(request.resource.data);
+      // Admins manage records; a user may only stamp their own Terms
+      // acceptance (no role/linkage change possible through this branch).
+      allow update: if validUser(request.resource.data) && (
+        isAdmin()
+        || ((userId == uid()
+             || (emailVerified()
+                 && (userId == tokenEmail() || userId == tokenEmail().lower())))
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['terms_version', 'terms_accepted_at'])));
       allow delete: if isAdmin();
     }
 
@@ -548,7 +566,8 @@ service cloud.firestore {
                               'citizenship_issue_date',
                               'guardian_citizenship_number',
                               'guardian_citizenship_issue_place',
-                              'guardian_citizenship_issue_date']))
+                              'guardian_citizenship_issue_date',
+                              'guardian_consent']))
               // Promotion out of own class.
               || request.resource.data.diff(resource.data).affectedKeys()
                    .hasOnly(['class_id'])
@@ -981,14 +1000,12 @@ service cloud.firestore {
 
     // ---- notifications ----
     // Inbox docs are written by the server (service account) per recipient.
-    // Clients can only read their own and flip `read`. Legacy global docs
-    // (no recipient fields) stay readable by provisioned users so old
-    // notices don't vanish; new writes never create them.
+    // Clients can only read their own and flip `read`. Legacy recipient-less
+    // docs are admin-only now: any provisioned user could previously read
+    // and delete them.
     function notificationMine() {
       return provisioned() && (
-        (!('recipient_uid' in resource.data) && !('recipient_email' in resource.data)
-          && !('recipient_student_id' in resource.data))
-        || resource.data.get('recipient_uid', '') == uid()
+        resource.data.get('recipient_uid', '') == uid()
         // Email-addressed inbox: verified + record-matching email only
         // (X-505f72c058). Uid/student/staff linkage branches are unchanged
         // so existing inbox queries keep working.
@@ -1168,8 +1185,16 @@ service cloud.firestore {
     }
 
     match /mark_revisions/{revisionId} {
-      allow read: if isStaffRole();
+      // Scoped like marks: admin, the subject/class teacher, or the author.
+      // Legacy revisions without class_id are admin/author only.
+      allow read: if isAdmin()
+        || resource.data.get('changed_by', '').lower() == tokenEmail().lower()
+        || teachesSubject(resource.data.get('class_id', ''),
+                          resource.data.get('subject_id', ''));
       allow create: if isStaffRole() && saneDoc(request.resource.data)
+        && (isAdmin()
+            || teachesSubject(request.resource.data.get('class_id', ''),
+                              request.resource.data.get('subject_id', '')))
         && isStr(request.resource.data.get('mark_id', ''), 128)
         && isStr(request.resource.data.get('student_id', ''), 128)
         && isStr(request.resource.data.get('subject_id', ''), 128)
@@ -1181,7 +1206,8 @@ service cloud.firestore {
     }
 
     match /promotion_history/{historyId} {
-      allow get, list: if isStaffRole()
+      allow get, list: if isAdmin()
+        || isClassTeacher(resource.data.get('from_class_id', ''))
         || linkedStudent(resource.data.get('student_id', ''));
       allow create: if saneDoc(request.resource.data)
         && isStr(request.resource.data.get('student_id', ''), 128)
@@ -1197,6 +1223,54 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+
+    // ---------- admin audit log + privacy/data requests ----------
+    // Append-only trail for sensitive admin actions (role changes, user /
+    // student / staff deletion, settings saves). Actor is bound to the
+    // caller's token email; nobody can edit or delete entries.
+    match /audit_logs/{logId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && saneDoc(request.resource.data)
+        && request.resource.data.keys().hasOnly(
+             ['action', 'target', 'detail', 'actor', 'created_at'])
+        && isStr(request.resource.data.get('action', ''), 64)
+        && optStr(request.resource.data, 'target', 256)
+        && optStr(request.resource.data, 'detail', 1000)
+        && request.resource.data.get('actor', '').lower()
+             == tokenEmail().lower()
+        && optStr(request.resource.data, 'created_at', 64);
+      allow update, delete: if false;
+    }
+
+    // Data-subject requests (access / correction / deletion / export).
+    // A provisioned user files a request for themselves only; admins review
+    // and update status. No unauthenticated writes, and filing a request
+    // never deletes anything by itself.
+    match /data_requests/{requestId} {
+      allow read: if isAdmin()
+        || resource.data.get('requester_email', '').lower()
+             == tokenEmail().lower();
+      allow create: if provisioned() && saneDoc(request.resource.data)
+        && request.resource.data.keys().hasOnly(
+             ['type', 'message', 'requester_email', 'requester_uid',
+              'status', 'created_at'])
+        && request.resource.data.get('type', '')
+             in ['access', 'correction', 'deletion', 'export', 'other']
+        && isStr(request.resource.data.get('message', ''), 2000)
+        && request.resource.data.get('requester_email', '').lower()
+             == tokenEmail().lower()
+        && request.resource.data.get('requester_uid', '') == uid()
+        && request.resource.data.get('status', '') == 'pending'
+        && optStr(request.resource.data, 'created_at', 64);
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'admin_note', 'updated_at'])
+        && request.resource.data.get('status', '')
+             in ['pending', 'in_progress', 'completed', 'rejected']
+        && optStr(request.resource.data, 'admin_note', 2000)
+        && optStr(request.resource.data, 'updated_at', 64);
+      allow delete: if false;
+    }
 
     // ---------- IEMIS (CEHRD reporting; admin-only, sensitive aggregates) ----------
     function validIemisDoc(data) {

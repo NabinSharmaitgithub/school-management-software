@@ -55,6 +55,14 @@ export type Student = {
   guardian_citizenship_number?: string;
   guardian_citizenship_issue_place?: string;
   guardian_citizenship_issue_date?: string;
+  /** Guardian consent recorded at admission (each optional, withdrawable). */
+  guardian_consent?: {
+    photo_internal?: boolean;
+    photo_public?: boolean;
+    sms?: boolean;
+    recorded_by?: string;
+    recorded_at?: string;
+  };
 };
 
 export type Class = {
@@ -99,6 +107,7 @@ export type MarkRevision = {
   mark_id: string;
   student_id: string;
   subject_id: string;
+  class_id?: string;
   exam_term: string;
   previous_marks_obtained?: number;
   new_marks_obtained?: number;
@@ -240,6 +249,8 @@ export type UserRecord = {
   student_id?: string;
   student_ids?: string[];
   staff_id?: string;
+  terms_version?: string;
+  terms_accepted_at?: string;
 };
 
 export type Staff = {
@@ -567,7 +578,38 @@ export const col = {
   attendance_corrections: () => collection(db!, "attendance_corrections"),
   mark_revisions: () => collection(db!, "mark_revisions"),
   promotion_history: () => collection(db!, "promotion_history"),
+  audit_logs: () => collection(db!, "audit_logs"),
+  data_requests: () => collection(db!, "data_requests"),
 };
+
+export type AuditLog = {
+  id: string; action: string; target?: string; detail?: string;
+  actor: string; created_at: string;
+};
+export type DataRequest = {
+  id: string; type: "access" | "correction" | "deletion" | "export" | "other";
+  message: string; requester_email: string; requester_uid: string;
+  status: "pending" | "in_progress" | "completed" | "rejected";
+  admin_note?: string; created_at: string; updated_at?: string;
+};
+
+/** Append-only admin audit trail. Best-effort: a logging failure must not
+ *  undo or block the action it records, but rules bind actor to the caller. */
+export async function writeAuditLog(action: string, target = "", detail = "") {
+  try {
+    const actor = auth?.currentUser?.email ?? "";
+    if (!actor) return;
+    await setDoc(doc(col.audit_logs()), clean({
+      action: action.slice(0, 64), target: target.slice(0, 256),
+      detail: detail.slice(0, 1000), actor,
+      created_at: new Date().toISOString(),
+    }));
+  } catch { /* best-effort */ }
+}
+export async function listAuditLogs(): Promise<AuditLog[]> {
+  const snap = await getDocs(query(col.audit_logs(), orderBy("created_at", "desc"), limit(200)));
+  return snap.docs.map((d) => ({ ...(d.data() as AuditLog), id: d.id }));
+}
 
 /** Recursively strip undefined from plain objects/arrays before a write.
  *  Firestore sentinels (serverTimestamp/deleteField) are class instances and
@@ -851,6 +893,7 @@ export async function restoreGraduate(id: string) {
 /** Hard delete — use only for true data cleanup, not archival. */
 export async function deleteStudent(id: string) {
   await deleteDoc(doc(db!, "students", id));
+  await writeAuditLog("student_deleted", id);
 }
 
 /** Promote a student to a new class. Records history and prevents duplicate promotion. */
@@ -911,7 +954,7 @@ export async function promoteClass(
   if (roster.length === 0) {
     throw new Error("No students found in the source class.");
   }
-  const history = await listPromotionHistory();
+  const history = await listPromotionHistory([fromClassId]);
   const batch = writeBatch(db!);
   const promotedAt = new Date().toISOString();
   let promoted = 0;
@@ -937,7 +980,21 @@ export async function promoteClass(
   return { promoted, skipped, total: roster.length };
 }
 
-export async function listPromotionHistory(): Promise<PromotionRecord[]> {
+export async function listPromotionHistory(fromClassIds?: string[]): Promise<PromotionRecord[]> {
+  // Teachers pass their class-teacher classes: rules only allow reading
+  // history for those classes, and an unfiltered list would be denied.
+  if (fromClassIds) {
+    if (fromClassIds.length === 0) return [];
+    const out: PromotionRecord[] = [];
+    for (let i = 0; i < fromClassIds.length; i += 10) {
+      const snap = await getDocs(query(
+        col.promotion_history(),
+        where("from_class_id", "in", fromClassIds.slice(i, i + 10))
+      ));
+      out.push(...snap.docs.map((d) => ({ ...(d.data() as PromotionRecord), id: d.id })));
+    }
+    return out.sort((a, b) => (b.promoted_at ?? "").localeCompare(a.promoted_at ?? ""));
+  }
   const q = query(col.promotion_history(), orderBy("promoted_at", "desc"));
   const snap = await getDocs(q);
   return snap.docs.map((d) => ({ ...(d.data() as PromotionRecord), id: d.id }));

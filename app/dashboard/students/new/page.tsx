@@ -26,6 +26,7 @@ export default function NewStudentPage() {
     exists: false,
   });
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const [consent, setConsent] = useState({ photo_internal: false, photo_public: false, sms: false });
   const [form, setForm] = useState({
     name: "",
     roll_number: "",
@@ -74,7 +75,7 @@ export default function NewStudentPage() {
       return;
     }
     if (!termsAccepted) {
-      setError("You must accept the Terms of Service and Privacy Policy.");
+      setError("Confirm the guardian has been informed of the Terms of Service and Privacy Policy.");
       return;
     }
     if (form.admission_number.trim()) {
@@ -119,6 +120,11 @@ export default function NewStudentPage() {
         guardian_citizenship_issue_place: form.guardian_citizenship_issue_place.trim() || undefined,
         guardian_citizenship_issue_date: form.guardian_citizenship_issue_date || undefined,
         archived: false,
+        guardian_consent: {
+          ...consent,
+          recorded_by: scope.email ?? "",
+          recorded_at: new Date().toISOString(),
+        },
       });
       router.push(`/dashboard/students/${id}`);
     } catch (e) {
@@ -271,6 +277,26 @@ export default function NewStudentPage() {
 
           <StudentDocumentsFields form={form} set={set} />
 
+          <fieldset className="space-y-2 rounded-xl border border-border p-4">
+            <legend className="px-1 text-sm font-semibold text-on-surface">Guardian consent (optional, withdrawable)</legend>
+            <p className="text-xs text-muted">Tick only what the guardian actually agreed to. Leave unticked if not asked yet.</p>
+            {([
+              ["photo_internal", "Photo use inside the portal and on ID cards"],
+              ["photo_public", "Photo/video publication on school social media and notices"],
+              ["sms", "SMS alerts to the guardian phone number"],
+            ] as const).map(([key, label]) => (
+              <label key={key} className="flex min-h-11 items-center gap-3 text-sm text-on-surface-v2">
+                <input
+                  type="checkbox"
+                  checked={consent[key]}
+                  onChange={(e) => setConsent((c) => ({ ...c, [key]: e.target.checked }))}
+                  className="h-5 w-5 accent-teal-600"
+                />
+                {label}
+              </label>
+            ))}
+          </fieldset>
+
           <div className="flex items-start gap-2">
             <input
               type="checkbox"
@@ -283,7 +309,7 @@ export default function NewStudentPage() {
               htmlFor="terms"
               className="text-xs text-slate-600 leading-tight cursor-pointer"
             >
-              I have read and agree to the{" "}
+              The guardian has been informed of the{" "}
               <Link
                 href="/terms-of-service"
                 className="text-teal-600 hover:underline font-medium"

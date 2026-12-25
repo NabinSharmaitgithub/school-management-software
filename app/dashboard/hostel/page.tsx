@@ -336,7 +336,7 @@ export default function HostelPage() {
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Hostel</h1>
-          <p className="text-sm text-on-surface/60">
+          <p className="text-sm text-on-surface-v2">
             {loading ? "Loading…" : `${totalOccupants} of ${totalCapacity} beds occupied · ${occupiedRooms} rooms in use`}
           </p>
         </div>
@@ -377,7 +377,7 @@ export default function HostelPage() {
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                     <div>
                       <h2 className="text-base font-bold tracking-tight text-on-surface">Room Allocation</h2>
-                      <p className="text-xs text-on-surface/60">
+                      <p className="text-xs text-on-surface-v2">
                         Assign beds across hostel blocks and floors.
                       </p>
                     </div>
@@ -434,7 +434,7 @@ export default function HostelPage() {
                   </div>
 
                   {filteredRooms.length === 0 ? (
-                    <p className="text-sm text-on-surface/60 py-8 text-center">
+                    <p className="text-sm text-on-surface-v2 py-8 text-center">
                       No rooms match the current filters. Click &ldquo;Add Room&rdquo; to create one.
                     </p>
                   ) : (
@@ -459,10 +459,10 @@ export default function HostelPage() {
                             </div>
                             <div className="flex gap-1">
                               {Array.from({ length: r.capacity }).map((_, i) => (
-                                <Icon key={i} name="bed" className={`h-5 w-5 ${i < occ ? "text-primary" : "text-on-surface/20"}`} />
+                                <Icon key={i} name="bed" className={`h-5 w-5 ${i < occ ? "text-primary" : "text-muted"}`} />
                               ))}
                             </div>
-                            <p className="text-xs text-on-surface/50 mt-1">
+                            <p className="text-xs text-muted mt-1">
                               {occ}/{r.capacity} occupied
                             </p>
                           </button>
@@ -482,7 +482,7 @@ export default function HostelPage() {
                         <h3 className="font-semibold text-on-surface">
                           Room {selected.room_number}
                         </h3>
-                        <p className="text-xs text-on-surface/60">
+                        <p className="text-xs text-on-surface-v2">
                           {blockLabel(selected.block)} · Floor {selected.floor}
                         </p>
                       </div>
@@ -493,14 +493,14 @@ export default function HostelPage() {
                             setRoomForm({ block: selected.block, floor: String(selected.floor), room_number: selected.room_number, capacity: String(selected.capacity) });
                             setAddRoomOpen(true);
                           }}
-                          className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface/40 hover:text-primary transition"
+                          className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-muted hover:text-primary transition"
                           aria-label={`Edit room ${selected.room_number}`}
                         >
                           <Icon name="edit" className="h-5 w-5" />
                         </button>
                         <button
                           onClick={() => setConfirmDeleteRoom(true)}
-                          className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface/40 hover:text-error transition"
+                          className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-muted hover:text-error transition"
                           aria-label={`Delete room ${selected.room_number}`}
                         >
                           <Icon name="delete" className="h-5 w-5" />
@@ -514,14 +514,14 @@ export default function HostelPage() {
                         <p className="text-sm font-semibold text-on-surface">
                           {selected.capacity} Beds
                         </p>
-                        <p className="text-[10px] text-on-surface/50">Capacity</p>
+                        <p className="text-[10px] text-muted">Capacity</p>
                       </div>
                       <div className="rounded-lg bg-slate-50 border border-slate-200 p-2 text-center">
                         <Icon name="group" className="h-5 w-5 text-primary/50" />
                         <p className="text-sm font-semibold text-on-surface">
                           {selected.occupants.length}/{selected.capacity}
                         </p>
-                        <p className="text-[10px] text-on-surface/50">Occupancy</p>
+                        <p className="text-[10px] text-muted">Occupancy</p>
                       </div>
                     </div>
 
@@ -530,7 +530,7 @@ export default function HostelPage() {
                     </p>
                     <div className="space-y-2 mb-4">
                       {selected.occupants.length === 0 && (
-                        <p className="text-xs text-on-surface/40">No beds occupied yet.</p>
+                        <p className="text-xs text-muted">No beds occupied yet.</p>
                       )}
                       {selected.occupants.map((sid) => (
                         <div
@@ -546,7 +546,7 @@ export default function HostelPage() {
                               setRemoveTarget(sid);
                               setRemoveRoom(selected.id);
                             }}
-                            className="text-on-surface/40 hover:text-error transition"
+                            className="text-muted hover:text-error transition"
                             aria-label={`Remove ${names[sid] ?? sid} from room ${selected.room_number}`}
                           >
                             <Icon name="close" className="h-[18px] w-[18px]" />
@@ -570,7 +570,7 @@ export default function HostelPage() {
                     </GlassButton>
                   </>
                 ) : (
-                  <p className="text-sm text-on-surface/60 text-center py-8">
+                  <p className="text-sm text-on-surface-v2 text-center py-8">
                     Select a room to view details.
                   </p>
                 )}
@@ -583,7 +583,7 @@ export default function HostelPage() {
             <>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <GlassCard className="p-4">
-                  <p className="text-xs text-on-surface/60 flex items-center gap-1.5">
+                  <p className="text-xs text-on-surface-v2 flex items-center gap-1.5">
                     <Icon name="account_balance_wallet" className="h-[18px] w-[18px] text-primary" />
                     Total Outstanding
                   </p>
@@ -592,22 +592,22 @@ export default function HostelPage() {
                   </p>
                 </GlassCard>
                 <GlassCard className="p-4">
-                  <p className="text-xs text-on-surface/60 flex items-center gap-1.5">
+                  <p className="text-xs text-on-surface-v2 flex items-center gap-1.5">
                     <Icon name="trending_up" className="h-[18px] w-[18px] text-success" />
                     Collection Rate
                   </p>
                   <p className="text-2xl font-bold text-on-surface mt-1">{collectionRate}%</p>
-                  <p className="text-[11px] text-on-surface/50">Collected of all recorded charges</p>
+                  <p className="text-[11px] text-muted">Collected of all recorded charges</p>
                 </GlassCard>
                 <GlassCard className="p-4">
-                  <p className="text-xs text-on-surface/60 flex items-center gap-1.5">
+                  <p className="text-xs text-on-surface-v2 flex items-center gap-1.5">
                     <Icon name="bedroom_parent" className="h-[18px] w-[18px] text-secondary" />
                     Hostel Occupancy
                   </p>
                   <p className="text-2xl font-bold text-on-surface mt-1">
                     {totalOccupants} / {totalCapacity}
                   </p>
-                  <p className="text-[11px] text-on-surface/50">
+                  <p className="text-[11px] text-muted">
                     {totalCapacity - totalOccupants} beds available
                   </p>
                 </GlassCard>
@@ -617,7 +617,7 @@ export default function HostelPage() {
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                   <div>
                     <h2 className="text-base font-bold tracking-tight text-on-surface">Resident Roster &amp; Dues</h2>
-                    <p className="text-xs text-on-surface/60">
+                    <p className="text-xs text-on-surface-v2">
                       Review hostel charges and collect outstanding payments.
                     </p>
                   </div>
@@ -657,7 +657,7 @@ export default function HostelPage() {
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm min-w-[560px]">
                     <thead>
-                      <tr className="text-left text-xs uppercase tracking-wide text-on-surface/50">
+                      <tr className="text-left text-xs uppercase tracking-wide text-muted">
                         <th className="pb-3 pr-4">Resident</th>
                         <th className="pb-3 pr-4 hidden sm:table-cell">Room No</th>
                         <th className="pb-3 pr-4 hidden md:table-cell">Fee Plan</th>
@@ -669,7 +669,7 @@ export default function HostelPage() {
                     <tbody>
                       {visibleFees.length === 0 && (
                         <tr>
-                          <td className="py-3 text-on-surface/60" colSpan={6}>
+                          <td className="py-3 text-on-surface-v2" colSpan={6}>
                             No hostel fee entries. Add a resident&apos;s charges with
                             &ldquo;Record Fee&rdquo;.
                           </td>
@@ -685,7 +685,7 @@ export default function HostelPage() {
                               <p className="font-medium text-on-surface">
                                 {names[f.student_id] ?? f.student_id}
                               </p>
-                              <p className="text-[11px] text-on-surface/50">
+                              <p className="text-[11px] text-muted">
                                 {room ? `${room.room_number} · Block ${room.block}` : "—"}
                               </p>
                             </td>
@@ -705,7 +705,7 @@ export default function HostelPage() {
                             </td>
                             <td className="py-3 text-right">
                               {st === "paid" ? (
-                                <span className="text-xs text-on-surface/40">Settled</span>
+                                <span className="text-xs text-muted">Settled</span>
                               ) : (
                                 <div className="flex items-center justify-end gap-1">
                                   <GlassButton
@@ -732,14 +732,14 @@ export default function HostelPage() {
                                       });
                                       setRecordOpen(true);
                                     }}
-                                    className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-primary"
+                                    className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface-v2 hover:text-primary"
                                     aria-label={`Edit hostel fee for ${names[f.student_id] ?? f.student_id}`}
                                   >
                                     <Icon name="edit" className="h-5 w-5" />
                                   </button>
                                   <button
                                     onClick={() => setConfirmDeleteFee(f.id)}
-                                    className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose"
+                                    className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface-v2 hover:text-rose"
                                     aria-label={`Delete hostel fee for ${names[f.student_id] ?? f.student_id}`}
                                   >
                                     <Icon name="delete" className="h-5 w-5" />
@@ -835,7 +835,7 @@ export default function HostelPage() {
             </Select>
           </Field>
           {unusedStudentOptions.length === 0 && (
-            <p className="text-xs text-on-surface/40">
+            <p className="text-xs text-muted">
               All students are already allocated to a bed.
             </p>
           )}
@@ -897,7 +897,7 @@ export default function HostelPage() {
             <div className="space-y-4">
               <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
                 <p className="font-medium text-on-surface">{c.resident}</p>
-                <p className="text-xs text-on-surface/50">
+                <p className="text-xs text-muted">
                   Room {c.room} · {fees.find((f) => f.id === collectId)?.fee_plan}
                 </p>
               </div>

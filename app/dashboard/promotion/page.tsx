@@ -48,7 +48,7 @@ export default function PromotionPage() {
         const [s, c, h, g] = await Promise.all([
           listStudents(),
           listClasses(),
-          listPromotionHistory(),
+          listPromotionHistory(scope.isAdmin ? undefined : scope.classIds),
           listGraduatedStudents(),
         ]);
         if (cancelled) return;
@@ -130,7 +130,7 @@ export default function PromotionPage() {
       setSuccess(`Promoted ${st.name} to ${classes.find((c) => c.id === destClass)?.name ?? ""}.`);
       setSelectedStudent("");
       setDestClass("");
-      const [s, h] = await Promise.all([listStudents(), listPromotionHistory()]);
+      const [s, h] = await Promise.all([listStudents(), listPromotionHistory(scope.isAdmin ? undefined : scope.classIds)]);
       setStudents(s);
       setHistory(h);
     } catch (err) {
@@ -173,7 +173,7 @@ export default function PromotionPage() {
       );
       setBulkFrom("");
       setBulkTo("");
-      const [s, h] = await Promise.all([listStudents(), listPromotionHistory()]);
+      const [s, h] = await Promise.all([listStudents(), listPromotionHistory(scope.isAdmin ? undefined : scope.classIds)]);
       setStudents(s);
       setHistory(h);
     } catch (err) {
@@ -393,7 +393,7 @@ export default function PromotionPage() {
                     {fromCls ? `${fromCls.name} ${fromCls.section}` : h.from_class_id} →{" "}
                     {toCls ? `${toCls.name} ${toCls.section}` : h.to_class_id}
                   </p>
-                  <p className="text-xs text-slate-400 mt-1">
+                  <p className="text-xs text-muted mt-1">
                     {h.academic_year} · {h.promoted_by} ·{" "}
                     {new Date(h.promoted_at).toLocaleDateString("en-GB", { month: "short", day: "numeric", timeZone: "Asia/Kathmandu" })}
                   </p>

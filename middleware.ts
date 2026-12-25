@@ -34,7 +34,7 @@ export function middleware(req: NextRequest) {
     `script-src 'self' 'unsafe-inline'${isProd ? "" : " 'unsafe-eval'"} https://apis.google.com https://www.gstatic.com`,
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com",
-    "img-src 'self' data: blob: https://res.cloudinary.com https://cdn.21st.dev https://lh3.googleusercontent.com https://randomuser.me https://picsum.photos https://fastly.picsum.photos",
+    "img-src 'self' data: blob: https://res.cloudinary.com https://lh3.googleusercontent.com",
     [
       "connect-src 'self'",
       "https://firestore.googleapis.com",

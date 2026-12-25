@@ -85,6 +85,12 @@ describe("templates", () => {
     const text = smsText(templates.broadcast({ title: "Notice", body: "x".repeat(1000) }));
     expect(text.length).toBeLessThanOrEqual(480);
   });
+  it("every SMS carries the opt-out line, even when truncated", () => {
+    const short = smsText(templates.attendanceAbsent({ studentName: "Aarav", date: "2026-12-18" }));
+    expect(short).toContain("Stop SMS: contact school office.");
+    const long = smsText(templates.broadcast({ title: "Notice", body: "x".repeat(1000) }));
+    expect(long.endsWith("Stop SMS: contact school office.")).toBe(true);
+  });
 });
 
 const directory = {

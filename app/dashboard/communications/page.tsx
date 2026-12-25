@@ -409,7 +409,7 @@ export default function CommunicationsPage() {
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Communications</h1>
-          <p className="text-sm text-on-surface/60">
+          <p className="text-sm text-on-surface-v2">
             Announcements, broadcasts, and instant messaging
           </p>
         </div>
@@ -455,7 +455,7 @@ export default function CommunicationsPage() {
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
                   <h2 className="text-base font-bold tracking-tight text-on-surface">Notice Board</h2>
-                  <p className="text-xs text-on-surface/60">
+                  <p className="text-xs text-on-surface-v2">
                     Publish and manage campus-wide announcements.
                   </p>
                 </div>
@@ -499,7 +499,7 @@ export default function CommunicationsPage() {
 
               <div className="space-y-4">
                 {visibleNotices.length === 0 && (
-                  <p className="text-sm text-on-surface/60 py-8 text-center">
+                  <p className="text-sm text-on-surface-v2 py-8 text-center">
                     No notices in this view yet.
                   </p>
                 )}
@@ -529,7 +529,7 @@ export default function CommunicationsPage() {
                                 <StatusPill tone="neutral">Scheduled {n.date}</StatusPill>
                               )}
                             </div>
-                            <p className="text-xs text-on-surface/50 mt-1">
+                            <p className="text-xs text-muted mt-1">
                               {n.author} · {n.date}
                               {cls ? ` · ${cls.name}` : ""}
                             </p>
@@ -545,7 +545,7 @@ export default function CommunicationsPage() {
                           {(isAdmin || n.created_by_uid === scope.uid) && (
                           <button
                             onClick={() => setConfirmDelete(n.id)}
-                            className="text-on-surface/40 hover:text-error transition"
+                            className="text-muted hover:text-error transition"
                             aria-label={`Delete notice ${n.title ?? ""}`.trim()}
                           >
                             <Icon name="delete" className="h-[18px] w-[18px]" />
@@ -574,7 +574,7 @@ export default function CommunicationsPage() {
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
                   <div>
                     <h2 className="text-base font-bold tracking-tight text-on-surface">Broadcast Center</h2>
-                    <p className="text-xs text-on-surface/60">
+                    <p className="text-xs text-on-surface-v2">
                       Sends in-app alerts to the targeted groups, plus push and
                       (optionally) SMS when providers are configured in
                       Admin Settings → Notifications. Targeted groups only — not posted to the public notice board.
@@ -594,7 +594,7 @@ export default function CommunicationsPage() {
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm min-w-[560px]">
                       <thead>
-                        <tr className="text-left text-xs uppercase tracking-wide text-on-surface/50">
+                        <tr className="text-left text-xs uppercase tracking-wide text-muted">
                           <th className="pb-3 pr-4">Date</th>
                           <th className="pb-3 pr-4">Subject</th>
                           <th className="pb-3 pr-4 hidden sm:table-cell">Channel</th>
@@ -605,7 +605,7 @@ export default function CommunicationsPage() {
                       <tbody>
                         {broadcasts.length === 0 && (
                           <tr>
-                            <td className="py-3 text-on-surface/60" colSpan={5}>
+                            <td className="py-3 text-on-surface-v2" colSpan={5}>
                               No broadcasts yet. Start with &ldquo;New Broadcast&rdquo;.
                             </td>
                           </tr>
@@ -627,7 +627,7 @@ export default function CommunicationsPage() {
                             <td className="py-3 pr-4 font-medium text-on-surface">{b.subject}</td>
                             <td className="py-3 pr-4 hidden sm:table-cell">
                               <span className="inline-flex items-center gap-1.5 text-on-surface/70 capitalize">
-                                <Icon name={CHANNEL_ICON[b.channel]} className="h-[18px] w-[18px] text-on-surface/50" />
+                                <Icon name={CHANNEL_ICON[b.channel]} className="h-[18px] w-[18px] text-muted" />
                                 {b.status === "posted_notice_board" ? "Notice board (legacy)" : b.channel === "inapp" ? "In-App" : b.channel.toUpperCase()}
                               </span>
                             </td>
@@ -641,16 +641,16 @@ export default function CommunicationsPage() {
                               {b.status === "delivered" && <StatusPill tone="neutral">Legacy: marked delivered</StatusPill>}
                               {b.status === "partial" && <StatusPill tone="warning">Partly delivered</StatusPill>}
                               {b.status === "pending" &&
-                                (b.createdAt &&
+                                (!(b.createdAt &&
                                 typeof b.createdAt === "object" &&
-                                "seconds" in b.createdAt &&
+                                "seconds" in b.createdAt) ||
                                 Date.now() - Number((b.createdAt as { seconds: number }).seconds) * 1000 > 10 * 60_000 ? (
                                   <StatusPill tone="error">Interrupted — check delivery log</StatusPill>
                                 ) : (
                                   <StatusPill tone="warning">Sending…</StatusPill>
                                 ))}
                               {b.status === "failed" && <StatusPill tone="error">Failed</StatusPill>}
-                              {b.summary && <span className="mt-1 block text-[11px] text-on-surface/50">{b.summary}</span>}
+                              {b.summary && <span className="mt-1 block text-[11px] text-muted">{b.summary}</span>}
                             </td>
                           </tr>
                         ))}
@@ -673,7 +673,7 @@ export default function CommunicationsPage() {
                   </div>
                   <div className="max-h-[520px] overflow-y-auto">
                     {threads.length === 0 && (
-                      <p className="text-sm text-on-surface/60 px-4 py-8 text-center">
+                      <p className="text-sm text-on-surface-v2 px-4 py-8 text-center">
                         No conversations yet.
                       </p>
                     )}
@@ -703,12 +703,12 @@ export default function CommunicationsPage() {
                               <span className="font-medium text-sm text-on-surface truncate">
                                 {t.name}
                               </span>
-                              <span className="text-[10px] text-on-surface/40 shrink-0">
+                              <span className="text-[10px] text-muted shrink-0">
                                 {last ? timeAgo(last.at) : ""}
                               </span>
                             </span>
                             <span className="flex items-center justify-between gap-2">
-                              <span className="text-xs text-on-surface/50 truncate">
+                              <span className="text-xs text-muted truncate">
                                 {latestText}
                               </span>
 
@@ -719,7 +719,7 @@ export default function CommunicationsPage() {
                     })}
                     {roster.length > 0 && (
                       <>
-                        <p className="px-4 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wide text-on-surface/40">
+                        <p className="px-4 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wide text-muted">
                           Start a conversation
                         </p>
                         {roster.map((p) => (
@@ -742,11 +742,11 @@ export default function CommunicationsPage() {
                               <span className="font-medium text-sm text-on-surface truncate">
                                 {p.name}
                               </span>
-                              <span className="block text-xs text-on-surface/50 truncate">
+                              <span className="block text-xs text-muted truncate">
                                 {p.role}
                               </span>
                             </span>
-                            <span className="shrink-0 text-on-surface/40">
+                            <span className="shrink-0 text-muted">
                               <Icon name="add_comment" className="h-[18px] w-[18px]" />
                             </span>
                           </button>
@@ -772,7 +772,7 @@ export default function CommunicationsPage() {
 
                     <div className="flex-1 px-4 py-4 space-y-3 max-h-[440px] overflow-y-auto">
                       {active.messages.length === 0 && (
-                        <p className="text-sm text-on-surface/60 text-center py-8">
+                        <p className="text-sm text-on-surface-v2 text-center py-8">
                           Say hello to {active.name.split(" ")[0]} to start the conversation.
                         </p>
                       )}
@@ -805,7 +805,7 @@ export default function CommunicationsPage() {
                             <p>{m.text}</p>
                             <p
                               className={`text-[10px] mt-1 ${
-                                mine ? "text-white/70" : "text-on-surface/40"
+                                mine ? "text-white/70" : "text-muted"
                               }`}
                             >
                               {clock(m.at)}
@@ -836,7 +836,7 @@ export default function CommunicationsPage() {
                     </form>
                   </div>
                 ) : (
-                  <p className="text-sm text-on-surface/60 py-16 text-center">
+                  <p className="text-sm text-on-surface-v2 py-16 text-center">
                     Select a conversation to read and reply.
                   </p>
                 )}
@@ -860,7 +860,7 @@ export default function CommunicationsPage() {
           <Field label="Content *">
             <textarea
               rows={4}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-on-surface placeholder:text-on-surface/40 outline-none focus:border-primary/50 focus:ring-2 focus:ring-primary/10"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-on-surface placeholder:text-muted outline-none focus:border-primary/50 focus:ring-2 focus:ring-primary/10"
               placeholder="Add the details of this notice…"
               value={noticeForm.body}
               onChange={(e) => setNoticeForm((f) => ({ ...f, body: e.target.value }))}
@@ -939,7 +939,7 @@ export default function CommunicationsPage() {
             Save as draft
           </label>
 
-          <p className="text-[11px] text-on-surface/40">
+          <p className="text-[11px] text-muted">
             Attachments: PDF, DOCX, JPG or PNG up to 5MB (coming soon).
           </p>
 
@@ -963,7 +963,7 @@ export default function CommunicationsPage() {
       {/* ── New broadcast modal ────────────────────────────────── */}
       <Modal open={composeOpen} onClose={() => setComposeOpen(false)} title="New Broadcast" wide>
         <div className="space-y-4">
-          <p className="text-xs text-on-surface/60">
+          <p className="text-xs text-on-surface-v2">
             Recipients get an in-app alert. Push goes to
             devices that enabled it; SMS goes to guardian/staff numbers on file
             and is charged per recipient — use it for urgent notices.
@@ -1004,7 +1004,7 @@ export default function CommunicationsPage() {
           <Field label="Groups">
             <div className="flex flex-wrap gap-2 mb-2">
               {broadcastForm.groups.length === 0 && (
-                <span className="text-xs text-on-surface/40 py-1">No groups selected yet.</span>
+                <span className="text-xs text-muted py-1">No groups selected yet.</span>
               )}
               {broadcastForm.groups.map((g) => (
                 <span
@@ -1058,7 +1058,7 @@ export default function CommunicationsPage() {
           <Field label="Message Content">
             <textarea
               rows={4}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-on-surface placeholder:text-on-surface/40 outline-none focus:border-primary/50 focus:ring-2 focus:ring-primary/10"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-on-surface placeholder:text-muted outline-none focus:border-primary/50 focus:ring-2 focus:ring-primary/10"
               placeholder="Type your message…"
               value={broadcastForm.body}
               onChange={(e) => setBroadcastForm((f) => ({ ...f, body: e.target.value }))}
@@ -1076,13 +1076,13 @@ export default function CommunicationsPage() {
                         body: BROADCAST_TEMPLATES[t],
                       }))
                     }
-                    className="text-[11px] rounded-full border border-slate-200 px-2.5 py-1 text-on-surface/60 hover:bg-slate-50"
+                    className="text-[11px] rounded-full border border-slate-200 px-2.5 py-1 text-on-surface-v2 hover:bg-slate-50"
                   >
                     {t}
                   </button>
                 ))}
               </div>
-              <span className="text-[11px] text-on-surface/40">
+              <span className="text-[11px] text-muted">
                 {smsSegments(smsText({ title: broadcastForm.subject, body: broadcastForm.body, href: "" })).units} chars · {smsSegments(smsText({ title: broadcastForm.subject, body: broadcastForm.body, href: "" })).segments} SMS segment(s)
               </span>
             </div>
@@ -1095,7 +1095,7 @@ export default function CommunicationsPage() {
           )}
 
           <div className="flex justify-between items-center pt-2">
-            <span className="text-xs text-on-surface/50">
+            <span className="text-xs text-muted">
               {totalRecipients > 0
                 ? `Sending to ${broadcastForm.groups.length} group(s)${broadcastForm.sms ? " including paid SMS" : ""}`
                 : "No groups selected"}

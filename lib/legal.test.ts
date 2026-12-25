@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  LEGAL, LEGAL_EDITABLE_FIELDS, legalPlaceholderFields, mergeLegalSettings,
+  LEGAL, LEGAL_EDITABLE_FIELDS, LEGAL_LINKS, legalPlaceholderFields, mergeLegalSettings,
 } from "./legal";
 
 describe("mergeLegalSettings", () => {
@@ -60,5 +60,11 @@ describe("legalPlaceholderFields", () => {
       Object.fromEntries(LEGAL_EDITABLE_FIELDS.map((f) => [f, "filled"])),
     );
     expect(legalPlaceholderFields(full)).toEqual([]);
+  });
+});
+
+describe("LEGAL_LINKS", () => {
+  it("includes the data-deletion/rights page", () => {
+    expect(LEGAL_LINKS.map((l) => l.href)).toContain("/data-deletion");
   });
 });

@@ -159,7 +159,10 @@ export function NotificationPreferencesPanel() {
           label="Push notifications"
           description="Master switch for push on all your devices."
           checked={prefs.push_enabled}
-          onChange={(v) => update({ ...prefs, push_enabled: v })}
+          onChange={(v) => {
+            update({ ...prefs, push_enabled: v });
+            if (!v) void disablePushOnThisDevice().catch(() => {});
+          }}
         />
         <Toggle
           label="SMS notifications"

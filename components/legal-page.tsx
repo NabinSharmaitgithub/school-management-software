@@ -72,7 +72,7 @@ export function LegalPage({
           </div>
         </div>
         <nav aria-label="Legal pages" className="mx-auto max-w-5xl px-4 pb-3 sm:px-6">
-          <ul className="flex flex-wrap gap-x-1 gap-y-1 text-sm">
+          <ul className="flex flex-nowrap gap-x-1 overflow-x-auto pb-1 text-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {LEGAL_LINKS.map((l) => (
               <li key={l.href}>
                 <Link
@@ -80,8 +80,8 @@ export function LegalPage({
                   aria-current={l.href === current ? "page" : undefined}
                   className={
                     l.href === current
-                      ? "rounded-full bg-primary px-3 py-1.5 font-medium text-primary-foreground"
-                      : "rounded-full px-3 py-1.5 text-muted transition-colors hover:bg-surface-muted hover:text-on-surface"
+                      ? "whitespace-nowrap rounded-full bg-primary px-3 py-1.5 font-medium text-primary-foreground"
+                      : "whitespace-nowrap rounded-full px-3 py-1.5 text-muted transition-colors hover:bg-surface-muted hover:text-on-surface"
                   }
                 >
                   {l.label}
@@ -161,9 +161,15 @@ export function ContactBlock() {
       <br />
       Privacy / grievance contact: {legal.dataContact}
       <br />
-      Email: {legal.privacyEmail}
+      Email:{" "}
+      {legal.privacyEmail.includes("@") && !legal.privacyEmail.startsWith("[") ? (
+        <a href={`mailto:${legal.privacyEmail}`} className="text-primary hover:underline">{legal.privacyEmail}</a>
+      ) : legal.privacyEmail}
       <br />
-      Phone: {legal.schoolPhone}
+      Phone:{" "}
+      {!legal.schoolPhone.startsWith("[") ? (
+        <a href={`tel:${legal.schoolPhone.replace(/[^+\d]/g, "")}`} className="text-primary hover:underline">{legal.schoolPhone}</a>
+      ) : legal.schoolPhone}
     </address>
   );
 }

@@ -37,7 +37,7 @@ export default function AcademicsPage() {
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Academics</h1>
-          <p className="text-sm text-on-surface/60">Classes, sections and subjects</p>
+          <p className="text-sm text-on-surface-v2">Classes, sections and subjects</p>
         </div>
         <div className="flex gap-1 bg-slate-50 border border-slate-200 rounded-lg p-1">
           {(["classes", "subjects"] as const).map((t) => (
@@ -47,7 +47,7 @@ export default function AcademicsPage() {
               className={`px-4 py-1.5 rounded-md text-sm transition-all ${
                 tab === t
                   ? "bg-slate-50 text-on-surface shadow-sm font-semibold"
-                  : "text-on-surface/60 hover:text-on-surface"
+                  : "text-on-surface-v2 hover:text-on-surface"
               }`}
             >
               {t === "classes" ? "Classes & Sections" : "Subjects"}
@@ -148,7 +148,7 @@ function ClassesTable({
   return (
     <GlassCard className="p-4">
       <div className="flex items-center justify-between mb-4">
-        <p className="text-sm text-on-surface/60">{classes.length} classes</p>
+        <p className="text-sm text-on-surface-v2">{classes.length} classes</p>
         <GlassButton onClick={() => open()}>
           <Icon name="add" className="h-5 w-5" />
           New Class
@@ -158,12 +158,12 @@ function ClassesTable({
       {loading ? (
         <div className="space-y-2" role="status" aria-label="Loading"><Skeleton className="h-40 w-full" /></div>
       ) : classes.length === 0 ? (
-        <p className="text-sm text-on-surface/60 py-8 text-center">No classes yet.</p>
+        <p className="text-sm text-on-surface-v2 py-8 text-center">No classes yet.</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm min-w-[640px]">
             <thead>
-              <tr className="text-left text-xs uppercase tracking-wide text-on-surface/50">
+              <tr className="text-left text-xs uppercase tracking-wide text-muted">
                 <th className="pb-3 pr-4">Class</th>
                 <th className="pb-3 pr-4">Section</th>
                 <th className="pb-3 pr-4">Assigned subjects</th>
@@ -178,14 +178,14 @@ function ClassesTable({
                   <td className="py-3 pr-4 text-on-surface/70">
                     {c.subjectIds?.length
                       ? c.subjectIds.map((id) => subjects.find((s) => s.id === id)?.name ?? id).join(", ")
-                      : <span className="text-on-surface/50">All subjects (not restricted)</span>}
+                      : <span className="text-muted">All subjects (not restricted)</span>}
                   </td>
                   <td className="py-3 text-right">
                     <div className="flex items-center justify-end gap-1">
-                      <button onClick={() => open(c)} className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-primary" aria-label={`Edit ${c.name} ${c.section}`}>
+                      <button onClick={() => open(c)} className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface-v2 hover:text-primary" aria-label={`Edit ${c.name} ${c.section}`}>
                         <Icon name="edit" className="h-5 w-5" />
                       </button>
-                      <button onClick={() => setConfirm(c.id)} className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose" aria-label={`Delete ${c.name} ${c.section}`}>
+                      <button onClick={() => setConfirm(c.id)} className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface-v2 hover:text-rose" aria-label={`Delete ${c.name} ${c.section}`}>
                         <Icon name="delete" className="h-5 w-5" />
                       </button>
                     </div>
@@ -222,7 +222,7 @@ function ClassesTable({
           <Field label="Assigned subjects (leave empty to allow every subject)">
             <div className="grid grid-cols-2 gap-2 max-h-44 overflow-y-auto border border-slate-200 rounded-lg p-3">
               {subjects.length === 0 ? (
-                <p className="col-span-2 text-xs text-on-surface/50">
+                <p className="col-span-2 text-xs text-muted">
                   No subjects defined yet — add them in the Subjects tab.
                 </p>
               ) : (
@@ -345,7 +345,7 @@ function SubjectsTable({
   return (
     <GlassCard className="p-4">
       <div className="flex items-center justify-between mb-4">
-        <p className="text-sm text-on-surface/60">{subjects.length} subjects</p>
+        <p className="text-sm text-on-surface-v2">{subjects.length} subjects</p>
         <GlassButton onClick={() => open()}>
           <Icon name="add" className="h-5 w-5" />
           New Subject
@@ -355,12 +355,12 @@ function SubjectsTable({
       {loading ? (
         <div className="space-y-2" role="status" aria-label="Loading"><Skeleton className="h-40 w-full" /></div>
       ) : subjects.length === 0 ? (
-        <p className="text-sm text-on-surface/60 py-8 text-center">No subjects yet.</p>
+        <p className="text-sm text-on-surface-v2 py-8 text-center">No subjects yet.</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm min-w-[600px]">
             <thead>
-              <tr className="text-left text-xs uppercase tracking-wide text-on-surface/50">
+              <tr className="text-left text-xs uppercase tracking-wide text-muted">
                 <th className="pb-3 pr-4">Code</th>
                 <th className="pb-3 pr-4">Name</th>
                 <th className="pb-3 pr-4 hidden md:table-cell">Description</th>
@@ -372,13 +372,13 @@ function SubjectsTable({
                 <tr key={s.id} className="border-t border-on-surface/10 hover:bg-slate-50">
                   <td className="py-3 pr-4 font-mono text-xs text-on-surface/70">{s.code || "—"}</td>
                   <td className="py-3 pr-4 font-medium">{s.name}</td>
-                  <td className="py-3 pr-4 hidden md:table-cell text-on-surface/60">{s.description || "—"}</td>
+                  <td className="py-3 pr-4 hidden md:table-cell text-on-surface-v2">{s.description || "—"}</td>
                   <td className="py-3 text-right">
                     <div className="flex items-center justify-end gap-1">
-                      <button onClick={() => open(s)} className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-primary" aria-label={`Edit ${s.name}`}>
+                      <button onClick={() => open(s)} className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface-v2 hover:text-primary" aria-label={`Edit ${s.name}`}>
                         <Icon name="edit" className="h-5 w-5" />
                       </button>
-                      <button onClick={() => setConfirm(s.id)} className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose" aria-label={`Delete ${s.name}`}>
+                      <button onClick={() => setConfirm(s.id)} className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface-v2 hover:text-rose" aria-label={`Delete ${s.name}`}>
                         <Icon name="delete" className="h-5 w-5" />
                       </button>
                     </div>

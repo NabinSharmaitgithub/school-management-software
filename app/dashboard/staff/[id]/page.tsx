@@ -167,7 +167,7 @@ export default function StaffProfilePage() {
       );
     }
     return (
-      <GlassCard className="p-8 text-center text-sm text-on-surface/60">
+      <GlassCard className="p-8 text-center text-sm text-on-surface-v2">
         <p>
           {loadState === "not_found"
             ? "Staff member not found. They may have been deleted, or the link is wrong."
@@ -210,7 +210,7 @@ export default function StaffProfilePage() {
                   {staff.status.replace("_", " ")}
                 </StatusPill>
               </div>
-              <p className="text-sm text-on-surface/60">
+              <p className="text-sm text-on-surface-v2">
                 {staff.role} · {staff.department || "No department"}
               </p>
             </div>
@@ -309,7 +309,7 @@ export default function StaffProfilePage() {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
           <GlassCard className="p-6">
-            <h2 className="font-semibold mb-4 text-sm text-on-surface/60 uppercase tracking-wide">
+            <h2 className="font-semibold mb-4 text-sm text-on-surface-v2 uppercase tracking-wide">
               Role
             </h2>
             <InfoRow label="Designation" value={staff.role} />
@@ -325,7 +325,7 @@ export default function StaffProfilePage() {
             )}
           </GlassCard>
           <GlassCard className="p-6">
-            <h2 className="font-semibold mb-4 text-sm text-on-surface/60 uppercase tracking-wide">
+            <h2 className="font-semibold mb-4 text-sm text-on-surface-v2 uppercase tracking-wide">
               Contact
             </h2>
             <InfoRow label="Phone" value={staff.phone || "—"} />
@@ -336,7 +336,7 @@ export default function StaffProfilePage() {
 
       <GlassCard className="p-6">
         <div className="flex items-center justify-between mb-4">
-          <h2 className="font-semibold text-sm text-on-surface/60 uppercase tracking-wide">
+          <h2 className="font-semibold text-sm text-on-surface-v2 uppercase tracking-wide">
             Leave History
           </h2>
           {!editing && (isOwn || !isTeacher) && (
@@ -347,7 +347,7 @@ export default function StaffProfilePage() {
           )}
         </div>
         {leaves.length === 0 ? (
-          <p className="text-sm text-on-surface/60">No leave requests yet.</p>
+          <p className="text-sm text-on-surface-v2">No leave requests yet.</p>
         ) : (
           <div className="space-y-3">
             {leaves.map((l) => (
@@ -359,7 +359,7 @@ export default function StaffProfilePage() {
                   <p className="text-sm font-medium text-on-surface">
                     {l.start_date} → {l.end_date}
                   </p>
-                  <p className="text-xs text-on-surface/60 mt-0.5">{l.reason}</p>
+                  <p className="text-xs text-on-surface-v2 mt-0.5">{l.reason}</p>
                 </div>
                 <StatusPill tone={l.status === "approved" ? "success" : l.status === "rejected" ? "error" : "warning"}>
                   {l.status}
@@ -429,7 +429,7 @@ export default function StaffProfilePage() {
 function InfoRow({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-center justify-between py-2.5 border-b border-on-surface/10 last:border-0">
-      <span className="text-sm text-on-surface/60">{label}</span>
+      <span className="text-sm text-on-surface-v2">{label}</span>
       <span className="text-sm font-medium text-on-surface text-right">{value}</span>
     </div>
   );

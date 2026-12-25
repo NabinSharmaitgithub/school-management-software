@@ -2,7 +2,7 @@ import Link from "next/link";
 
 export default function NotFound() {
   return (
-    <main className="aurora-surface grid min-h-dvh place-items-center p-6">
+    <main id="main-content" tabIndex={-1} className="aurora-surface grid min-h-dvh place-items-center p-6">
       <div className="glass-card max-w-md p-8 text-center">
         <p className="text-sm font-semibold uppercase tracking-wider text-muted">404</p>
         <h1 className="mt-2 text-2xl font-bold text-on-surface">Page not found</h1>

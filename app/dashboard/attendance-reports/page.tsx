@@ -320,7 +320,7 @@ export default function AttendanceReportsPage() {
                       </td>
                       <td className="py-3 pr-4 text-slate-600">{c.reason}</td>
                       <td className="py-3 pr-4 text-right text-slate-600">{c.corrected_by}</td>
-                      <td className="py-3 text-right text-xs text-slate-400">
+                      <td className="py-3 text-right text-xs text-muted">
                         {c.corrected_at ? new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kathmandu", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(c.corrected_at)) : "—"}
                       </td>
                     </tr>

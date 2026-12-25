@@ -677,6 +677,82 @@ def main():
     s, b = patch("staff_payroll/staff1", {"staff_id": "staff1", "basic_salary": -5}, admin)
     check("negative salary denied", False, s, b)
 
+
+    # ---- merged checklist: scoping, audit log, data requests, terms ----
+    seed("notifications/nLegacy", {"title": "Old notice", "read": False})
+    s, b = get("notifications/nLegacy", parent)
+    check("legacy recipient-less notification parent read denied", False, s, b)
+    s, b = delete("notifications/nLegacy", parent)
+    check("legacy recipient-less notification parent delete denied", False, s, b)
+    s, b = get("notifications/nLegacy", admin)
+    check("legacy recipient-less notification admin read allowed", True, s, b)
+    seed("mark_revisions/rev1", {"mark_id": "m1", "student_id": "s1",
+         "subject_id": "sub1", "class_id": "class1",
+         "changed_by": "admin@test.school"})
+    seed("mark_revisions/rev2", {"mark_id": "m3", "student_id": "s2",
+         "subject_id": "sub1", "class_id": "class2",
+         "changed_by": "admin@test.school"})
+    s, b = get("mark_revisions/rev1", teacher)
+    check("teacher read own-class mark revision allowed", True, s, b)
+    s, b = get("mark_revisions/rev2", teacher)
+    check("teacher read other-class mark revision denied", False, s, b)
+    seed("promotion_history/ph1", {"student_id": "s1", "from_class_id": "class1",
+         "to_class_id": "class2", "promoted_by": "admin@test.school"})
+    seed("promotion_history/ph2", {"student_id": "s2", "from_class_id": "class2",
+         "to_class_id": "class3", "promoted_by": "admin@test.school"})
+    s, b = get("promotion_history/ph1", teacher)
+    check("class teacher read own promotion history allowed", True, s, b)
+    s, b = get("promotion_history/ph2", teacher)
+    check("teacher read other-class promotion history denied", False, s, b)
+    s, b = create("audit_logs", "al1", {"action": "user_role_changed",
+                  "target": "x", "actor": "admin@test.school",
+                  "created_at": "2026-12-25"}, admin)
+    check("admin append audit log allowed", True, s, b)
+    s, b = create("audit_logs", "al2", {"action": "x",
+                  "actor": "teacher@test.school"}, teacher)
+    check("teacher append audit log denied", False, s, b)
+    s, b = create("audit_logs", "al3", {"action": "x",
+                  "actor": "someone-else@test.school"}, admin)
+    check("audit log forged actor denied", False, s, b)
+    s, b = get("audit_logs/al1", teacher)
+    check("teacher read audit log denied", False, s, b)
+    s, b = create("data_requests", "dr1", {"type": "deletion",
+                  "message": "Please delete my data",
+                  "requester_email": "parent@test.school",
+                  "requester_uid": parent_uid, "status": "pending",
+                  "created_at": "2026-12-25"}, parent)
+    check("parent file own data request allowed", True, s, b)
+    s, b = create("data_requests", "dr2", {"type": "deletion",
+                  "message": "Forged request",
+                  "requester_email": "teacher@test.school",
+                  "requester_uid": parent_uid, "status": "pending"}, parent)
+    check("data request for someone else denied", False, s, b)
+    s, b = get("data_requests/dr1", teacher)
+    check("teacher read parent data request denied", False, s, b)
+    s, b = patch("data_requests/dr1", {"type": "deletion",
+                 "message": "Please delete my data",
+                 "requester_email": "parent@test.school",
+                 "requester_uid": parent_uid, "status": "completed",
+                 "created_at": "2026-12-25"}, admin)
+    check("admin update data request status allowed", True, s, b)
+    s, b = patch(f"users/{parent_uid}", {"email": "parent@test.school",
+                 "role": "Parent", "student_ids": ["s1"],
+                 "terms_version": "2.1",
+                 "terms_accepted_at": "2026-12-25"}, parent)
+    check("user stamp own terms acceptance allowed", True, s, b)
+    s, b = patch(f"users/{parent_uid}", {"email": "parent@test.school",
+                 "role": "Admin", "student_ids": ["s1"],
+                 "terms_version": "2.1",
+                 "terms_accepted_at": "2026-12-25"}, parent)
+    check("user self-promote via terms update denied", False, s, b)
+    s, b = patch("students/sConsent", {"name": "Consent Kid",
+                 "class_id": "class1",
+                 "guardian_consent": {"photo_internal": True,
+                                      "photo_public": False, "sms": True,
+                                      "recorded_by": "admin@test.school",
+                                      "recorded_at": "2026-12-25"}}, admin)
+    check("student with guardian consent record allowed", True, s, b)
+
     failed = [r for r in results if not r[0]]
     print(f"\n{len(results) - len(failed)}/{len(results)} passed")
     if failed:

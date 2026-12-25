@@ -352,7 +352,7 @@ csvRow([r.student.roll_number, r.marks, ...(hasPractical ? [r.practical] : []), 
           <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Bulk Marks Entry</h1>
         </header>
         <GlassCard className="p-6">
-          <p className="text-sm text-on-surface/60">
+          <p className="text-sm text-on-surface-v2">
             No classes assigned to you yet. Ask an admin to assign you as class or subject teacher
             to start entering marks.
           </p>
@@ -366,7 +366,7 @@ csvRow([r.student.roll_number, r.marks, ...(hasPractical ? [r.practical] : []), 
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Bulk Marks Entry</h1>
-          <p className="text-sm text-on-surface/60">
+          <p className="text-sm text-on-surface-v2">
             {rows.length} enrolled students · {invalidCount > 0 && `${invalidCount} row${invalidCount > 1 ? "s" : ""} invalid · `}
             {invalidCount === 0 ? "Ready to save" : "Fix highlighted cells to save"}
           </p>
@@ -494,7 +494,7 @@ csvRow([r.student.roll_number, r.marks, ...(hasPractical ? [r.practical] : []), 
 
       <GlassCard className="p-4 overflow-x-auto">
         {rows.length === 0 ? (
-          <p className="text-sm text-on-surface/60 py-8 text-center">
+          <p className="text-sm text-on-surface-v2 py-8 text-center">
             {classes.length === 0
               ? "No classes yet. Create classes in Academics first."
               : visibleSubjects.length === 0
@@ -505,7 +505,7 @@ csvRow([r.student.roll_number, r.marks, ...(hasPractical ? [r.practical] : []), 
           <div className="overflow-x-auto">
             <table className="w-full text-sm min-w-[720px]">
             <thead>
-              <tr className="text-left text-xs uppercase tracking-wide text-on-surface/50">
+              <tr className="text-left text-xs uppercase tracking-wide text-muted">
                 <th className="pb-3 pr-4">Roll</th>
                 <th className="pb-3 pr-4">Student</th>
                 <th className="pb-3 pr-4 w-28">Marks / {max}</th>
@@ -528,7 +528,7 @@ csvRow([r.student.roll_number, r.marks, ...(hasPractical ? [r.practical] : []), 
                     <td className="py-2 pr-4 text-on-surface/70">{r.student.roll_number}</td>
                     <td className="py-2 pr-4 font-medium text-on-surface">
                       {r.student.name}
-                      {r.published && <span className="block text-[10px] text-on-surface/50">Published</span>}
+                      {r.published && <span className="block text-[10px] text-muted">Published</span>}
                     </td>
                     <td className="py-2 pr-4">
                       <Input

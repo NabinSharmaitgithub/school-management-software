@@ -255,7 +255,7 @@ export default function LibraryPage() {
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Library</h1>
-          <p className="text-sm text-on-surface/60">
+          <p className="text-sm text-on-surface-v2">
             {loading ? "Loading…" : `${books.length} titles · ${activeLoanList.length} books on loan`}
           </p>
         </div>
@@ -301,7 +301,7 @@ export default function LibraryPage() {
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
                   <h2 className="text-base font-bold tracking-tight text-on-surface">Library Catalog</h2>
-                  <p className="text-xs text-on-surface/60">
+                  <p className="text-xs text-on-surface-v2">
                     Manage and browse the school&apos;s collection.
                   </p>
                 </div>
@@ -336,7 +336,7 @@ export default function LibraryPage() {
               </div>
 
               {filteredBooks.length === 0 ? (
-                <p className="text-sm text-on-surface/60 py-8 text-center">
+                <p className="text-sm text-on-surface-v2 py-8 text-center">
                   No books match your filters yet. Click &ldquo;Add New Book&rdquo; to add the first
                   title.
                 </p>
@@ -356,10 +356,10 @@ export default function LibraryPage() {
                           )}
                         </div>
                         <h3 className="font-semibold text-on-surface leading-snug">{b.title}</h3>
-                        <p className="text-xs text-on-surface/60 mt-0.5">
+                        <p className="text-xs text-on-surface-v2 mt-0.5">
                           {b.author} · {b.genre}
                         </p>
-                        <p className="text-xs text-on-surface/50 mt-1">
+                        <p className="text-xs text-muted mt-1">
                           {b.isbn ? `${b.isbn} · ` : ""}
                           {left} of {b.copies} available
                         </p>
@@ -370,14 +370,14 @@ export default function LibraryPage() {
                               setBookForm({ title: b.title, author: b.author, isbn: b.isbn ?? "", genre: b.genre, copies: String(b.copies) });
                               setAddOpen(true);
                             }}
-                            className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface/40 hover:text-primary"
+                            className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-muted hover:text-primary"
                             aria-label={`Edit ${b.title}`}
                           >
                             <Icon name="edit" className="h-[18px] w-[18px]" />
                           </button>
                           <button
                             onClick={() => setConfirmDelete(b.id)}
-                            className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface/40 hover:text-rose"
+                            className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-muted hover:text-rose"
                             aria-label={`Delete ${b.title}`}
                           >
                             <Icon name="delete" className="h-[18px] w-[18px]" />
@@ -396,7 +396,7 @@ export default function LibraryPage() {
             <>
               <GlassCard className="p-4 sm:p-6">
                 <h2 className="text-base font-semibold mb-1">Borrowing Operations</h2>
-                <p className="text-xs text-on-surface/60 mb-5">
+                <p className="text-xs text-on-surface-v2 mb-5">
                   Manage book issuing and returns efficiently.
                 </p>
                 <div className="flex flex-wrap gap-3">
@@ -413,14 +413,14 @@ export default function LibraryPage() {
                 <div className="mt-6">
                   <div className="flex items-center justify-between mb-3">
                     <p className="text-sm font-medium text-on-surface">Active Loans</p>
-                    <span className="text-xs text-on-surface/50">
+                    <span className="text-xs text-muted">
                       {activeLoanList.length} active
                     </span>
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm min-w-[560px]">
                       <thead>
-                        <tr className="text-left text-xs uppercase tracking-wide text-on-surface/50">
+                        <tr className="text-left text-xs uppercase tracking-wide text-muted">
                           <th className="pb-3 pr-4">Book Title</th>
                           <th className="pb-3 pr-4">Borrower</th>
                           <th className="pb-3 pr-4 hidden sm:table-cell">Issue Date</th>
@@ -431,7 +431,7 @@ export default function LibraryPage() {
                       <tbody>
                         {activeLoanList.length === 0 && (
                           <tr>
-                            <td className="py-3 text-on-surface/60" colSpan={5}>
+                            <td className="py-3 text-on-surface-v2" colSpan={5}>
                               No active loans. Use &ldquo;Issue Book&rdquo; to lend a title.
                             </td>
                           </tr>
@@ -478,7 +478,7 @@ export default function LibraryPage() {
             <>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <GlassCard className="p-4">
-                  <p className="text-xs text-on-surface/60 flex items-center gap-1.5">
+                  <p className="text-xs text-on-surface-v2 flex items-center gap-1.5">
                     <Icon name="warning" className="h-[18px] w-[18px] text-warning" />
                     Total Outstanding Fines
                   </p>
@@ -487,7 +487,7 @@ export default function LibraryPage() {
                   </p>
                 </GlassCard>
                 <GlassCard className="p-4">
-                  <p className="text-xs text-on-surface/60 flex items-center gap-1.5">
+                  <p className="text-xs text-on-surface-v2 flex items-center gap-1.5">
                     <Icon name="check_circle" className="h-[18px] w-[18px] text-success" />
                     Collected (all time)
                   </p>
@@ -496,7 +496,7 @@ export default function LibraryPage() {
                   </p>
                 </GlassCard>
                 <GlassCard className="p-4">
-                  <p className="text-xs text-on-surface/60 flex items-center gap-1.5">
+                  <p className="text-xs text-on-surface-v2 flex items-center gap-1.5">
                     <Icon name="auto_stories" className="h-[18px] w-[18px] text-primary" />
                     Active Fines
                   </p>
@@ -506,13 +506,13 @@ export default function LibraryPage() {
 
               <GlassCard className="p-4 sm:p-6">
                 <h2 className="text-base font-semibold mb-1">Fine Management</h2>
-                <p className="text-xs text-on-surface/60 mb-1">
+                <p className="text-xs text-on-surface-v2 mb-1">
                   Overview and collection of outstanding library dues (रु{FINE_PER_DAY}/day overdue).
                 </p>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm min-w-[560px]">
                     <thead>
-                      <tr className="text-left text-xs uppercase tracking-wide text-on-surface/50">
+                      <tr className="text-left text-xs uppercase tracking-wide text-muted">
                         <th className="pb-3 pr-4">Borrower</th>
                         <th className="pb-3 pr-4">Book Title</th>
                         <th className="pb-3 pr-4 hidden sm:table-cell">Days Overdue</th>
@@ -524,7 +524,7 @@ export default function LibraryPage() {
                     <tbody>
                       {fines.length === 0 && (
                         <tr>
-                          <td className="py-3 text-on-surface/60" colSpan={6}>
+                          <td className="py-3 text-on-surface-v2" colSpan={6}>
                             No outstanding fines. All loans are on time or settled.
                           </td>
                         </tr>

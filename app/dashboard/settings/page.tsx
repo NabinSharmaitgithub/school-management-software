@@ -279,7 +279,7 @@ export default function SettingsPage() {
               <Card className="p-4 sm:p-6 space-y-5">
                 <div>
                   <h2 className="text-base font-semibold mb-1">Institution Details</h2>
-                  <p className="text-xs text-on-surface/60 mb-4">
+                  <p className="text-xs text-on-surface-v2 mb-4">
                     Basic school information and localization settings.
                   </p>
                   <div className="space-y-4 max-w-2xl">
@@ -294,12 +294,12 @@ export default function SettingsPage() {
                         {settings?.logo_url ? (
                           <img src={settings.logo_url} alt="School logo" className="h-12 rounded-lg border border-border bg-surface-muted object-contain p-1" />
                         ) : (
-                          <div className="flex-1 rounded-lg border border-dashed border-border bg-surface-muted/60 py-3 text-center text-xs text-on-surface/40">No logo yet</div>
+                          <div className="flex-1 rounded-lg border border-dashed border-border bg-surface-muted/60 py-3 text-center text-xs text-muted">No logo yet</div>
                         )}
                         {uploading ? (
                           <Button disabled>Uploading…</Button>
                         ) : (
-                          <label className="flex-1 flex items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-surface-muted/60 py-3 cursor-pointer hover:bg-surface-muted text-xs text-on-surface/60">
+                          <label className="flex-1 flex items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-surface-muted/60 py-3 cursor-pointer hover:bg-surface-muted text-xs text-on-surface-v2">
                             <Upload className="h-4 w-4" aria-hidden="true" />
                             {logoName || "Upload New"}
                             <input
@@ -376,7 +376,7 @@ export default function SettingsPage() {
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
                   <h2 className="text-base font-bold tracking-tight text-on-surface">Fee Structure Configuration</h2>
-                  <p className="text-xs text-on-surface/60">
+                  <p className="text-xs text-on-surface-v2">
                     Manage and assign fee templates across academic grades.
                   </p>
                 </div>
@@ -403,7 +403,7 @@ export default function SettingsPage() {
               </div>
 
               {visibleStructures.length === 0 && (
-                <p className="text-sm text-on-surface/60 py-8 text-center">
+                <p className="text-sm text-on-surface-v2 py-8 text-center">
                   No fee structures yet. Click &ldquo;Create Structure&rdquo; to add one for a grade.
                 </p>
               )}
@@ -417,7 +417,7 @@ export default function SettingsPage() {
                         <div>
                           <p className="text-xs text-primary">{className(s.class_id)}</p>
                           <p className="font-semibold text-on-surface">{s.name}</p>
-                          <p className="text-[11px] text-on-surface/50">{s.academic_year}</p>
+                          <p className="text-[11px] text-muted">{s.academic_year}</p>
                         </div>
                         <div className="flex gap-1">
                           <button type="button" onClick={() => openEdit(s)} className="grid h-11 w-11 place-items-center rounded-md text-muted transition-colors hover:bg-surface-muted hover:text-primary" aria-label={`Edit ${s.name}`}>
@@ -439,7 +439,7 @@ export default function SettingsPage() {
                               })()}
                               <span>
                                 {f.name}
-                                <span className="text-[11px] text-on-surface/50 ml-2">{f.kind}</span>
+                                <span className="text-[11px] text-muted ml-2">{f.kind}</span>
                               </span>
                             </span>
                             <span className="flex items-center gap-2">
@@ -451,7 +451,7 @@ export default function SettingsPage() {
                       </div>
 
                       <div className="mt-3 pt-3 border-t border-border flex items-center justify-between">
-                        <span className="text-xs text-on-surface/50">Estimated Annual Total</span>
+                        <span className="text-xs text-muted">Estimated Annual Total</span>
                         <span className="font-bold text-on-surface">रु{total.toLocaleString("en-IN")}</span>
                       </div>
                     </div>
@@ -463,12 +463,12 @@ export default function SettingsPage() {
             <Card className="p-4 sm:p-6">
               <div className="mb-4">
                 <h2 className="text-base font-bold tracking-tight text-on-surface">Portal Access</h2>
-                <p className="text-xs text-on-surface/60">
+                <p className="text-xs text-on-surface-v2">
                   Link a login (Student/Parent) to one or more children so they can view fee statements on &ldquo;My Fees&rdquo;. Use × on a chip to unlink.
                 </p>
               </div>
               {users.length === 0 ? (
-                <p className="text-sm text-on-surface/60 py-6 text-center">
+                <p className="text-sm text-on-surface-v2 py-6 text-center">
                   No portal accounts yet. Provision Student/Parent accounts first, then link each one to a student here.
                 </p>
               ) : (
@@ -491,7 +491,7 @@ export default function SettingsPage() {
                     >
                       <div className="min-w-0">
                         <p className="font-medium text-on-surface truncate">{usr.email}</p>
-                        <p className="text-[11px] text-on-surface/50">Role: {usr.role}</p>
+                        <p className="text-[11px] text-muted">Role: {usr.role}</p>
                         <div className="mt-1 flex flex-wrap gap-1.5">
                           {linkedIds.length === 0 && <span className="text-xs text-muted">No student linked</span>}
                           {linkedIds.map((id) => {

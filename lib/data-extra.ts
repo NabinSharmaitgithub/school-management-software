@@ -7,8 +7,8 @@ import { dispatchNotification, notifySafely } from "@/lib/notification-client";
 import type { DispatchSummary } from "@/lib/notification-client";
 import { normalizeAcademicYear, num, todayLocal } from "@/lib/utils";
 import type { LegalSettings } from "@/lib/legal";
-import { assertStudentInClass, assertStudentsInClass, clean, col, isPermissionDenied, ownAssignments, getInvoice, getLateFee, hydrate, listStudents, listSubjects, occurrence, writeFeeAuditLog } from "./data-core";
-import type { Announcement, Assignment, AttendanceEntry, Book, Broadcast, BulkMarkEntry, Exam, ExamSession, FeeInvoice, FeeStructure, HostelFee, HostelRoom, LeaveRequest, Loan, Mark, MarkRevision, Payslip, Route, RouteAssignment, SchoolSettings, Staff, StaffAttendance, Student, Subject, TeacherRoles, Thread, ThreadMessage, TimetableEntry, UserRecord, UserRole, Vehicle, VehicleService } from "./data-core";
+import { assertStudentInClass, assertStudentsInClass, clean, col, isPermissionDenied, ownAssignments, getInvoice, getLateFee, hydrate, listStudents, listSubjects, occurrence, writeFeeAuditLog, writeAuditLog } from "./data-core";
+import type { DataRequest, Announcement, Assignment, AttendanceEntry, Book, Broadcast, BulkMarkEntry, Exam, ExamSession, FeeInvoice, FeeStructure, HostelFee, HostelRoom, LeaveRequest, Loan, Mark, MarkRevision, Payslip, Route, RouteAssignment, SchoolSettings, Staff, StaffAttendance, Student, Subject, TeacherRoles, Thread, ThreadMessage, TimetableEntry, UserRecord, UserRole, Vehicle, VehicleService } from "./data-core";
 
 export async function getInvoiceHydrated(id: string): Promise<FeeInvoice | null> {
   const [inv, lf] = await Promise.all([getInvoice(id), getLateFee()]);
@@ -166,6 +166,7 @@ export async function updateUserRole(id: string, role: UserRole) {
   const batch = writeBatch(db!);
   for (const copyId of existing) batch.update(doc(col.users(), copyId), { role });
   await batch.commit();
+  await writeAuditLog("user_role_changed", id, `New role: ${role}`);
 }
 
 /** Delete the provisioned profile record — ALL copies (uid + exact/
@@ -179,6 +180,7 @@ export async function deleteUserRecord(id: string) {
   const batch = writeBatch(db!);
   for (const copyId of copyIds) batch.delete(doc(col.users(), copyId));
   await batch.commit();
+  await writeAuditLog("user_record_deleted", id);
 }
 
 /** Resolve student names to a map of id → name for displays. */
@@ -379,6 +381,7 @@ export async function publishMarks(
       mark_id: id,
       student_id: cur.student_id,
       subject_id: cur.subject_id,
+      class_id: cur.class_id,
       exam_term: cur.exam_term,
       previous_marks_obtained: cur.marks_obtained,
       new_marks_obtained: cur.marks_obtained,
@@ -442,6 +445,7 @@ export async function updateMarkWithRevision(
     mark_id: id,
     student_id: cur.student_id,
     subject_id: cur.subject_id,
+    class_id: cur.class_id,
     exam_term: cur.exam_term,
     previous_marks_obtained: cur.marks_obtained,
     new_marks_obtained: data.marks_obtained,
@@ -583,6 +587,7 @@ export async function deleteStaff(id: string) {
   batch.delete(doc(db!, "staff", id));
   batch.delete(doc(db!, "staff_payroll", id));
   await batch.commit();
+  await writeAuditLog("staff_deleted", id);
 }
 
 /** Resolve staff names to a map of id → name. */
@@ -1048,6 +1053,7 @@ export async function getSchoolSettings(): Promise<SchoolSettings> {
 
 export async function updateSchoolSettings(data: Partial<SchoolSettings>) {
   await setDoc(doc(db!, "settings", "school"), data, { merge: true });
+  await writeAuditLog("school_settings_saved", "settings/school", Object.keys(data).join(", "));
 }
 
 /** Upload to Cloudinary (signed via authenticated server route). */
@@ -1378,6 +1384,7 @@ export async function saveLegalSettings(data: Partial<LegalSettings>) {
     timeZone: "Asia/Kathmandu", day: "numeric", month: "long", year: "numeric",
   }).format(new Date());
   await setDoc(doc(db!, "settings", "legal"), { ...data, lastUpdated }, { merge: true });
+  await writeAuditLog("legal_settings_saved", "settings/legal", Object.keys(data).join(", "));
 }
 
 /** List all books in the catalog, ordered by title. */
@@ -1576,4 +1583,52 @@ export async function teacherRoles(
     }
   }
   return { classIds, subjectByClass };
+}
+
+/** --- Privacy / data-subject requests + Terms acceptance --- */
+
+export async function submitDataRequest(type: DataRequest["type"], message: string) {
+  const user = auth?.currentUser;
+  if (!user?.email) throw new Error("Sign in to submit a data request.");
+  const ref = doc(col.data_requests());
+  await setDoc(ref, {
+    type, message: message.slice(0, 2000),
+    requester_email: user.email, requester_uid: user.uid,
+    status: "pending", created_at: new Date().toISOString(),
+  });
+  return ref.id;
+}
+export async function listMyDataRequests(): Promise<DataRequest[]> {
+  const email = auth?.currentUser?.email ?? "";
+  const snap = await getDocs(query(col.data_requests(), where("requester_email", "==", email)));
+  return snap.docs.map((d) => ({ ...(d.data() as DataRequest), id: d.id }))
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
+export async function listDataRequests(): Promise<DataRequest[]> {
+  const snap = await getDocs(query(col.data_requests(), orderBy("created_at", "desc"), limit(200)));
+  return snap.docs.map((d) => ({ ...(d.data() as DataRequest), id: d.id }));
+}
+export async function updateDataRequest(id: string, status: DataRequest["status"], adminNote = "") {
+  await updateDoc(doc(col.data_requests(), id), clean({
+    status, admin_note: adminNote.slice(0, 2000),
+    updated_at: new Date().toISOString(),
+  }));
+  await writeAuditLog("data_request_updated", id, `Status: ${status}`);
+}
+
+/** Stamp Terms acceptance on every copy of the caller's own user record. */
+export async function acceptTerms(version: string) {
+  const user = auth?.currentUser;
+  if (!user?.email) throw new Error("Sign in to accept the Terms.");
+  const ids = [...new Set([user.uid, user.email, user.email.toLowerCase()])];
+  const snaps = await Promise.all(ids.map((i) => getDoc(doc(col.users(), i))));
+  const existing = ids.filter((_, i) => snaps[i].exists());
+  if (!existing.length) throw new Error("User record not found.");
+  const batch = writeBatch(db!);
+  for (const i of existing) {
+    batch.update(doc(col.users(), i), {
+      terms_version: version, terms_accepted_at: new Date().toISOString(),
+    });
+  }
+  await batch.commit();
 }

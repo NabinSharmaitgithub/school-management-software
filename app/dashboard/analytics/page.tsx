@@ -202,7 +202,7 @@ export default function AnalyticsPage() {
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Analytics Overview</h1>
-          <p className="text-sm text-on-surface/60">Enrollment, financials, attendance and performance at a glance</p>
+          <p className="text-sm text-on-surface-v2">Enrollment, financials, attendance and performance at a glance</p>
         </div>
         <div className="flex gap-2">
           <Select className="!w-auto" value={year} onChange={(e) => setYear(e.target.value)}>
@@ -250,7 +250,7 @@ export default function AnalyticsPage() {
               <div key={e.label}>
                 <div className="flex justify-between text-xs mb-1">
                   <span className="font-medium text-on-surface/80">Grade {e.label}</span>
-                  <span className="text-on-surface/50">{e.count === 0 ? "0 students (empty class)" : `${e.count} students`}</span>
+                  <span className="text-muted">{e.count === 0 ? "0 students (empty class)" : `${e.count} students`}</span>
                 </div>
                 <div className="h-2.5 rounded-full bg-on-surface/10 overflow-hidden">
                   <div
@@ -260,7 +260,7 @@ export default function AnalyticsPage() {
                 </div>
               </div>
             ))}
-            {enrollment.length === 0 && <p className="text-sm text-on-surface/50">No classes seeded yet.</p>}
+            {enrollment.length === 0 && <p className="text-sm text-muted">No classes seeded yet.</p>}
           </div>
         </GlassCard>
 
@@ -273,14 +273,14 @@ export default function AnalyticsPage() {
           <div className="space-y-3">
             <div className="flex justify-between text-xs mb-1">
               <span className="font-medium text-on-surface/80">Collected (payments)</span>
-              <span className="text-on-surface/50">{CURR(stats.revenue)}</span>
+              <span className="text-muted">{CURR(stats.revenue)}</span>
             </div>
             <div className="h-2.5 rounded-full bg-on-surface/10 overflow-hidden">
               <div className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-primary" style={{ width: `${(stats.revenue / finMax) * 100}%` }} />
             </div>
             <div className="flex justify-between text-xs mb-1">
               <span className="font-medium text-on-surface/80">Budgeted (fee allocation)</span>
-              <span className="text-on-surface/50">{CURR(stats.budget)}</span>
+              <span className="text-muted">{CURR(stats.budget)}</span>
             </div>
             <div className="h-2.5 rounded-full bg-on-surface/10 overflow-hidden">
               <div
@@ -290,10 +290,10 @@ export default function AnalyticsPage() {
             </div>
             <div className="flex items-end justify-between pt-2 border-t border-on-surface/10">
               <div>
-                <p className="text-[10px] uppercase text-on-surface/40 font-semibold">Collection rate vs budget</p>
+                <p className="text-[10px] uppercase text-muted font-semibold">Collection rate vs budget</p>
                 <p className="text-2xl font-bold text-on-surface">{Math.round(cappedPct(stats.revenue, stats.budget))}%</p>
               </div>
-              <p className="text-xs text-on-surface/50">
+              <p className="text-xs text-muted">
                 {stats.budget
                   ? stats.revenue > stats.budget
                     ? `Collected exceeds the expected ${CURR(stats.budget)} (capped at 100%)`
@@ -314,9 +314,9 @@ export default function AnalyticsPage() {
             <table className="min-w-[480px]">
               <thead>
                 <tr>
-                  <th className="text-left text-xs text-on-surface/50 font-medium pb-2">Grade</th>
+                  <th className="text-left text-xs text-muted font-medium pb-2">Grade</th>
                   {WEEKDAYS.map((d) => (
-                    <th key={d} className="text-center text-[10px] text-on-surface/50 font-medium pb-2">{d.slice(0, 1)}</th>
+                    <th key={d} className="text-center text-[10px] text-muted font-medium pb-2">{d.slice(0, 1)}</th>
                   ))}
                 </tr>
               </thead>
@@ -343,7 +343,7 @@ export default function AnalyticsPage() {
                 ))}
                 {heatmap.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="text-sm text-on-surface/50 py-4 text-center">No attendance records.</td>
+                    <td colSpan={8} className="text-sm text-muted py-4 text-center">No attendance records.</td>
                   </tr>
                 )}
               </tbody>
@@ -358,14 +358,14 @@ export default function AnalyticsPage() {
             Grade Distribution {term === "All Terms" ? "" : `· ${term}`}
           </h2>
           {gradeDist.length === 0 ? (
-            <p className="text-sm text-on-surface/50 py-8 text-center">No marks recorded for this filter.</p>
+            <p className="text-sm text-muted py-8 text-center">No marks recorded for this filter.</p>
           ) : (
             <>
               <div className="h-40 w-40 mx-auto rounded-full grid place-items-center mb-5" style={{ background: conic(gradeDist) }}>
                 <div className="h-32 w-32 rounded-full bg-surface grid place-items-center text-center">
                   <div>
                     <p className="text-2xl font-bold text-on-surface">{totalGrade}</p>
-                    <p className="text-[10px] text-on-surface/50 uppercase">entries</p>
+                    <p className="text-[10px] text-muted uppercase">entries</p>
                   </div>
                 </div>
               </div>
@@ -379,7 +379,7 @@ export default function AnalyticsPage() {
                   </div>
                 ))}
               </div>
-              {excel === "—" ? null : <p className="text-center text-xs text-on-surface/50 mt-4">Average performance: {excel}%</p>}
+              {excel === "—" ? null : <p className="text-center text-xs text-muted mt-4">Average performance: {excel}%</p>}
             </>
           )}
         </GlassCard>
@@ -396,13 +396,13 @@ export default function AnalyticsPage() {
             <div key={d.name} className="flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs">
               <Icon name="department" className="h-4 w-4 text-primary/70" />
               <span className="font-medium text-on-surface/80">{d.name}</span>
-              <span className="text-on-surface/50">· {d.count}</span>
+              <span className="text-muted">· {d.count}</span>
               <span className="h-1.5 w-10 rounded-full bg-on-surface/10 overflow-hidden">
                 <span className="block h-full rounded-full bg-gradient-to-r from-[#0F766E] to-[#14B8A6]" style={{ width: `${(d.count / maxStaffDept) * 100}%` }} />
               </span>
             </div>
           ))}
-          {depts.length === 0 && <p className="text-sm text-on-surface/50">No staff seeded yet.</p>}
+          {depts.length === 0 && <p className="text-sm text-muted">No staff seeded yet.</p>}
         </div>
       </GlassCard>
     </div>
@@ -425,9 +425,9 @@ function StatCard(props: { icon: string; tone: string; label: string; sub: strin
         <Icon name={props.icon} className="h-5 w-5" />
       </div>
       <div className="min-w-0 flex-1">
-        <p className="text-[11px] uppercase tracking-wide text-on-surface/50 font-semibold">{props.label}</p>
+        <p className="text-[11px] uppercase tracking-wide text-muted font-semibold">{props.label}</p>
         <div className="flex items-end gap-2">{props.children}</div>
-        <p className="text-[11px] text-on-surface/40 mt-0.5 truncate">{props.sub}</p>
+        <p className="text-[11px] text-muted mt-0.5 truncate">{props.sub}</p>
       </div>
     </GlassCard>
   );

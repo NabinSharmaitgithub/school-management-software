@@ -73,7 +73,7 @@ export default function MyAttendancePage() {
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">My Attendance</h1>
-          <p className="text-sm text-on-surface/60">Your recorded attendance by month.</p>
+          <p className="text-sm text-on-surface-v2">Your recorded attendance by month.</p>
         </div>
         <div className="flex items-center gap-2">
           <GlassButton variant="ghost" aria-label="Previous month" onClick={() => setMonth(shift(month, -1))}>
@@ -104,7 +104,7 @@ export default function MyAttendancePage() {
         <div className="space-y-3" role="status" aria-label="Loading my attendance"><Skeleton className="h-28 w-full" /><Skeleton className="h-64 w-full" /></div>
       ) : !staffId ? (
         <GlassCard className="p-8 text-center">
-          <p className="text-sm text-on-surface/60">
+          <p className="text-sm text-on-surface-v2">
             {scope.email
               ? "No staff profile linked to your account. Ask an admin to add you as staff."
               : "You are not signed in."}
@@ -121,7 +121,7 @@ export default function MyAttendancePage() {
 
           <GlassCard className="p-4 sm:p-6">
             {recorded.length === 0 ? (
-              <p className="text-sm text-on-surface/60 py-8 text-center">
+              <p className="text-sm text-on-surface-v2 py-8 text-center">
                 No attendance recorded for this month yet.
               </p>
             ) : (
@@ -132,8 +132,8 @@ export default function MyAttendancePage() {
                   if (!status) {
                     return (
                       <div key={d} className="rounded-lg bg-slate-50 border border-slate-200 p-2 text-center">
-                        <p className="text-xs text-on-surface/40">{dayNum}</p>
-                        <p className="text-[10px] text-on-surface/30">—</p>
+                        <p className="text-xs text-muted">{dayNum}</p>
+                        <p className="text-[10px] text-muted">—</p>
                       </div>
                     );
                   }
@@ -163,7 +163,7 @@ function MiniStat({ label, value }: { label: string; value: string }) {
   return (
     <div className="glass-panel p-5 flex flex-col gap-1">
       <p className="text-2xl font-semibold text-on-surface">{value}</p>
-      <p className="text-sm text-on-surface/60">{label}</p>
+      <p className="text-sm text-on-surface-v2">{label}</p>
     </div>
   );
 }

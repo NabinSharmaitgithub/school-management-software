@@ -142,7 +142,7 @@ export default function AssignmentsPage() {
   if (!scope.isAdmin) {
     return (
       <GlassCard className="p-6">
-        <p className="text-sm text-on-surface/60">
+        <p className="text-sm text-on-surface-v2">
           Only admins can assign class and subject teachers.
         </p>
       </GlassCard>
@@ -153,7 +153,7 @@ export default function AssignmentsPage() {
     <div className="space-y-6">
       <header className="glass-panel p-4">
         <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Assign Teachers</h1>
-        <p className="text-sm text-on-surface/60">
+        <p className="text-sm text-on-surface-v2">
           Class teachers manage their whole class (roster, attendance, marks). Subject teachers
           manage marks for their subject only.
         </p>
@@ -172,7 +172,7 @@ export default function AssignmentsPage() {
         <>
           <GlassCard className="p-4 sm:p-6">
             <h2 className="text-base font-semibold mb-1">Class teachers</h2>
-            <p className="text-xs text-on-surface/60 mb-4">
+            <p className="text-xs text-on-surface-v2 mb-4">
               Grant a teacher full access over a class&apos;s activities.
             </p>
             <form className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end mb-6" onSubmit={onAssignClass}>
@@ -210,7 +210,7 @@ export default function AssignmentsPage() {
             <div className="overflow-x-auto">
               <table className="w-full text-sm min-w-[560px]">
                 <thead>
-                  <tr className="text-left text-xs uppercase tracking-wide text-on-surface/50">
+                  <tr className="text-left text-xs uppercase tracking-wide text-muted">
                     <th className="pb-3 pr-4">Class</th>
                     <th className="pb-3 pr-4">Class teacher</th>
                     <th className="pb-3 text-right">Actions</th>
@@ -219,7 +219,7 @@ export default function AssignmentsPage() {
                 <tbody>
                   {classes.length === 0 && (
                     <tr>
-                      <td className="py-3 text-on-surface/60">No classes yet.</td>
+                      <td className="py-3 text-on-surface-v2">No classes yet.</td>
                     </tr>
                   )}
                   {classes.map((c) => {
@@ -232,10 +232,10 @@ export default function AssignmentsPage() {
                         <td className="py-3 pr-4 text-on-surface/70">
                           {a ? (
                             <span>
-                              {a.name} <span className="text-on-surface/40">({a.email})</span>
+                              {a.name} <span className="text-muted">({a.email})</span>
                             </span>
                           ) : (
-                            <span className="text-on-surface/40">Unassigned</span>
+                            <span className="text-muted">Unassigned</span>
                           )}
                         </td>
                         <td className="py-3 text-right">
@@ -243,7 +243,7 @@ export default function AssignmentsPage() {
                             <button
                               onClick={() => setConfirmRemove(a)}
                               aria-label={`Unassign ${a.name ?? a.email} as class teacher of ${c.name} ${c.section}`}
-                              className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose"
+                              className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface-v2 hover:text-rose"
                             >
                               <Icon name="person_remove" className="h-5 w-5" />
                             </button>
@@ -259,7 +259,7 @@ export default function AssignmentsPage() {
 
           <GlassCard className="p-4 sm:p-6">
             <h2 className="text-base font-semibold mb-1">Subject teachers</h2>
-            <p className="text-xs text-on-surface/60 mb-4">
+            <p className="text-xs text-on-surface-v2 mb-4">
               Grant a teacher marks access for one subject in a class.
             </p>
             <form className="grid grid-cols-1 sm:grid-cols-4 gap-4 items-end mb-6" onSubmit={onAssignSubject}>
@@ -312,7 +312,7 @@ export default function AssignmentsPage() {
             <div className="overflow-x-auto">
               <table className="w-full text-sm min-w-[560px]">
                 <thead>
-                  <tr className="text-left text-xs uppercase tracking-wide text-on-surface/50">
+                  <tr className="text-left text-xs uppercase tracking-wide text-muted">
                     <th className="pb-3 pr-4">Class</th>
                     <th className="pb-3 pr-4">Subject</th>
                     <th className="pb-3 pr-4">Subject teacher</th>
@@ -322,7 +322,7 @@ export default function AssignmentsPage() {
                 <tbody>
                   {subjectAssignments.length === 0 && (
                     <tr>
-                      <td className="py-3 text-on-surface/60" colSpan={4}>
+                      <td className="py-3 text-on-surface-v2" colSpan={4}>
                         No subject teachers assigned yet.
                       </td>
                     </tr>
@@ -334,13 +334,13 @@ export default function AssignmentsPage() {
                         <td className="py-3 pr-4 font-medium text-on-surface">{className(a.class_id)}</td>
                         <td className="py-3 pr-4 text-on-surface/70">{subj?.name ?? a.subject_id}</td>
                         <td className="py-3 pr-4 text-on-surface/70">
-                          {a.name} <span className="text-on-surface/40">({a.email})</span>
+                          {a.name} <span className="text-muted">({a.email})</span>
                         </td>
                         <td className="py-3 text-right">
                           <button
                             onClick={() => setConfirmRemove(a)}
                             aria-label={`Unassign ${a.name ?? a.email} from ${subj?.name ?? "subject"} in ${className(a.class_id)}`}
-                            className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose"
+                            className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface-v2 hover:text-rose"
                           >
                             <Icon name="person_remove" className="h-5 w-5" />
                           </button>

@@ -4,12 +4,12 @@ import { Icon } from "@/components/ui/icon";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { getInvoiceHydrated, getSchoolSettings } from "@/lib/data";
+import { getInvoiceHydrated, getLateFee, getSchoolSettings } from "@/lib/data";
 import { invoiceBalance, pdfMoney, safeFilenamePart } from "@/lib/utils";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import { loadPdfFont, shapePdfText } from "@/lib/pdf-font";
-import type { FeeInvoice, SchoolSettings } from "@/lib/data";
+import type { FeeInvoice, LateFee, SchoolSettings } from "@/lib/data";
 import { GlassButton, Skeleton, StatusPill } from "@/components/ui";
 
 function monthLabel(month: string) {
@@ -22,6 +22,7 @@ export default function InvoicePage({ params }: { params: { id: string } }) {
   const router = useRouter();
   const [inv, setInv] = useState<FeeInvoice | null>(null);
   const [school, setSchool] = useState<SchoolSettings | null>(null);
+  const [lateFee, setLateFee] = useState<LateFee | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "not_found" | "error">("loading");
   const [error, setError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
@@ -30,10 +31,12 @@ export default function InvoicePage({ params }: { params: { id: string } }) {
     let cancelled = false;
     (async () => {
       try {
-        const [invoice, s] = await Promise.all([
+        const [invoice, s, lf] = await Promise.all([
           getInvoiceHydrated(decodeURIComponent(params.id)),
           getSchoolSettings(),
+          getLateFee().catch(() => null),
         ]);
+        setLateFee(lf);
         if (cancelled) return;
         setSchool(s);
         if (!invoice) {
@@ -110,14 +113,14 @@ export default function InvoicePage({ params }: { params: { id: string } }) {
       ) : state === "not_found" ? (
         <div className="glass-panel p-10 text-center text-sm">
           <p className="font-semibold text-on-surface">Invoice not found.</p>
-          <p className="mt-1 text-on-surface/60">
+          <p className="mt-1 text-on-surface-v2">
             It may have been deleted, or the link is wrong.
           </p>
         </div>
       ) : state === "error" || !inv || !school ? (
         <div className="glass-panel p-10 text-center text-sm" role="alert">
           <p className="font-semibold text-on-surface">Could not load this invoice.</p>
-          <p className="mt-1 text-on-surface/60">{error}</p>
+          <p className="mt-1 text-on-surface-v2">{error}</p>
           <GlassButton variant="ghost" className="mt-4" onClick={() => { setState("loading"); setReloadKey((k) => k + 1); }}>Retry</GlassButton>
         </div>
       ) : (
@@ -196,6 +199,9 @@ export default function InvoicePage({ params }: { params: { id: string } }) {
                   Pay at the school office or via online transfer.
                   <br />
                   Kindly quote invoice <span className="font-semibold">#{inv.id}</span> when paying.
+                  {lateFee && lateFee.penalty_value > 0 && (
+                    <><br />Late fee: {lateFee.penalty_type === "PERCENT" ? `${lateFee.penalty_value}%` : cur(lateFee.penalty_value)} after a {lateFee.grace_days}-day grace period past the due date.</>
+                  )}
                 </p>
               </div>
               <div className="w-full sm:w-[35%]">

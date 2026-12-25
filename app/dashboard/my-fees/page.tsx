@@ -21,9 +21,9 @@ function monthLabel(month: string) {
 
 const STATUS_STYLE: Record<string, string> = {
   PAID: "text-success",
-  VOID: "text-on-surface/40 line-through",
+  VOID: "text-muted line-through",
   PARTIAL: "text-amber-600",
-  PENDING: "text-on-surface/50",
+  PENDING: "text-muted",
   OVERDUE: "text-rose",
 };
 
@@ -112,7 +112,7 @@ export default function MyFeesPage() {
     <div className="space-y-6">
       <header className="glass-panel p-4">
         <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">My Fees</h1>
-        <p className="text-sm text-on-surface/60">
+        <p className="text-sm text-on-surface-v2">
           {children.length > 0
             ? `Fee statement for ${children.map((c) => c.name).join(", ")}`
             : "Read-only fee statement"}
@@ -132,7 +132,7 @@ export default function MyFeesPage() {
             )}
             <p className="text-sm text-on-surface/70">
               Payable {CURR(t.payable)} · Paid {CURR(t.paid)} · <span className="font-semibold">Balance {CURR(t.balance)}</span>
-              <span className="text-on-surface/50"> (void invoices excluded)</span>
+              <span className="text-muted"> (void invoices excluded)</span>
             </p>
           </div>
         );
@@ -143,18 +143,18 @@ export default function MyFeesPage() {
           <div className="space-y-2" role="status" aria-label="Loading fees"><Skeleton className="h-48 w-full" /></div>
         ) : note ? (
           <div className="space-y-3 py-4">
-            {isError ? <Alert message={note} type="error" /> : <p className="text-sm text-on-surface/60 text-center">{note}</p>}
+            {isError ? <Alert message={note} type="error" /> : <p className="text-sm text-on-surface-v2 text-center">{note}</p>}
             {isError && <GlassButton variant="ghost" onClick={() => { setLoading(true); setNote(""); setIsError(false); setReloadKey((k) => k + 1); }}>Retry</GlassButton>}
           </div>
         ) : invoices.length === 0 ? (
-          <p className="text-sm text-on-surface/60 py-8 text-center">
+          <p className="text-sm text-on-surface-v2 py-8 text-center">
             No fee invoices yet.
           </p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm min-w-[640px]">
               <thead>
-                <tr className="text-left text-xs uppercase tracking-wide text-on-surface/50 border-b border-on-surface/10">
+                <tr className="text-left text-xs uppercase tracking-wide text-muted border-b border-on-surface/10">
                   {children.length > 1 && <th className="py-2 pr-2">Student</th>}
                   <th className="py-2 pr-2">Month</th>
                   <th className="py-2 pr-2">Due date</th>
@@ -180,7 +180,7 @@ export default function MyFeesPage() {
                     </td>
                     <td className="py-3 pr-2 text-right hidden md:table-cell font-medium">{CURR(invoiceBalance(i))}</td>
                     <td className="py-3 pr-2">
-                      <span className={STATUS_STYLE[i.status] ?? "text-on-surface/50"}>{i.status}</span>
+                      <span className={STATUS_STYLE[i.status] ?? "text-muted"}>{i.status}</span>
                     </td>
                     <td className="py-3 text-right">
                       <GlassButton variant="ghost" onClick={() => downloadReceipt(i)}>

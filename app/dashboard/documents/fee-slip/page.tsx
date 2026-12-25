@@ -294,7 +294,7 @@ export default function FeeSlipPage() {
                       <td className="py-3 px-4">{p.date}</td>
                       <td className="py-3 px-4">{cur(p.amount)}</td>
                       <td className="py-3 px-4">{p.method}</td>
-                      <td className="py-3 px-4 text-xs text-slate-400">{p.receipt_number || "—"}</td>
+                      <td className="py-3 px-4 text-xs text-muted">{p.receipt_number || "—"}</td>
                     </tr>
                   ))}
                 </tbody>

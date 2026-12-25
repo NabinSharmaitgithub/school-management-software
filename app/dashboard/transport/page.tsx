@@ -400,7 +400,7 @@ export default function TransportPage() {
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Transport</h1>
-          <p className="text-sm text-on-surface/60">
+          <p className="text-sm text-on-surface-v2">
             {loading ? "Loading…" : `${routes.length} routes · ${vehicles.length} vehicles · ${assignments.filter((a) => a.status === "assigned").length} riders assigned. Assigned monthly fees are billed on fee invoices as Transport Fee.`}
           </p>
         </div>
@@ -435,7 +435,7 @@ export default function TransportPage() {
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
                   <h2 className="text-base font-bold tracking-tight text-on-surface">Route Management</h2>
-                  <p className="text-xs text-on-surface/60">
+                  <p className="text-xs text-on-surface-v2">
                     Overview of active school bus routes for the current term.
                   </p>
                 </div>
@@ -446,7 +446,7 @@ export default function TransportPage() {
               </div>
 
               {routes.length === 0 && (
-                <p className="text-sm text-on-surface/60 py-8 text-center">
+                <p className="text-sm text-on-surface-v2 py-8 text-center">
                   No routes yet. Click &ldquo;Add New Route&rdquo; to create one.
                 </p>
               )}
@@ -470,7 +470,7 @@ export default function TransportPage() {
                           <StatusPill tone="success">Active</StatusPill>
                         )}
                       </div>
-                      <p className="text-xs text-on-surface/60 mb-3">
+                      <p className="text-xs text-on-surface-v2 mb-3">
                         {bus ? `Bus #${bus.vehicle_no}` : "No vehicle assigned"} ·{" "}
                         {r.driver_name ?? "No driver"}
                       </p>
@@ -478,17 +478,17 @@ export default function TransportPage() {
                         <div className="rounded-lg bg-slate-50 border border-slate-200 p-2 text-center">
                           <Icon name="pin_drop" className="h-[18px] w-[18px] text-primary/50" />
                           <p className="text-sm font-semibold text-on-surface">{r.stops.length}</p>
-                          <p className="text-[10px] text-on-surface/50">Stops</p>
+                          <p className="text-[10px] text-muted">Stops</p>
                         </div>
                         <div className="rounded-lg bg-slate-50 border border-slate-200 p-2 text-center">
                           <Icon name="groups" className="h-[18px] w-[18px] text-primary/50" />
                           <p className="text-sm font-semibold text-on-surface">{riders}</p>
-                          <p className="text-[10px] text-on-surface/50">Students</p>
+                          <p className="text-[10px] text-muted">Students</p>
                         </div>
                         <div className="rounded-lg bg-slate-50 border border-slate-200 p-2 text-center">
                           <Icon name="event_seat" className="h-[18px] w-[18px] text-primary/50" />
                           <p className="text-sm font-semibold text-on-surface">{r.capacity}</p>
-                          <p className="text-[10px] text-on-surface/50">Capacity</p>
+                          <p className="text-[10px] text-muted">Capacity</p>
                         </div>
                       </div>
                       <div className="h-1 rounded-full bg-slate-50 overflow-hidden">
@@ -497,7 +497,7 @@ export default function TransportPage() {
                           style={{ width: `${capPct}%` }}
                         />
                       </div>
-                      <p className="text-[11px] text-on-surface/50 mt-2">
+                      <p className="text-[11px] text-muted mt-2">
                         {riders}/{r.capacity} seats taken · tap to view stops
                       </p>
                     </button>
@@ -513,7 +513,7 @@ export default function TransportPage() {
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
                   <h2 className="text-base font-bold tracking-tight text-on-surface">Assign Routes</h2>
-                  <p className="text-xs text-on-surface/60">
+                  <p className="text-xs text-on-surface-v2">
                     Manage transportation assignments for students.
                   </p>
                 </div>
@@ -546,7 +546,7 @@ export default function TransportPage() {
                   ))}
                 </Select>
                 <div className="relative min-w-[180px] flex-1 sm:max-w-xs">
-                  <Icon name="search" className="h-5 w-5 absolute left-3 top-1/2 -translate-y-1/2 text-on-surface/40" />
+                  <Icon name="search" className="h-5 w-5 absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
                   <Input
                     className="!pl-10"
                     placeholder="Search student…"
@@ -579,7 +579,7 @@ export default function TransportPage() {
               <div className="overflow-x-auto">
                 <table className="w-full text-sm min-w-[560px]">
                   <thead>
-                    <tr className="text-left text-xs uppercase tracking-wide text-on-surface/50">
+                    <tr className="text-left text-xs uppercase tracking-wide text-muted">
                       <th className="pb-3 pr-3">
                         <input
                           type="checkbox"
@@ -600,7 +600,7 @@ export default function TransportPage() {
                   <tbody>
                     {filteredRows.length === 0 && (
                       <tr>
-                        <td className="py-3 text-on-surface/60" colSpan={7}>
+                        <td className="py-3 text-on-surface-v2" colSpan={7}>
                           No students match the current filters.
                         </td>
                       </tr>
@@ -618,14 +618,14 @@ export default function TransportPage() {
                           </td>
                           <td className="py-3 pr-4">
                             <p className="font-medium text-on-surface">{names[row.student_id] ?? row.student_id}</p>
-                            <p className="text-[11px] text-on-surface/50">
+                            <p className="text-[11px] text-muted">
                               {studentClass(row.student_id)}
                             </p>
                           </td>
                           <td className="py-3 pr-4 hidden sm:table-cell text-on-surface/70">
                             {r?.name ?? "Unassigned"}
                           </td>
-                          <td className="py-3 pr-4 hidden md:table-cell text-[11px] text-on-surface/60">
+                          <td className="py-3 pr-4 hidden md:table-cell text-[11px] text-on-surface-v2">
                             {row.pickup_stop ?? "—"} → {row.drop_stop ?? "School Gate"}
                           </td>
                           <td className="py-3 pr-4 text-right text-on-surface/80">
@@ -666,7 +666,7 @@ export default function TransportPage() {
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 mt-4">
-                <p className="text-xs text-on-surface/50">
+                <p className="text-xs text-muted">
                   Showing {filteredRows.length} of {rows.length} students
                 </p>
                 {selected.size > 0 && (
@@ -682,7 +682,7 @@ export default function TransportPage() {
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
                   <h2 className="text-base font-bold tracking-tight text-on-surface">Vehicle Fleet</h2>
-                  <p className="text-xs text-on-surface/60">
+                  <p className="text-xs text-on-surface-v2">
                     Monitor all school transport vehicles, drivers, and maintenance.
                   </p>
                 </div>
@@ -704,7 +704,7 @@ export default function TransportPage() {
               </div>
 
               {vehicles.filter((v) => fleetFilter === "all" || v.status === fleetFilter).length === 0 && (
-                <p className="text-sm text-on-surface/60 py-8 text-center">
+                <p className="text-sm text-on-surface-v2 py-8 text-center">
                   No vehicles in this view yet.
                 </p>
               )}
@@ -721,7 +721,7 @@ export default function TransportPage() {
                             <Icon name="directions_bus" className="h-7 w-7 text-primary/60" />
                             <div>
                               <p className="font-semibold text-on-surface">{v.vehicle_no}</p>
-                              <p className="text-[11px] text-on-surface/50">{v.plate}</p>
+                              <p className="text-[11px] text-muted">{v.plate}</p>
                             </div>
                           </div>
                           {v.status === "maintenance" ? (
@@ -730,7 +730,7 @@ export default function TransportPage() {
                             <StatusPill tone="success">Active</StatusPill>
                           )}
                         </div>
-                        <p className="text-xs text-on-surface/60 mt-3">
+                        <p className="text-xs text-on-surface-v2 mt-3">
                           Capacity {v.capacity_seats} Seater ·{" "}
                           {r ? `Route ${r.name}` : "Route Unassigned"}
                         </p>
@@ -740,8 +740,8 @@ export default function TransportPage() {
                             {v.driver_name} · {v.driver_phone}
                           </p>
                         ) : (
-                          <p className="text-xs text-on-surface/40 mt-1 flex items-center gap-1">
-                            <Icon name="person_off" className="h-[18px] w-[18px] text-on-surface/30" />
+                          <p className="text-xs text-muted mt-1 flex items-center gap-1">
+                            <Icon name="person_off" className="h-[18px] w-[18px] text-muted" />
                             No Driver Assigned
                           </p>
                         )}
@@ -767,8 +767,8 @@ export default function TransportPage() {
             <div className="space-y-2">
               {routeStops.map((s, i) => (
                 <div key={i} className="flex items-center gap-2">
-                  <Icon name="drag_indicator" className="h-[18px] w-[18px] text-on-surface/30" />
-                  <span className="text-sm text-on-surface/60 w-5">{i + 1}.</span>
+                  <Icon name="drag_indicator" className="h-[18px] w-[18px] text-muted" />
+                  <span className="text-sm text-on-surface-v2 w-5">{i + 1}.</span>
                   <Input
                     placeholder="Stop name (e.g. Oakwood Park)"
                     value={s.name}
@@ -787,7 +787,7 @@ export default function TransportPage() {
                   {routeStops.length > 1 && (
                     <button
                       type="button"
-                      className="text-on-surface/40 hover:text-error transition"
+                      className="text-muted hover:text-error transition"
                       onClick={() => setRouteStops((cur) => cur.filter((_, j) => j !== i))}
                       aria-label="Remove stop"
                     >
@@ -848,11 +848,11 @@ export default function TransportPage() {
             <div key={i} className="flex items-center gap-3 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm">
               <Icon name="schedule" className="h-[18px] w-[18px] text-primary/50" />
               <span className="flex-1 text-on-surface/80">{s.name}</span>
-              <span className="text-on-surface/60">{s.stop_time}</span>
+              <span className="text-on-surface-v2">{s.stop_time}</span>
             </div>
           ))}
           {(routeOf(stopsFor)?.stops.length ?? 0) === 0 && (
-            <p className="text-sm text-on-surface/60">No stops saved for this route.</p>
+            <p className="text-sm text-on-surface-v2">No stops saved for this route.</p>
           )}
         </div>
         {error && <Alert message={error} type="error" />}
@@ -896,7 +896,7 @@ export default function TransportPage() {
           <Field label="Monthly Fee (रु)">
             <Input type="number" min={0} value={feeInput} onChange={(e) => setFeeInput(e.target.value)} placeholder="0" />
           </Field>
-          <p className="text-xs text-on-surface/60">Billed automatically on monthly fee invoices as &ldquo;Transport Fee&rdquo; when assigned. Leave blank/0 for no transport charge.</p>
+          <p className="text-xs text-on-surface-v2">Billed automatically on monthly fee invoices as &ldquo;Transport Fee&rdquo; when assigned. Leave blank/0 for no transport charge.</p>
           {error && (
             <p className="text-xs text-error bg-rose/10 border border-rose/20 rounded-lg px-3 py-2">{error}</p>
           )}
@@ -913,7 +913,7 @@ export default function TransportPage() {
           <div className="space-y-5">
             <div className="grid grid-cols-2 gap-3">
               <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
-                <p className="text-xs text-on-surface/50 mb-1">Status</p>
+                <p className="text-xs text-muted mb-1">Status</p>
                 {vehicle.status === "active" ? (
                   <StatusPill tone="success">Active</StatusPill>
                 ) : (
@@ -921,7 +921,7 @@ export default function TransportPage() {
                 )}
               </div>
               <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
-                <p className="text-xs text-on-surface/50 mb-1">Capacity</p>
+                <p className="text-xs text-muted mb-1">Capacity</p>
                 <p className="text-sm font-semibold text-on-surface">{vehicle.capacity_seats} Seater</p>
               </div>
             </div>
@@ -934,7 +934,7 @@ export default function TransportPage() {
                     <Icon name="shield" className="h-[18px] w-[18px] text-primary/50" />
                     Insurance
                   </span>
-                  <span className="text-xs text-on-surface/60">
+                  <span className="text-xs text-on-surface-v2">
                     {expiryPill(vehicle.insurance_expiry)}
                   </span>
                 </div>
@@ -943,7 +943,7 @@ export default function TransportPage() {
                     <Icon name="badge" className="h-[18px] w-[18px] text-primary/50" />
                     Permit
                   </span>
-                  <span className="text-xs text-on-surface/60">
+                  <span className="text-xs text-on-surface-v2">
                     {expiryPill(vehicle.permit_expiry)}
                   </span>
                 </div>
@@ -955,7 +955,7 @@ export default function TransportPage() {
                 <Icon name="person" className="h-6 w-6 text-primary/50" />
                 <div>
                   <p className="font-medium text-on-surface">{vehicle.driver_name}</p>
-                  <p className="text-xs text-on-surface/50">{vehicle.driver_phone}</p>
+                  <p className="text-xs text-muted">{vehicle.driver_phone}</p>
                 </div>
               </div>
             )}
@@ -972,7 +972,7 @@ export default function TransportPage() {
                 </button>
               </div>
               {vehicle.services.length === 0 ? (
-                <p className="text-xs text-on-surface/40">No service records yet.</p>
+                <p className="text-xs text-muted">No service records yet.</p>
               ) : (
                 <div className="space-y-1.5">
                   {vehicle.services.map((s, i) => (
@@ -981,7 +981,7 @@ export default function TransportPage() {
                         <Icon name="build" className="h-[18px] w-[18px] text-primary/50" />
                         <span>
                           {s.type}
-                          <span className="text-[11px] text-on-surface/50 ml-2">
+                          <span className="text-[11px] text-muted ml-2">
                             {new Date(s.date).toLocaleDateString()} · {serviceDays(s.date) >= 0 ? `${serviceDays(s.date)}d ago` : ""}
                           </span>
                         </span>

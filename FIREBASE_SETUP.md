@@ -236,3 +236,31 @@ CLOUDINARY_API_SECRET=...        # server-only
 
 Never store secrets (SMTP passwords, API secrets, service-account keys) in
 Firestore documents or `NEXT_PUBLIC_*` variables.
+
+## 8. Backups, monitoring & account hardening (owner console steps)
+
+These are NOT enabled by code; an admin with console access must do them:
+
+1. **Firestore point-in-time recovery (PITR):** Firebase Console →
+   Firestore → Backups (or Google Cloud Console → Firestore → Databases →
+   Edit) → enable PITR (7-day window). Note: PITR may require a billing plan.
+2. **Scheduled backups:** same Backups screen → create a daily backup
+   schedule with a retention you choose (e.g. 14–30 days). Test a restore
+   into a *separate* database/project once; an untested backup is a hope.
+3. **Auth users** are not covered by Firestore backups: periodically export
+   users (Firebase CLI `auth:export`) and store the file securely offline.
+4. **Cloudinary assets** (photos/documents) need their own backup/retention
+   setting in the Cloudinary console; set max file size on upload presets.
+5. **App Check:** Firebase Console → App Check → register the web app
+   (reCAPTCHA Enterprise), then enforce for Authentication and Firestore
+   after confirming legitimate traffic passes.
+6. **Password policy / MFA:** Identity Platform settings — minimum length
+   10+ and MFA for Admin accounts where the plan supports it. Disable
+   public sign-up (Authentication → Settings) and enable email-enumeration
+   protection. Confirm old demo accounts are deleted.
+7. **API key restrictions:** Google Cloud Console → APIs & Services →
+   Credentials → restrict the Firebase web API key to this app's domains
+   and the APIs it needs.
+8. **Monitoring:** Vercel → project → Logs/Alerts for function errors and
+   cron failures (`/api/notifications/cron`, `/api/social/cron`); the app
+   logs error digests only (no personal data) from its error page.

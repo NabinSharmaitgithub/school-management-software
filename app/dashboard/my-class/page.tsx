@@ -205,7 +205,7 @@ export default function MyClassPage() {
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">My Class</h1>
-          <p className="text-sm text-on-surface/60">
+          <p className="text-sm text-on-surface-v2">
             Manage your class — students, attendance and results.
           </p>
         </div>
@@ -231,13 +231,13 @@ export default function MyClassPage() {
         <div className="space-y-3" role="status" aria-label="Loading my class"><Skeleton className="h-64 w-full" /></div>
       ) : !scope.isAdmin && scope.classIds.length === 0 ? (
         <GlassCard className="p-8 text-center">
-          <p className="text-sm text-on-surface/60">
+          <p className="text-sm text-on-surface-v2">
             No classes assigned to you yet. Ask an admin to assign you as class teacher.
           </p>
         </GlassCard>
       ) : !classId ? (
         <GlassCard className="p-8 text-center">
-          <p className="text-sm text-on-surface/60">Select a class to continue.</p>
+          <p className="text-sm text-on-surface-v2">Select a class to continue.</p>
         </GlassCard>
       ) : (
         <>
@@ -272,7 +272,7 @@ export default function MyClassPage() {
           {tab === "students" && (
             <GlassCard className="p-4 sm:p-6">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                <p className="text-sm text-on-surface/60">{students.length} students</p>
+                <p className="text-sm text-on-surface-v2">{students.length} students</p>
                 <GlassButton onClick={() => setAdding(true)}>
                   <Icon name="add" className="h-5 w-5" />
                   Add Student
@@ -282,7 +282,7 @@ export default function MyClassPage() {
               {loading ? (
                 <div className="space-y-2" role="status" aria-label="Loading students"><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /></div>
               ) : students.length === 0 ? (
-                <p className="text-sm text-on-surface/60 py-8 text-center">
+                <p className="text-sm text-on-surface-v2 py-8 text-center">
                   No students in this class yet. Click “Add Student” to add the first one.
                 </p>
               ) : (
@@ -302,7 +302,7 @@ export default function MyClassPage() {
                       </span>
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-medium text-on-surface truncate">{s.name}</p>
-                        <p className="text-xs text-on-surface/50">
+                        <p className="text-xs text-muted">
                           Roll {s.roll_number || "—"}
                           {s.guardian ? ` · ${s.guardian}` : ""}
                         </p>
@@ -310,7 +310,7 @@ export default function MyClassPage() {
                       {scope.isAdmin && (
                       <button
                         onClick={() => setConfirmDelete(s.id)}
-                        className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose"
+                        className="glass-btn-ghost w-8 h-8 rounded-lg flex items-center justify-center text-on-surface-v2 hover:text-rose"
                         title={`Remove ${s.name}`}
                         aria-label={`Remove ${s.name}`}
                       >
@@ -349,14 +349,14 @@ export default function MyClassPage() {
               {loading ? (
                 <div className="space-y-2" role="status" aria-label="Loading results"><Skeleton className="h-40 w-full" /></div>
               ) : rows.length === 0 ? (
-                <p className="text-sm text-on-surface/60 py-8 text-center">
+                <p className="text-sm text-on-surface-v2 py-8 text-center">
                   No students in this class yet.
                 </p>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm min-w-[480px]">
                   <thead>
-                    <tr className="text-left text-xs uppercase tracking-wide text-on-surface/50">
+                    <tr className="text-left text-xs uppercase tracking-wide text-muted">
                       <th className="pb-3 pr-4">Student</th>
                       {subjectList.map((s) => (
                         <th key={s.id} className="pb-3 pr-4 hidden sm:table-cell text-center">
@@ -384,7 +384,7 @@ export default function MyClassPage() {
                           {row.overall === null ? "—" : `${Math.round(row.overall)}%`}
                         </td>
                         <td className="py-3 text-center">
-                          {row.overall === null ? <span className="text-on-surface/40">—</span> : <StatusPill tone="primary">{gradeFor(row.overall)}</StatusPill>}
+                          {row.overall === null ? <span className="text-muted">—</span> : <StatusPill tone="primary">{gradeFor(row.overall)}</StatusPill>}
                         </td>
                       </tr>
                     ))}

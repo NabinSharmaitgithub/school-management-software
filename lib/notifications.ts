@@ -282,9 +282,14 @@ export const templates = {
 export const SMS_MAX_CHARS = 480;
 
 /** SMS text: title + body, trimmed to a sane provider length. */
+export const SMS_OPT_OUT_LINE = "Stop SMS: contact school office.";
 export function smsText(msg: NotificationMessage, maxChars = SMS_MAX_CHARS): string {
-  const text = `${msg.title}: ${msg.body}`.replace(/\s+/g, " ").trim();
-  return text.length <= maxChars ? text : `${text.slice(0, maxChars - 1)}…`;
+  const base = `${msg.title}: ${msg.body}`.replace(/\s+/g, " ").trim();
+  const text = `${base} ${SMS_OPT_OUT_LINE}`;
+  if (text.length <= maxChars) return text;
+  // Keep the opt-out line intact when truncating a long broadcast.
+  const room = Math.max(0, maxChars - SMS_OPT_OUT_LINE.length - 2);
+  return `${base.slice(0, room)}… ${SMS_OPT_OUT_LINE}`;
 }
 
 /**

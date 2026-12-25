@@ -27,6 +27,7 @@ import { invalidateLegalCache } from "@/components/legal-page";
 import type { Class, SchoolSettings, Subject, UserRecord, UserRole } from "@/lib/data";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 import { AdminNotifications } from "@/components/dashboard/admin-notifications";
+import { DataRequestsAdmin } from "@/components/dashboard/privacy-requests";
 import {
   Alert, Button, Card, Field, Input, Modal, PageHeader, Select, Skeleton,
   StatusPill, Tabs, Textarea, Toast,
@@ -430,6 +431,7 @@ export default function AdminSettingsPage() {
       {tab === "Notifications" && <AdminNotifications />}
 
       {tab === "Legal" && (
+        <div className="space-y-4">
         <Card className="space-y-4 p-5">
           <div>
             <h2 className="text-base font-bold tracking-tight text-on-surface">Legal page details</h2>
@@ -492,6 +494,8 @@ export default function AdminSettingsPage() {
             </Link>
           </div>
         </Card>
+        <Card className="p-5"><DataRequestsAdmin /></Card>
+        </div>
       )}
 
       {tab === "Security" && (

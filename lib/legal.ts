@@ -75,5 +75,6 @@ export const LEGAL_LINKS = [
   { href: "/cookie-policy", label: "Cookie Policy" },
   { href: "/refund-policy", label: "Fees & Refunds" },
   { href: "/accessibility", label: "Accessibility" },
+  { href: "/data-deletion", label: "Data Deletion & Rights" },
   { href: "/contact", label: "Contact & Grievances" },
 ] as const;

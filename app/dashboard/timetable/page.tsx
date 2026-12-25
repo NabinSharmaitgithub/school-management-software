@@ -221,7 +221,7 @@ export default function TimetablePage() {
       <header className="glass-panel no-print p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Timetable</h1>
-          <p className="text-sm text-on-surface/60">Weekly schedule builder with conflict detection</p>
+          <p className="text-sm text-on-surface-v2">Weekly schedule builder with conflict detection</p>
         </div>
         <div className="flex gap-1 rounded-lg bg-on-surface/5 p-1">
           {(["class", "staff"] as Tab[]).map((t) => (
@@ -229,7 +229,7 @@ export default function TimetablePage() {
               key={t}
               onClick={() => setTab(t)}
               className={`px-3 py-1.5 rounded-md text-xs font-semibold transition ${
-                tab === t ? "bg-surface shadow-sm text-primary" : "text-on-surface/60 hover:text-on-surface"
+                tab === t ? "bg-surface shadow-sm text-primary" : "text-on-surface-v2 hover:text-on-surface"
               }`}
             >
               {t === "class" ? "Class Timetable" : "Staff Timetable"}
@@ -278,7 +278,7 @@ export default function TimetablePage() {
               </Select>
             </Field>
           )}
-          <div className="ml-auto flex items-center gap-3 text-xs text-on-surface/50">
+          <div className="ml-auto flex items-center gap-3 text-xs text-muted">
             <GlassButton variant="ghost" onClick={openCfgEditor}>
               <Icon name="schedule" className="h-5 w-5" />
               Edit Schedule
@@ -294,9 +294,9 @@ export default function TimetablePage() {
             <table className="w-full min-w-[640px] border-separate border-spacing-1">
               <thead>
                 <tr>
-                  <th className="text-left text-xs text-on-surface/50 font-medium w-16">Time</th>
+                  <th className="text-left text-xs text-muted font-medium w-16">Time</th>
                   {cfg.days.map((d) => (
-                    <th key={d} className="text-center text-xs text-on-surface/50 font-medium">{d}</th>
+                    <th key={d} className="text-center text-xs text-muted font-medium">{d}</th>
                   ))}
                 </tr>
               </thead>
@@ -314,9 +314,9 @@ export default function TimetablePage() {
                     </tr>
                   ) : (
                   <tr key={slot.start}>
-                    <td className="text-xs text-on-surface/60 font-medium whitespace-nowrap">
+                    <td className="text-xs text-on-surface-v2 font-medium whitespace-nowrap">
                       {slot.start}
-                      <span className="block text-[9px] text-on-surface/40">{slot.end}</span>
+                      <span className="block text-[9px] text-muted">{slot.end}</span>
                     </td>
                     {cfg.days.map((day) => {
                       const entry = grid[`${day}|${slot.start}`];
@@ -331,11 +331,11 @@ export default function TimetablePage() {
                             {entry ? (
                               <>
                                 <p className="text-xs font-semibold text-primary truncate">{subjName(entry.subject_id)}</p>
-                                <p className="text-[10px] text-on-surface/60 truncate">{entry.teacher}</p>
-                                {entry.room && <p className="text-[9px] text-on-surface/40 truncate">{entry.room}</p>}
+                                <p className="text-[10px] text-on-surface-v2 truncate">{entry.teacher}</p>
+                                {entry.room && <p className="text-[9px] text-muted truncate">{entry.room}</p>}
                               </>
                             ) : (
-                              <span className="text-[10px] text-on-surface/30 print:hidden">+ Add</span>
+                              <span className="text-[10px] text-muted print:hidden">+ Add</span>
                             )}
                           </button>
                         </td>
@@ -489,11 +489,11 @@ export default function TimetablePage() {
                       <option value="period">Period</option>
                       <option value="tiffin">Tiffin</option>
                     </Select>
-                    <label className="text-xs text-on-surface/60 flex items-center gap-1">
+                    <label className="text-xs text-on-surface-v2 flex items-center gap-1">
                       Start
                       <Input type="time" className="!py-1.5 !px-2 !w-28" value={slot.start} onChange={(e) => updSlot(i, { start: e.target.value })} />
                     </label>
-                    <label className="text-xs text-on-surface/60 flex items-center gap-1">
+                    <label className="text-xs text-on-surface-v2 flex items-center gap-1">
                       End
                       <Input type="time" className="!py-1.5 !px-2 !w-28" value={slot.end} onChange={(e) => updSlot(i, { end: e.target.value })} />
                     </label>

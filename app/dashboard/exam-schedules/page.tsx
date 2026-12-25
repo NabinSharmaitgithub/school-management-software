@@ -411,7 +411,7 @@ export default function ExamSchedulesPage() {
       <header className="glass-panel no-print p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Exam Schedules</h1>
-          <p className="text-sm text-on-surface/60">Manage and organize official examination routines</p>
+          <p className="text-sm text-on-surface-v2">Manage and organize official examination routines</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <GlassButton onClick={() => { setEditingExam(null); setNewExamName(""); setCreateOpen(true); }}>
@@ -487,7 +487,7 @@ export default function ExamSchedulesPage() {
         {loading ? (
           <div className="space-y-2" role="status" aria-label="Loading exam schedules"><Skeleton className="h-48 w-full" /></div>
         ) : sorted.length === 0 ? (
-          <p className="text-sm text-on-surface/60 py-8 text-center">
+          <p className="text-sm text-on-surface-v2 py-8 text-center">
             {exams.length === 0 ? "Create an exam to begin scheduling." : "No sessions for this selection yet."}
           </p>
         ) : (
@@ -495,7 +495,7 @@ export default function ExamSchedulesPage() {
             <div className="overflow-x-auto">
               <table className="w-full text-sm min-w-[520px]">
                 <thead>
-                  <tr className="text-left text-xs text-on-surface/50 border-b border-on-surface/10">
+                  <tr className="text-left text-xs text-muted border-b border-on-surface/10">
                     <th className="py-2 pr-2">Date</th>
                     <th className="py-2 pr-2">Time</th>
                     <th className="py-2 pr-2">Subject</th>
@@ -510,7 +510,7 @@ export default function ExamSchedulesPage() {
                     <tr key={s.id} className="border-b border-on-surface/5 align-top">
                       <td className="py-3 pr-2">
                         <p className="font-medium text-on-surface">{dayName(s.date)}</p>
-                        <p className="text-xs text-on-surface/50">{fmtDate(s.date)}</p>
+                        <p className="text-xs text-muted">{fmtDate(s.date)}</p>
                       </td>
                       <td className="py-3 pr-2 text-on-surface/80">{s.start} – {s.end}</td>
                       <td className="py-3 pr-2 font-medium">{subjName(s.subject_id)}</td>
@@ -526,14 +526,14 @@ export default function ExamSchedulesPage() {
                       <td className="py-3 text-right whitespace-nowrap print:hidden">
                         <button
                           onClick={() => openEdit(s)}
-                          className="text-on-surface/40 hover:text-primary transition mr-3"
+                          className="text-muted hover:text-primary transition mr-3"
                           aria-label={`Edit ${subjName(s.subject_id)} session`}
                         >
                           <Icon name="edit" className="h-5 w-5" />
                         </button>
                         <button
                           onClick={() => setConfirmDel(s.id)}
-                          className="text-on-surface/40 hover:text-error transition"
+                          className="text-muted hover:text-error transition"
                           aria-label={`Delete ${subjName(s.subject_id)} session`}
                         >
                           <Icon name="delete" className="h-5 w-5" />
@@ -693,7 +693,7 @@ export default function ExamSchedulesPage() {
                     onClick={() => setBulkRows((rs) => rs.filter((_, j) => j !== i))}
                     disabled={bulkRows.length === 1}
                     title={bulkRows.length === 1 ? "At least one row is required" : undefined}
-                    className="text-on-surface/40 hover:text-error transition disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="text-muted hover:text-error transition disabled:opacity-40 disabled:cursor-not-allowed"
                     aria-label="Remove row"
                   >
                     <Icon name="remove" className="h-5 w-5" />

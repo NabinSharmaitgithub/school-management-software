@@ -243,7 +243,7 @@ export default function MarksPage() {
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Marks & Gradebook</h1>
-          <p className="text-sm text-on-surface/60">{marks.length} entries recorded</p>
+          <p className="text-sm text-on-surface-v2">{marks.length} entries recorded</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <ExportCsvButton filename="results-marks.csv" {...marksCsv(marks.map((m) => ({ ...m, student_name: students[m.student_id] ?? m.student_id, subject_name: subjects[m.subject_id] ?? m.subject_id, class_name: classes.find((c) => c.id === (m.class_id ?? studentClass[m.student_id])) ? `${classes.find((c) => c.id === (m.class_id ?? studentClass[m.student_id]))!.name} ${classes.find((c) => c.id === (m.class_id ?? studentClass[m.student_id]))!.section}` : "" })) as unknown as Record<string, unknown>[])} />
@@ -293,14 +293,14 @@ export default function MarksPage() {
         {loading || !scope.ready ? (
           <div className="space-y-3" role="status" aria-label="Loading marks"><Skeleton className="h-10 w-full" /><Skeleton className="h-48 w-full" /></div>
         ) : marks.length === 0 ? (
-          <p className="text-sm text-on-surface/60 py-8 text-center">
+          <p className="text-sm text-on-surface-v2 py-8 text-center">
             No marks yet. Click “Add Marks” to record the first entry.
           </p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm min-w-[700px]">
             <thead>
-              <tr className="text-left text-xs uppercase tracking-wide text-on-surface/50">
+              <tr className="text-left text-xs uppercase tracking-wide text-muted">
                 <th className="pb-3 pr-4">Student</th>
                 <th className="pb-3 pr-4 hidden sm:table-cell">Subject</th>
                 <th className="pb-3 pr-4 hidden md:table-cell">Term</th>
@@ -356,13 +356,13 @@ export default function MarksPage() {
                           });
                           setAddOpen(true);
                         }}
-                        className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-primary"
+                        className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface-v2 hover:text-primary"
                         aria-label={`Edit marks for ${students[m.student_id] ?? "student"}`}>
                         <Icon name="edit" className="h-5 w-5" />
                       </button>
                       <button
                         onClick={() => setConfirm(m.id)}
-                        className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose"
+                        className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface-v2 hover:text-rose"
                        aria-label={`Delete marks for ${students[m.student_id] ?? "student"}`}>
                         <Icon name="delete" className="h-5 w-5" />
                       </button>

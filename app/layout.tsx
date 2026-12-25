@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import "./globals.css";
 import { LEGAL_LINKS } from "@/lib/legal";
+import { StorageNotice } from "@/components/storage-notice";
 
 export const metadata: Metadata = {
   title: "Academix Portal",
@@ -58,9 +59,10 @@ export default function RootLayout({
             </nav>
           </div>
         </footer>
-        {/* No cookie banner: only essential sign-in storage and device
-            preferences are used (see /cookie-policy). Adding non-essential
-            cookies/analytics requires consent UI first. */}
+        {/* Transparency notice only: essential sign-in storage + device
+            preferences, no tracking (see /cookie-policy). Adding
+            non-essential cookies/analytics requires real consent UI first. */}
+        <StorageNotice />
       </body>
     </html>
   );

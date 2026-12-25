@@ -315,7 +315,7 @@ csvRow([r.st.roll_number, r.st.name, ...r.cells, r.pct === null ? "" : r.total, 
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3 print:hidden">
         <div>
           <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Report Card Studio</h1>
-          <p className="text-sm text-on-surface/60">School profile, and generate class reports</p>
+          <p className="text-sm text-on-surface-v2">School profile, and generate class reports</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <GlassButton onClick={onPrint} disabled={downloading || !student || !term} title={!student ? "Pick a student first" : !term ? "Pick an exam term first" : downloading ? "Generating…" : undefined}>
@@ -395,7 +395,7 @@ csvRow([r.st.roll_number, r.st.name, ...r.cells, r.pct === null ? "" : r.total, 
           </div>
 
           <div className="pt-2 border-t border-on-surface/10">
-            <p className="text-xs text-on-surface/50 mb-2">
+            <p className="text-xs text-muted mb-2">
               Previewing: <span className="font-medium text-on-surface">{student?.name ?? "—"}</span> ({classStudents.length} students in class)
             </p>
           </div>
@@ -406,7 +406,7 @@ csvRow([r.st.roll_number, r.st.name, ...r.cells, r.pct === null ? "" : r.total, 
           {loading || !scope.ready ? (
             <div className="space-y-3" role="status" aria-label="Loading report card"><Skeleton className="h-72 w-full" /></div>
           ) : !student ? (
-            <GlassCard className="p-8 text-center text-sm text-on-surface/60">No students in this selection.</GlassCard>
+            <GlassCard className="p-8 text-center text-sm text-on-surface-v2">No students in this selection.</GlassCard>
           ) : (
             <div ref={reportRef} key={`print-${student.id}`} className="print-doc bg-white text-slate-900 rounded-xl border border-slate-200 shadow-lg p-8 max-w-[850px] mx-auto print:shadow-none print:border-0 print:p-0">
               {/* Header */}

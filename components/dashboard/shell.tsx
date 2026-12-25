@@ -25,13 +25,13 @@ import {
   type NavItem,
   type NavRole,
 } from "@/components/dashboard/nav";
-import { getLegalSettings, getSchoolSettings, getUserByEmail } from "@/lib/data";
+import { acceptTerms, getLegalSettings, getSchoolSettings, getUserByEmail } from "@/lib/data";
 import { NotificationBell } from "@/components/dashboard/notification-bell";
 import { ScrollReveal } from "@/components/dashboard/scroll-reveal";
 import { disablePushOnThisDevice } from "@/lib/notification-client";
-import { Avatar, Button, Skeleton, ThemeToggle } from "@/components/ui";
+import { Avatar, Button, Modal, Skeleton, ThemeToggle } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import { LEGAL_LINKS, legalPlaceholderFields, mergeLegalSettings } from "@/lib/legal";
+import { LEGAL, LEGAL_LINKS, legalPlaceholderFields, mergeLegalSettings } from "@/lib/legal";
 
 const COLLAPSE_KEY = "academix-sidebar-collapsed";
 const GROUPS_KEY = "academix-sidebar-groups";
@@ -51,6 +51,9 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [legalPlaceholders, setLegalPlaceholders] = useState(0);
+  const [termsAccepted, setTermsAccepted] = useState(true);
+  const [termsSaving, setTermsSaving] = useState(false);
+  const [termsError, setTermsError] = useState("");
 
   useEffect(() => {
     setCollapsed(localStorage.getItem(COLLAPSE_KEY) === "true");
@@ -76,6 +79,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       getUserByEmail(user.email)
         .then((u) => {
           setRole(isKnownRole(u?.role) ? u.role : null);
+          setTermsAccepted(!isKnownRole(u?.role) || u?.terms_version === LEGAL.version);
           setStudentIds(
             [...(u?.student_ids ?? []), ...(u?.student_id ? [u.student_id] : [])].filter(
               (v, i, a) => a.indexOf(v) === i
@@ -100,6 +104,13 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setMobileOpen(false);
   }, [pathname]);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMobileOpen(false); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [mobileOpen]);
 
   useEffect(() => {
     if (ready && isKnownRole(role) && isRestrictedFor(role, pathname)) {
@@ -240,6 +251,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                       href={item.href}
                       aria-current={active ? "page" : undefined}
                       title={collapsed && !mobile ? item.label : undefined}
+                      aria-label={collapsed && !mobile ? item.label : undefined}
                       className={cn(
                         "flex min-h-10 items-center gap-3 rounded-[10px] px-3 py-[9px] text-[14.5px] transition-colors",
                         collapsed && !mobile && "justify-center px-0",
@@ -323,7 +335,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
             onClick={() => setMobileOpen(false)}
             aria-hidden="true"
           />
-          <aside className="absolute inset-y-0 left-0 w-[84vw] max-w-xs overflow-hidden bg-surface shadow-lg">
+          <aside role="dialog" aria-modal="true" aria-label="Navigation menu" className="absolute inset-y-0 left-0 w-[84vw] max-w-xs overflow-hidden bg-surface shadow-lg">
             {sidebar(true)}
           </aside>
         </div>
@@ -415,13 +427,44 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           </nav>
         </footer>
       </div>
+      <Modal open={!termsAccepted} onClose={() => {}} title="Terms of Service">
+        <div className="space-y-4 text-sm text-on-surface-v2">
+          <p>
+            Please read and accept the current{" "}
+            <Link href="/terms-of-service" className="font-semibold text-primary underline">
+              Terms of Service
+            </Link>{" "}
+            (version {LEGAL.version}) and{" "}
+            <Link href="/privacy-policy" className="font-semibold text-primary underline">
+              Privacy Policy
+            </Link>{" "}
+            to continue using the Portal. Your acceptance and its time are recorded
+            on your account.
+          </p>
+          {termsError && <p role="alert" className="text-danger">{termsError}</p>}
+          <div className="flex flex-wrap gap-3">
+            <Button
+              loading={termsSaving}
+              onClick={async () => {
+                setTermsSaving(true); setTermsError("");
+                try { await acceptTerms(LEGAL.version); setTermsAccepted(true); }
+                catch (e) { setTermsError((e as Error).message || "Could not record acceptance."); }
+                finally { setTermsSaving(false); }
+              }}
+            >
+              I accept
+            </Button>
+            <Button variant="ghost" onClick={logout}>Sign out instead</Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }
 
 function QuickSearch({ items }: { items: NavItem[] }) {
   const router = useRouter();
-  const [q, setQ] = useState(() => { try { return sessionStorage.getItem("academix-quick-search") ?? ""; } catch { return ""; } });
+  const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -452,7 +495,6 @@ function QuickSearch({ items }: { items: NavItem[] }) {
   function go(href: string) {
     router.push(href);
     setQ("");
-    try { sessionStorage.removeItem("academix-quick-search"); } catch { /* ignore */ }
     setOpen(false);
     inputRef.current?.blur();
   }
@@ -472,7 +514,6 @@ function QuickSearch({ items }: { items: NavItem[] }) {
         aria-label="Search dashboard pages"
         onChange={(e) => {
           setQ(e.target.value);
-          try { sessionStorage.setItem("academix-quick-search", e.target.value); } catch { /* ignore */ }
           setHighlight(0);
           setOpen(true);
         }}

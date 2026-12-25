@@ -31,7 +31,7 @@ export default function AttendancePage() {
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Daily Attendance</h1>
-          <p className="text-sm text-on-surface/60">
+          <p className="text-sm text-on-surface-v2">
             Mark present, late or absent for each student.
           </p>
         </div>
@@ -47,7 +47,7 @@ export default function AttendancePage() {
         <div className="space-y-3" role="status" aria-label="Loading attendance"><Skeleton className="h-40 w-full" /></div>
       ) : !scope.isAdmin && scope.classIds.length === 0 ? (
         <GlassCard className="p-8 text-center">
-          <p className="text-sm text-on-surface/60">
+          <p className="text-sm text-on-surface-v2">
             No classes assigned to you yet. Ask an admin to assign you as class teacher.
           </p>
         </GlassCard>

@@ -442,6 +442,13 @@ export async function enablePushNotifications(): Promise<string> {
 export async function disablePushOnThisDevice(): Promise<void> {
   const token = localStorage.getItem("academix-push-token");
   localStorage.removeItem("academix-push-token");
+  // Also revoke the browser push subscription itself, not just our record.
+  try {
+    if (firebaseApp) {
+      const { getMessaging, deleteToken } = await import("firebase/messaging");
+      await deleteToken(getMessaging(firebaseApp)).catch(() => {});
+    }
+  } catch { /* best-effort */ }
   if (!token || !db) return;
   await deleteDoc(doc(db, "device_tokens", await tokenDocId(token))).catch(() => {});
 }

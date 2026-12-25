@@ -8,7 +8,7 @@ const ROWS: [string, string, string, string][] = [
     "Firebase Authentication sign-in state",
     "Browser storage (IndexedDB/local storage managed by Firebase)",
     "Keeps you signed in securely and refreshes your session. Essential — the Portal cannot work without it.",
-    "Until you sign out or the session expires",
+    "Until you sign out or the session expires; with Remember me off, only for the browser session",
   ],
   [
     "academix-theme",
@@ -20,6 +20,24 @@ const ROWS: [string, string, string, string][] = [
     "academix-sidebar-collapsed",
     "localStorage",
     "Remembers whether the dashboard sidebar is collapsed.",
+    "Until you clear site data",
+  ],
+  [
+    "academix-sidebar-groups",
+    "localStorage",
+    "Remembers which dashboard sidebar groups you expanded or collapsed.",
+    "Until you clear site data",
+  ],
+  [
+    "iemis-session-bs",
+    "localStorage",
+    "Remembers the academic session (Bikram Sambat year) selected in IEMIS screens.",
+    "Until you clear site data",
+  ],
+  [
+    "academix-storage-notice-dismissed",
+    "localStorage",
+    "Remembers that you dismissed the storage notice so it is not shown again.",
     "Until you clear site data",
   ],
   [
@@ -53,7 +71,7 @@ export default function CookiePolicyContent() {
     <LegalPage
       title="Cookie Policy"
       current="/cookie-policy"
-      intro="This page explains the cookies and similar browser storage the Academix portal actually uses. We checked the code for this version: the Portal sets no advertising, analytics or cross-site tracking cookies, so there is no consent banner to accept — the storage below is either essential for sign-in or a preference you control."
+      intro="This page explains the cookies and similar browser storage the Academix portal actually uses. We checked the code for this version: the Portal sets no advertising, analytics or cross-site tracking cookies, so there is no tracking consent to accept — the storage below is either essential for sign-in or a preference you control. A short dismissible notice points here for transparency."
     >
       <Section title="1. What we store on your device">
         <div className="overflow-x-auto rounded-md border border-border">

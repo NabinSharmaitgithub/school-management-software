@@ -206,7 +206,7 @@ export default function PayrollSection() {
 
       <GlassCard className="p-4 sm:p-6">
         <h3 className="text-sm font-semibold mb-1">Staff salary fields</h3>
-        <p className="text-xs text-on-surface/60 mb-3">
+        <p className="text-xs text-on-surface-v2 mb-3">
           Basic, allowances and deductions used when generating payroll.
           Unset allowances/deductions are रु0 — never invented.
         </p>
@@ -215,12 +215,12 @@ export default function PayrollSection() {
             <div key={st.id} className="flex flex-wrap items-center gap-3">
               <span className="text-sm text-on-surface min-w-40">
                 {st.name}
-                <span className="block text-xs text-on-surface/50">
+                <span className="block text-xs text-muted">
                   {st.department} · {st.basic_salary ? `Basic ${CURR(st.basic_salary)}` : "No salary set"} · Allowances {st.allowances != null ? CURR(st.allowances) : "unset (रु0)"} · Deductions {st.deductions != null ? CURR(st.deductions) : "unset (रु0)"}
                 </span>
               </span>
               {(["basic", "allowances", "deductions"] as const).map((field) => (
-                <label key={field} className="text-xs text-on-surface/60">
+                <label key={field} className="text-xs text-on-surface-v2">
                   {field === "basic" ? "Basic" : field === "allowances" ? "Allowances" : "Deductions"}
                   <Input
                     type="number"
@@ -245,26 +245,26 @@ export default function PayrollSection() {
             </div>
           ))}
           {activeStaff.length === 0 && (
-            <p className="text-sm text-on-surface/60">No active staff.</p>
+            <p className="text-sm text-on-surface-v2">No active staff.</p>
           )}
         </div>
       </GlassCard>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <GlassCard className="p-4">
-          <p className="text-[11px] uppercase text-on-surface/50 font-semibold">Payroll Month</p>
+          <p className="text-[11px] uppercase text-muted font-semibold">Payroll Month</p>
           <p className="text-lg font-bold text-on-surface">{monthLabel(month)}</p>
         </GlassCard>
         <GlassCard className="p-4">
-          <p className="text-[11px] uppercase text-on-surface/50 font-semibold">Roster Size</p>
-          <p className="text-lg font-bold text-on-surface">{rows.length} <span className="text-sm font-normal text-on-surface/50">({paidCount} paid)</span></p>
+          <p className="text-[11px] uppercase text-muted font-semibold">Roster Size</p>
+          <p className="text-lg font-bold text-on-surface">{rows.length} <span className="text-sm font-normal text-muted">({paidCount} paid)</span></p>
         </GlassCard>
         <GlassCard className="p-4">
-          <p className="text-[11px] uppercase text-on-surface/50 font-semibold">Gross (Basic + Allowances)</p>
+          <p className="text-[11px] uppercase text-muted font-semibold">Gross (Basic + Allowances)</p>
           <p className="text-lg font-bold text-on-surface">{CURR(totalBasic + rows.reduce((s, r) => s + r.allowances, 0))}</p>
         </GlassCard>
         <GlassCard className="p-4">
-          <p className="text-[11px] uppercase text-on-surface/50 font-semibold">Net Payable</p>
+          <p className="text-[11px] uppercase text-muted font-semibold">Net Payable</p>
           <p className="text-lg font-bold text-on-surface text-emerald-600">{CURR(totalNet)}</p>
         </GlassCard>
       </div>
@@ -294,7 +294,7 @@ export default function PayrollSection() {
             <Icon name="bolt" className="h-5 w-5" />
             {running ? "Generating…" : `Generate ${uncovered.length} payslip${uncovered.length === 1 ? "" : "s"}`}
           </GlassButton>
-          <div className="ml-auto text-xs text-on-surface/50">
+          <div className="ml-auto text-xs text-muted">
             {uncovered.length > 0 ? (
               <span className="inline-flex items-center gap-1 text-amber">
                 <Icon name="info" className="h-4 w-4" />
@@ -312,14 +312,14 @@ export default function PayrollSection() {
         {loading ? (
           <div className="space-y-3" role="status" aria-label="Loading payslips"><Skeleton className="h-10 w-full" /><Skeleton className="h-40 w-full" /></div>
         ) : rows.length === 0 ? (
-          <div className="py-10 text-center text-sm text-on-surface/60">
+          <div className="py-10 text-center text-sm text-on-surface-v2">
             <p>No payslips for {monthLabel(month)}{dept !== "All" ? ` in ${dept}` : ""}. Use Generate above{uncovered.length ? ` (${uncovered.length} staff uncovered)` : ""}.</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm min-w-[720px]">
               <thead>
-                <tr className="text-left text-xs text-on-surface/50 border-b border-on-surface/10">
+                <tr className="text-left text-xs text-muted border-b border-on-surface/10">
                   <th className="py-2 pr-2">Staff</th>
                   <th className="py-2 pr-2">Department</th>
                   <th className="py-2 pr-2 text-right">Basic</th>
@@ -335,7 +335,7 @@ export default function PayrollSection() {
                   <tr key={r.id} className="border-b border-on-surface/5">
                     <td className="py-3 pr-2">
                       <p className="font-medium text-on-surface">{r.staff_name}</p>
-                      <p className="text-xs text-on-surface/50">
+                      <p className="text-xs text-muted">
                         {r.staff_id}
                         {r.salary_fallback && <span className="text-amber-600"> · fallback salary</span>}
                       </p>
@@ -378,21 +378,21 @@ export default function PayrollSection() {
               <div className="flex items-center justify-between border-b border-on-surface/10 pb-3 mb-3">
                 <div>
                   <p className="font-bold text-primary">{settings?.school_name || "School"}</p>
-                  <p className="text-xs text-on-surface/50">Salary Statement · {monthLabel(preview.month)}</p>
+                  <p className="text-xs text-muted">Salary Statement · {monthLabel(preview.month)}</p>
                 </div>
                 <StatusPill tone={preview.status === "paid" ? "success" : "neutral"}>{preview.status}</StatusPill>
               </div>
 
               <div className="grid grid-cols-2 gap-y-1 text-sm mb-4">
-                <p className="text-xs text-on-surface/50">Employee</p>
+                <p className="text-xs text-muted">Employee</p>
                 <p className="font-medium text-right">{preview.staff_name}</p>
-                <p className="text-xs text-on-surface/50">Staff ID</p>
+                <p className="text-xs text-muted">Staff ID</p>
                 <p className="text-right text-on-surface/80">{preview.staff_id}</p>
-                <p className="text-xs text-on-surface/50">Department</p>
+                <p className="text-xs text-muted">Department</p>
                 <p className="text-right text-on-surface/80">{preview.department}</p>
                 {preview.payment_date && (
                   <>
-                    <p className="text-xs text-on-surface/50">Paid On</p>
+                    <p className="text-xs text-muted">Paid On</p>
                     <p className="text-right text-on-surface/80">{preview.payment_date}</p>
                   </>
                 )}

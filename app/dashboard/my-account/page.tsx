@@ -11,6 +11,7 @@ import type { UserRecord, Student } from "@/lib/data";
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 import { Alert, Field, GlassButton, GlassCard, Input, Skeleton } from "@/components/ui";
 import { NotificationPreferencesPanel } from "@/components/dashboard/notification-preferences";
+import { PrivacyRequestPanel } from "@/components/dashboard/privacy-requests";
 import { disablePushOnThisDevice } from "@/lib/notification-client";
 
 export default function MyAccountPage() {
@@ -64,8 +65,8 @@ export default function MyAccountPage() {
       setError("New password and confirmation do not match.");
       return;
     }
-    if (next.length < 6) {
-      setError("Password must be at least 6 characters long.");
+    if (next.length < 10) {
+      setError("Password must be at least 10 characters long.");
       return;
     }
     const cu = auth!.currentUser;
@@ -80,7 +81,7 @@ export default function MyAccountPage() {
     } catch (err) {
       const code = (err as { code?: string }).code ?? "";
       if (code.includes("wrong-password")) setError("Current password is incorrect.");
-      else if (code.includes("weak-password")) setError("Password must be at least 6 characters long.");
+      else if (code.includes("weak-password")) setError("Password must be at least 10 characters long.");
       else setError("Could not update the password. Please try again.");
     } finally {
       setSaving(false);
@@ -117,7 +118,7 @@ export default function MyAccountPage() {
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">My Account</h1>
-          <p className="text-sm text-on-surface/60">Your profile and sign-in settings</p>
+          <p className="text-sm text-on-surface-v2">Your profile and sign-in settings</p>
         </div>
         {scope.isAdmin && (
           <Link href="/dashboard/settings" className="glass-btn-ghost inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium">
@@ -148,7 +149,7 @@ export default function MyAccountPage() {
                 ))}
               </ul>
             ) : (
-              <p className="text-sm text-on-surface/50">{user ? "None" : "—"}</p>
+              <p className="text-sm text-muted">{user ? "None" : "—"}</p>
             )}
           </Field>
           <div>
@@ -177,7 +178,7 @@ export default function MyAccountPage() {
                 value={next}
                 onChange={(e) => setNext(e.target.value)}
                 autoComplete="new-password"
-                minLength={6}
+                minLength={10}
                 required
               />
             </Field>
@@ -187,7 +188,7 @@ export default function MyAccountPage() {
                 value={confirm}
                 onChange={(e) => setConfirm(e.target.value)}
                 autoComplete="new-password"
-                minLength={6}
+                minLength={10}
                 required
               />
             </Field>
@@ -208,10 +209,15 @@ export default function MyAccountPage() {
 
       <GlassCard className="p-4">
         <h2 className="font-semibold text-sm mb-1">Notifications</h2>
-        <p className="text-sm text-on-surface/60 mb-4">
+        <p className="text-sm text-on-surface-v2 mb-4">
           Choose how the school reaches you: push on this device, SMS, or in-app only.
         </p>
         <NotificationPreferencesPanel />
+      </GlassCard>
+
+      <GlassCard className="p-4">
+        <h2 className="font-semibold text-sm mb-4">Privacy &amp; your data</h2>
+        <PrivacyRequestPanel />
       </GlassCard>
     </div>
   );

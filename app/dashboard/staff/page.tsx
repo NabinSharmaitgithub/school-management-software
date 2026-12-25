@@ -140,7 +140,7 @@ export default function StaffPage() {
       <header className="glass-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[26px] font-bold leading-tight tracking-tight text-on-surface">Staff</h1>
-          <p className="text-sm text-on-surface/60">
+          <p className="text-sm text-on-surface-v2">
             {loading ? "Loading…" : tab === "directory" ? `${filtered.length} staff members` : tab === "leaves" ? `${pending} pending leave requests` : "Mark staff attendance"}
           </p>
         </div>
@@ -171,7 +171,7 @@ export default function StaffPage() {
             key={t}
             onClick={() => setTab(t)}
             className={`glass-btn-ghost px-4 py-2 rounded-lg text-sm transition-colors ${
-              tab === t ? "bg-primary/20 text-primary" : "text-on-surface/60"
+              tab === t ? "bg-primary/20 text-primary" : "text-on-surface-v2"
             }`}
           >
             {t === "directory" ? "Directory" : t === "leaves" ? "Leave Requests" : "Staff Attendance"}
@@ -191,7 +191,7 @@ export default function StaffPage() {
       ) : tab === "directory" ? (
         <GlassCard className="p-4">
           <div className="relative mb-4">
-            <Icon name="search" className="h-5 w-5 absolute left-3 top-1/2 -translate-y-1/2 text-on-surface/40" />
+            <Icon name="search" className="h-5 w-5 absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
             <input
               className="glass-input pl-10 pr-4 py-2.5 rounded-lg text-sm w-full sm:w-80"
               placeholder="Search by name or role…"
@@ -203,7 +203,7 @@ export default function StaffPage() {
           {loading ? (
             <div className="space-y-2" role="status" aria-label="Loading staff"><Skeleton className="h-48 w-full" /></div>
           ) : filtered.length === 0 ? (
-            <p className="text-sm text-on-surface/60 py-8 text-center">
+            <p className="text-sm text-on-surface-v2 py-8 text-center">
               {staff.length === 0
                 ? "No staff members yet. Click “Add Staff” to create one."
                 : "No staff match your search."}
@@ -212,7 +212,7 @@ export default function StaffPage() {
             <div className="overflow-x-auto">
               <table className="w-full text-sm min-w-[700px]">
                 <thead>
-                  <tr className="text-left text-xs uppercase tracking-wide text-on-surface/50">
+                  <tr className="text-left text-xs uppercase tracking-wide text-muted">
                     <th className="pb-3 pr-4">Name</th>
                     <th className="pb-3 pr-4 hidden sm:table-cell">Role</th>
                     <th className="pb-3 pr-4 hidden md:table-cell">Department</th>
@@ -263,14 +263,14 @@ export default function StaffPage() {
                           <Link
                             href={`/dashboard/staff/${s.id}`}
                             aria-label={`View details for ${s.name}`}
-                            className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-primary"
+                            className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface-v2 hover:text-primary"
                           >
                             <Icon name="visibility" className="h-5 w-5" />
                           </Link>
                           {isAdmin && (
                             <button
                               onClick={() => setActive(s.id)}
-                              className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface/60 hover:text-rose"
+                              className="glass-btn-ghost w-11 h-11 rounded-lg flex items-center justify-center text-on-surface-v2 hover:text-rose"
                              aria-label={`Delete ${s.name}`}>
                               <Icon name="delete" className="h-5 w-5" />
                             </button>
@@ -289,14 +289,14 @@ export default function StaffPage() {
           {loading ? (
             <div className="space-y-2" role="status" aria-label="Loading leave requests"><Skeleton className="h-48 w-full" /></div>
           ) : leaves.length === 0 ? (
-            <p className="text-sm text-on-surface/60 py-8 text-center">
+            <p className="text-sm text-on-surface-v2 py-8 text-center">
               No leave requests yet.
             </p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm min-w-[600px]">
                 <thead>
-                  <tr className="text-left text-xs uppercase tracking-wide text-on-surface/50">
+                  <tr className="text-left text-xs uppercase tracking-wide text-muted">
                     <th className="pb-3 pr-4">Staff</th>
                     <th className="pb-3 pr-4 hidden sm:table-cell">Dates</th>
                     <th className="pb-3 pr-4 hidden md:table-cell">Reason</th>
@@ -344,7 +344,7 @@ export default function StaffPage() {
                             </button>
                           </div>
                         ) : (
-                          <span className="text-xs text-on-surface/40">—</span>
+                          <span className="text-xs text-muted">—</span>
                         )}
                       </td>
                     </tr>
@@ -474,7 +474,7 @@ function StaffAttendanceWriter({ staff }: { staff: Staff[] }) {
         >
           {saving ? "Saving…" : "Save attendance"}
         </GlassButton>
-        <span className="text-xs text-on-surface/60">
+        <span className="text-xs text-on-surface-v2">
           {staff.length - unmarked} of {staff.length} marked{unmarked > 0 ? ` · ${unmarked} unmarked` : ""}
         </span>
       </div>
@@ -483,12 +483,12 @@ function StaffAttendanceWriter({ staff }: { staff: Staff[] }) {
       {loadingDay ? (
         <div className="space-y-2" role="status" aria-label="Loading staff attendance"><Skeleton className="h-48 w-full" /></div>
       ) : staff.length === 0 ? (
-        <p className="text-sm text-on-surface/60 py-8 text-center">No active staff members.</p>
+        <p className="text-sm text-on-surface-v2 py-8 text-center">No active staff members.</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm min-w-[560px]">
             <thead>
-              <tr className="text-left text-xs uppercase tracking-wide text-on-surface/50">
+              <tr className="text-left text-xs uppercase tracking-wide text-muted">
                 <th className="pb-3 pr-4">Staff</th>
                 <th className="pb-3 pr-4">Role</th>
                 <th className="pb-3">Status</th>
@@ -507,7 +507,7 @@ function StaffAttendanceWriter({ staff }: { staff: Staff[] }) {
                           type="button"
                           aria-pressed={marks[x.id] === st}
                           onClick={() => setMarks((m) => ({ ...m, [x.id]: st }))}
-                          className={`min-h-[44px] px-3 rounded-lg text-xs capitalize ${marks[x.id] === st ? "bg-primary/20 text-primary font-semibold" : "glass-btn-ghost text-on-surface/60"}`}
+                          className={`min-h-[44px] px-3 rounded-lg text-xs capitalize ${marks[x.id] === st ? "bg-primary/20 text-primary font-semibold" : "glass-btn-ghost text-on-surface-v2"}`}
                         >
                           {st}
                         </button>

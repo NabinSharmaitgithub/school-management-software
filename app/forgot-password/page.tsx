@@ -34,7 +34,7 @@ export default function ForgotPasswordPage() {
   }
 
   return (
-    <main className="relative min-h-screen flex items-center justify-center p-4">
+    <main id="main-content" tabIndex={-1} className="relative min-h-screen flex items-center justify-center p-4">
       <div className="ambient-bg">
         <div className="ambient-blob blob-1" />
         <div className="ambient-blob blob-2" />
@@ -59,7 +59,7 @@ export default function ForgotPasswordPage() {
                   Email
                 </label>
                 <div className="relative">
-                  <Icon name="mail" className="h-6 w-6 absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-on-surface/40" />
+                  <Icon name="mail" className="h-6 w-6 absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-muted" />
                   <input
                     id="email"
                     type="email"
@@ -89,7 +89,7 @@ export default function ForgotPasswordPage() {
             </button>
           )}
 
-          <p className="text-center mt-6 text-xs text-on-surface/50">
+          <p className="text-center mt-6 text-xs text-muted">
             <a href="/" className="text-primary hover:text-tertiary transition-colors">← Back to login</a>
           </p>
         </div>
