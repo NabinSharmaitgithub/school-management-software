@@ -247,12 +247,19 @@ service cloud.firestore {
       return saneDoc(data)
         && data.keys().hasOnly(['email', 'role', 'student_id', 'student_ids',
                                 'staff_id', 'name', 'uid', 'createdAt',
+                                'status',
                                 'terms_version', 'terms_accepted_at'])
         && isStr(data.get('email', ''), 254)
         && data.get('role', '') in ['Admin', 'Teacher', 'Student', 'Parent']
         && optStr(data, 'student_id', 128)
         && optStr(data, 'staff_id', 128)
         && optStr(data, 'name', 200)
+        // Legacy provisioning field (e.g. "active") still present on the
+        // bootstrap admin record. It must stay allowlisted or validUser()
+        // rejects EVERY update to that record, including Terms acceptance.
+        // Only admins can change it: the self-service branch below may
+        // touch terms_* fields only.
+        && optStr(data, 'status', 32)
         && optStr(data, 'terms_version', 32)
         && optStr(data, 'terms_accepted_at', 64)
         && (!('student_ids' in data)
@@ -403,14 +410,22 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if isAdmin() && validUser(request.resource.data);
       // Admins manage records; a user may only stamp their own Terms
-      // acceptance (no role/linkage change possible through this branch).
+      // acceptance (no role/linkage/status change possible through this
+      // branch). Acceptance is immutable per version: re-stamping the
+      // same version (e.g. rewriting the timestamp) is denied; only a
+      // new Terms version may replace the record.
       allow update: if validUser(request.resource.data) && (
         isAdmin()
         || ((userId == uid()
              || (emailVerified()
                  && (userId == tokenEmail() || userId == tokenEmail().lower())))
             && request.resource.data.diff(resource.data).affectedKeys()
-                 .hasOnly(['terms_version', 'terms_accepted_at'])));
+                 .hasOnly(['terms_version', 'terms_accepted_at'])
+            && isStr(request.resource.data.get('terms_version', ''), 32)
+            && isStr(request.resource.data.get('terms_accepted_at', ''), 64)
+            && (!('terms_version' in resource.data)
+                || request.resource.data.terms_version
+                     != resource.data.terms_version)));
       allow delete: if isAdmin();
     }
 

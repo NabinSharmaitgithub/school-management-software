@@ -745,6 +745,43 @@ def main():
                  "terms_version": "2.1",
                  "terms_accepted_at": "2026-12-25"}, parent)
     check("user self-promote via terms update denied", False, s, b)
+    # Acceptance is immutable per version: rewriting the timestamp for the
+    # same version is denied, accepting a new version is allowed.
+    s, b = patch(f"users/{parent_uid}", {"email": "parent@test.school",
+                 "role": "Parent", "student_ids": ["s1"],
+                 "terms_version": "2.1",
+                 "terms_accepted_at": "2026-12-26"}, parent)
+    check("user re-stamp same terms version denied", False, s, b)
+    s, b = patch(f"users/{parent_uid}", {"email": "parent@test.school",
+                 "role": "Parent", "student_ids": ["s1"],
+                 "terms_version": "2.2",
+                 "terms_accepted_at": "2026-12-26"}, parent)
+    check("user accept new terms version allowed", True, s, b)
+    # Nobody may stamp acceptance on someone else's record.
+    s, b = patch(f"users/{parent_uid}", {"email": "parent@test.school",
+                 "role": "Parent", "student_ids": ["s1"],
+                 "terms_version": "9.9",
+                 "terms_accepted_at": "2026-12-26"}, teacher)
+    check("teacher stamp parent terms acceptance denied", False, s, b)
+    # Regression (live 2026-12-25): the bootstrap admin record carries a
+    # legacy "status" field; validUser() must not reject its updates.
+    legacy_admin_uid, legacy_admin = sign_up("legacyadmin@test.school",
+                                             verified=True)
+    seed(f"users/{legacy_admin_uid}",
+         {"email": "legacyadmin@test.school", "role": "Admin",
+          "name": "Legacy Admin", "status": "active"})
+    s, b = patch(f"users/{legacy_admin_uid}",
+                 {"email": "legacyadmin@test.school", "role": "Admin",
+                  "name": "Legacy Admin", "status": "active",
+                  "terms_version": "2.1",
+                  "terms_accepted_at": "2026-12-25"}, legacy_admin)
+    check("admin with legacy status field stamp terms allowed", True, s, b)
+    # ...but a non-admin may not use the terms branch to change status.
+    s, b = patch(f"users/{parent_uid}", {"email": "parent@test.school",
+                 "role": "Parent", "student_ids": ["s1"],
+                 "status": "active", "terms_version": "2.3",
+                 "terms_accepted_at": "2026-12-26"}, parent)
+    check("user change own status via terms update denied", False, s, b)
     s, b = patch("students/sConsent", {"name": "Consent Kid",
                  "class_id": "class1",
                  "guardian_consent": {"photo_internal": True,
