@@ -2,11 +2,15 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import "./globals.css";
 import { LEGAL_LINKS } from "@/lib/legal";
+import { SITE_URL } from "@/lib/seo";
 import { StorageNotice } from "@/components/storage-notice";
 
 export const metadata: Metadata = {
+  metadataBase: new URL(SITE_URL),
   title: "Academix Portal",
   description: "School Management System",
+  // Public Google Search Console ownership token (safe in code).
+  verification: { google: "XBv0qIzHvI-_Fabf0WRKZW9-O3jHOuBw5eNsQfGYJvA" },
 };
 
 /**

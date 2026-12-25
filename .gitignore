@@ -40,3 +40,7 @@ skills-lock.json
 *.sql
 *.zip
 *.bak
+
+# Python bytecode (rules test harness)
+__pycache__/
+*.pyc
