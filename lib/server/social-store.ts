@@ -115,6 +115,7 @@ function decodeDoc(doc: { name?: string; fields?: Record<string, FsValue> }): Fs
   const id = (doc.name ?? "").split("/").pop() ?? "";
   const out: FsDoc = { id };
   for (const [k, v] of Object.entries(doc.fields ?? {})) out[k] = decodeValue(v);
+  out.id = id; // a stored `id` field must never redirect a later patch
   return out;
 }
 

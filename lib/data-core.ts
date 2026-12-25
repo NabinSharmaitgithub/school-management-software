@@ -543,6 +543,7 @@ export const col = {
   late_fees: () => collection(db!, "late_fees"),
   users: () => collection(db!, "users"),
   staff: () => collection(db!, "staff"),
+  staff_payroll: () => collection(db!, "staff_payroll"),
   staff_attendance: () => collection(db!, "staff_attendance"),
   leaves: () => collection(db!, "leave_requests"),
   notifications: () => collection(db!, "notifications"),

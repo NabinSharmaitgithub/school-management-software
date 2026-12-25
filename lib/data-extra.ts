@@ -466,10 +466,36 @@ export async function subjectNames(): Promise<Record<string, string>> {
   return Object.fromEntries(subjects.map((s) => [s.id, s.name]));
 }
 
+// Salary fields live in staff_payroll/{staffId} (admin / own-teacher read),
+// never on the staff-readable staff doc — Firestore rules cannot redact
+// fields, so co-locating them leaked every salary to every teacher.
+const PAYROLL_FIELDS = ["basic_salary", "allowances", "deductions"] as const;
+
+function splitPayroll<T extends Partial<Staff>>(data: T) {
+  const rest: Record<string, unknown> = { ...(data as Record<string, unknown>) };
+  const payroll: Record<string, unknown> = {};
+  for (const f of PAYROLL_FIELDS) {
+    if (rest[f] !== undefined) payroll[f] = rest[f];
+    delete rest[f];
+  }
+  return { rest, payroll };
+}
+
 export async function listStaff(): Promise<Staff[]> {
   const q = query(col.staff(), orderBy("name"));
   const snap = await getDocs(q);
-  return snap.docs.map((d) => ({ ...(d.data() as Staff), id: d.id }));
+  const staff = snap.docs.map((d) => ({ ...(d.data() as Staff), id: d.id }));
+  // Merge payroll when readable (admin). Teachers are denied the list by
+  // rules and simply see staff without salary fields.
+  try {
+    const pay = await getDocs(col.staff_payroll());
+    const byId = new Map(pay.docs.map((d) => [d.id, d.data()]));
+    for (const s of staff) {
+      const p = byId.get(s.id);
+      if (p) Object.assign(s, splitPayroll(p as Partial<Staff>).payroll);
+    }
+  } catch { /* not admin: no salary fields, by design */ }
+  return staff;
 }
 
 /** Staff attendance for a given staff member in a given month ("YYYY-MM"). */
@@ -503,7 +529,13 @@ export async function setStaffAttendance(date: string, entries: { staff_id: stri
 
 export async function getStaff(id: string): Promise<Staff | null> {
   const snap = await getDoc(doc(db!, "staff", id));
-  return snap.exists() ? ({ ...(snap.data() as Staff), id: snap.id } as Staff) : null;
+  if (!snap.exists()) return null;
+  const staff = { ...(snap.data() as Staff), id: snap.id } as Staff;
+  try {
+    const pay = await getDoc(doc(db!, "staff_payroll", id));
+    if (pay.exists()) Object.assign(staff, splitPayroll(pay.data() as Partial<Staff>).payroll);
+  } catch { /* salary not readable for this caller */ }
+  return staff;
 }
 
 /** Staff profile for a login email (scoped query), or null. */
@@ -519,16 +551,38 @@ export async function staffByEmail(email: string): Promise<Staff | null> {
 
 export async function addStaff(data: Omit<Staff, "id">) {
   const ref = doc(col.staff());
-  await setDoc(ref, clean({ ...data, createdAt: serverTimestamp() }));
+  const { rest, payroll } = splitPayroll(data);
+  const batch = writeBatch(db!);
+  batch.set(ref, clean({ ...rest, createdAt: serverTimestamp() }));
+  if (Object.keys(payroll).length) {
+    batch.set(doc(db!, "staff_payroll", ref.id), clean({ staff_id: ref.id, ...payroll }));
+  }
+  await batch.commit();
   return ref.id;
 }
 
 export async function updateStaff(id: string, data: Partial<Staff>) {
-  await updateDoc(doc(db!, "staff", id), clean(data));
+  const { rest, payroll } = splitPayroll(data);
+  const batch = writeBatch(db!);
+  // Also delete any legacy salary fields still on the staff doc (migration
+  // on touch); rules reject writes that would leave them there.
+  batch.update(doc(db!, "staff", id), {
+    ...clean(rest),
+    basic_salary: deleteField(),
+    allowances: deleteField(),
+    deductions: deleteField(),
+  });
+  if (Object.keys(payroll).length) {
+    batch.set(doc(db!, "staff_payroll", id), clean({ staff_id: id, ...payroll }), { merge: true });
+  }
+  await batch.commit();
 }
 
 export async function deleteStaff(id: string) {
-  await deleteDoc(doc(db!, "staff", id));
+  const batch = writeBatch(db!);
+  batch.delete(doc(db!, "staff", id));
+  batch.delete(doc(db!, "staff_payroll", id));
+  await batch.commit();
 }
 
 /** Resolve staff names to a map of id → name. */
@@ -998,6 +1052,13 @@ export async function updateSchoolSettings(data: Partial<SchoolSettings>) {
 
 /** Upload to Cloudinary (signed via authenticated server route). */
 async function uploadToCloudinary(file: File, folder: string): Promise<string> {
+  // Client-side size cap per folder (the signed params bind format/folder/
+  // type; Cloudinary account/preset limits remain the server-side backstop
+  // — set a max file size on the upload preset in the Cloudinary console).
+  const maxBytes = folder === "students" ? 10 * 1024 * 1024 : 5 * 1024 * 1024;
+  if (file.size > maxBytes) {
+    throw new Error(`File is too large (max ${Math.round(maxBytes / 1024 / 1024)} MB).`);
+  }
   const user = auth?.currentUser;
   if (!user) throw new Error("Sign in required to upload.");
   const idToken = await user.getIdToken();

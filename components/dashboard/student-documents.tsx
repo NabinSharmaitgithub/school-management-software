@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Icon } from "@/components/ui/icon";
 import { Button, Card, Field, Input } from "@/components/ui";
 import { uploadStudentDocument } from "@/lib/data";
+import { safeCloudinaryUrl } from "@/lib/security";
 import { auth } from "@/lib/firebase";
 
 /**
@@ -16,7 +17,9 @@ import { auth } from "@/lib/firebase";
  */
 const signedUrlCache = new Map<string, string>();
 
-function useSignedDocumentUrl(value: string): string {
+function useSignedDocumentUrl(rawValue: string): string {
+  // Render-side allowlist: non-Cloudinary stored values never become links.
+  const value = safeCloudinaryUrl(rawValue);
   const [url, setUrl] = useState(() =>
     value.includes("/image/authenticated/") ? (signedUrlCache.get(value) ?? "") : value
   );

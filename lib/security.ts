@@ -76,10 +76,12 @@ export function rateLimit(
 
 /** Constant-time string comparison (length difference still leaks length). */
 export function constantTimeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  // No length early-exit: loop over the longer input so timing does not
+  // reveal the expected secret's length (cron-secret guessing).
+  let diff = a.length ^ b.length;
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
   }
   return diff === 0;
 }
@@ -246,7 +248,50 @@ export function parseAuthenticatedDocumentUrl(
  * word characters/dashes. Returns the value, or null if it must be rejected
  * (slashes, dots, traversal, empty, over-long). Prefer server-generated ids.
  */
+/**
+ * Only our Cloudinary assets may render as a clickable document link.
+ * Anything else (javascript:, data:, external phishing URL stored by a
+ * compromised/rogue staff account) renders as no link. Rules enforce the
+ * same allowlist on write; this is the render-side backstop for legacy docs.
+ */
+export function safeCloudinaryUrl(value: unknown): string {
+  if (typeof value !== "string") return "";
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && url.hostname === "res.cloudinary.com"
+      ? value
+      : "";
+  } catch {
+    return "";
+  }
+}
+
 export function sanitizeUploadPublicId(value: unknown): string | null {
   if (typeof value !== "string") return null;
   return /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(value) ? value : null;
+}
+
+/**
+ * Client IP for rate-limit keys, resistant to X-Forwarded-For spoofing.
+ * On Vercel, `x-vercel-forwarded-for` / `x-real-ip` are set by the platform
+ * from the connecting socket and cannot be forged by the client, whereas a
+ * client-supplied `x-forwarded-for` may be preserved/prepended by proxies —
+ * so the leftmost XFF entry (the old behaviour) let an attacker rotate a
+ * fake IP per request and bypass per-IP limits. Fallback is the LAST XFF
+ * entry (appended by the nearest trusted proxy). Authenticated routes also
+ * rate-limit by uid, which spoofing cannot evade at all.
+ */
+export function clientIpFromHeaders(headers: {
+  get(name: string): string | null;
+}): string {
+  const vercel = headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim();
+  if (vercel) return vercel.slice(0, 64);
+  const real = headers.get("x-real-ip")?.trim();
+  if (real) return real.slice(0, 64);
+  const forwarded = headers.get("x-forwarded-for");
+  if (forwarded) {
+    const parts = forwarded.split(",").map((p) => p.trim()).filter(Boolean);
+    if (parts.length) return parts[parts.length - 1].slice(0, 64);
+  }
+  return "unknown";
 }

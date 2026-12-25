@@ -34,10 +34,8 @@ export async function GET(req: NextRequest) {
     });
   } catch (e) {
     // Store failure must not masquerade as "not connected".
-    return jsonError(
-      e instanceof Error ? e.message : "Could not load social accounts.",
-      502
-    );
+    console.error("Could not load social accounts.", e);
+    return jsonError("Could not load social accounts.", 502);
   }
 }
 

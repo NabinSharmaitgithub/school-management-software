@@ -30,3 +30,13 @@ results.html
 # OpenCode harness files (local agent environment, not app code)
 .agents/
 skills-lock.json
+
+# Extra credential / backup shapes (probe + accidental-commit defence)
+.aws/
+.ssh/
+*.ppk
+*credentials*.json
+.envrc
+*.sql
+*.zip
+*.bak

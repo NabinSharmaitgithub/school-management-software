@@ -4,6 +4,7 @@ import {
   jsonError,
   jsonOk,
   parseEvent,
+  readJsonCapped,
   requireCaller,
 } from "@/lib/server/notification-route";
 import {
@@ -25,9 +26,7 @@ export async function POST(req: NextRequest) {
   if ("response" in auth) return auth.response;
   const { caller } = auth;
 
-  const contentLength = Number(req.headers.get("content-length") ?? 0);
-  if (contentLength > 65_536) return jsonError("Request too large.", 413);
-  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  const body = await readJsonCapped(req, 65_536);
   if (!body) return jsonError("Invalid request body.", 400);
 
   try {
@@ -46,6 +45,7 @@ export async function POST(req: NextRequest) {
     return jsonOk(result);
   } catch (err) {
     if (err instanceof NotificationDispatchError) return jsonError(err.message, err.status);
-    return jsonError((err as Error).message || "Notification dispatch failed.", 500);
+    console.error("notification dispatch failed", err);
+    return jsonError("Notification dispatch failed.", 500);
   }
 }

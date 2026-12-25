@@ -62,6 +62,6 @@ export async function POST(req: NextRequest) {
     return jsonOk({ post });
   } catch (e) {
     if (e instanceof SocialServiceError) return jsonError(e.message, e.status);
-    return jsonError(e instanceof Error ? e.message : "Social post action failed.", 500);
+    return jsonError("Social post action failed.", 500);
   }
 }

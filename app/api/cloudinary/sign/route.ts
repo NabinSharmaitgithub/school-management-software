@@ -1,12 +1,14 @@
 import { createHash, randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
+  clientIpFromHeaders,
   rateLimit,
   uploadFolderPolicy,
   canUploadToFolder,
   parseAuthenticatedDocumentUrl,
 } from "@/lib/security";
 import { firebaseServerConfig, verifyCaller } from "@/lib/server/firebase-auth";
+import { readJsonCapped } from "@/lib/server/notification-route";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -44,9 +46,7 @@ export const dynamic = "force-dynamic";
  */
 
 function getClientIp(req: NextRequest): string {
-  const forwarded = req.headers.get("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0].trim();
-  return req.headers.get("x-real-ip") ?? "unknown";
+  return clientIpFromHeaders(req.headers);
 }
 
 function jsonError(error: string, status: number) {
@@ -89,9 +89,12 @@ export async function POST(req: NextRequest) {
     return jsonError("Uploads are not configured.", 500);
   }
 
-  const contentLength = Number(req.headers.get("content-length") ?? 0);
-  if (contentLength > 4096) return jsonError("Request too large.", 413);
-  const body = (await req.json().catch(() => null)) as {
+  // Pre-auth IP throttle before parsing anything (chunked bodies bypass a
+  // Content-Length check, so the cap is enforced while streaming).
+  if (!rateLimit(`sign-pre:ip:${ip}`, 240, 60_000).allowed) {
+    return jsonError("Too many requests.", 429);
+  }
+  const body = (await readJsonCapped(req, 4096)) as {
     folder?: unknown;
     deliveryUrl?: unknown;
   } | null;

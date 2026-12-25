@@ -229,7 +229,8 @@ service cloud.firestore {
     }
 
     function isDateStr(v) {
-      return v is string && v.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+      return v is string
+        && v.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
     }
 
     function optDate(data, key) {
@@ -255,6 +256,15 @@ service cloud.firestore {
             || (data.student_ids is list && data.student_ids.size() <= 20));
     }
 
+    // Stored document/photo URLs must be our Cloudinary assets: a
+    // javascript:/data:/phishing URL written by a class teacher would
+    // otherwise render as a clickable link on a trusted portal page.
+    function optCloudinaryUrl(data, key) {
+      return !(key in data) || data[key] == null || data[key] == ''
+        || (data[key] is string && data[key].size() <= 2048
+            && data[key].matches('^https://res[.]cloudinary[.]com/.*'));
+    }
+
     function validStudent(data) {
       // Higher field cap than saneDoc: roster + IEMIS + documents/identity.
       return data.keys().size() <= 60
@@ -268,7 +278,18 @@ service cloud.firestore {
         && optStr(data, 'father_name', 200)
         && optStr(data, 'mother_name', 200)
         && optStr(data, 'address', 500)
-        && optStr(data, 'photo_url', 2048)
+        && optCloudinaryUrl(data, 'photo_url')
+        && optCloudinaryUrl(data, 'birth_certificate_url')
+        && optCloudinaryUrl(data, 'transfer_certificate_url')
+        && optCloudinaryUrl(data, 'character_certificate_url')
+        && optCloudinaryUrl(data, 'migration_certificate_url')
+        && optCloudinaryUrl(data, 'student_citizenship_url')
+        && optCloudinaryUrl(data, 'guardian_citizenship_url')
+        && optCloudinaryUrl(data, 'previous_report_card_url')
+        && optCloudinaryUrl(data, 'disability_card_url')
+        && optCloudinaryUrl(data, 'father_photo_url')
+        && optCloudinaryUrl(data, 'mother_photo_url')
+        && optCloudinaryUrl(data, 'guardian_photo_url')
         && optDate(data, 'dob')
         // Admission identity fields. Document/photo URLs are not
         // length-checked individually (rules expression budget);
@@ -485,7 +506,7 @@ service cloud.firestore {
       allow get: if isAdmin()
         || isClassTeacher(resource.data.get('class_id', ''))
         || linkedStudent(studentId)
-        || (emailVerified() && tokenEmail() != ''
+        || (provisioned() && emailVerified() && tokenEmail() != ''
             && resource.data.get('email', '').lower() == tokenEmail().lower());
       allow list: if isAdmin()
         || isClassTeacher(resource.data.get('class_id', ''))
@@ -683,7 +704,13 @@ service cloud.firestore {
       // Directory for staff roles; contains phone/email so not for
       // Student/Parent. Only admins write identity records.
       allow read: if isStaffRole();
+      // Salary lives in staff_payroll (below): rules cannot redact fields,
+      // so a salary field on this staff-readable doc would leak to every
+      // teacher. Reject it here so it can never be (re)introduced.
       allow create, update: if isAdmin() && saneDoc(request.resource.data)
+        && !('basic_salary' in request.resource.data)
+        && !('allowances' in request.resource.data)
+        && !('deductions' in request.resource.data)
         && isStr(request.resource.data.get('name', ''), 200)
         && optStr(request.resource.data, 'role', 100)
         && optStr(request.resource.data, 'department', 100)
@@ -693,6 +720,19 @@ service cloud.firestore {
         && optDate(request.resource.data, 'joined')
         && (!('status' in request.resource.data)
             || request.resource.data.status in ['active', 'on_leave', 'inactive']);
+      allow delete: if isAdmin();
+    }
+
+    // Salary split out of the staff-readable staff doc (see above).
+    // Doc id == staff id. Admin manages; a teacher may read only their own.
+    match /staff_payroll/{staffId} {
+      allow get: if isAdmin() || (isTeacher() && linkedStaff(staffId));
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && saneDoc(request.resource.data)
+        && request.resource.data.get('staff_id', '') == staffId
+        && optNonNeg(request.resource.data, 'basic_salary')
+        && optNonNeg(request.resource.data, 'allowances')
+        && optNonNeg(request.resource.data, 'deductions');
       allow delete: if isAdmin();
     }
 

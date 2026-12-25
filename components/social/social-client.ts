@@ -213,6 +213,10 @@ export async function uploadSocialMedia(
   const user = auth?.currentUser;
   if (!user) throw new Error("Sign in required to upload.");
   const type = file.type.startsWith("video/") ? "video" : "image";
+  const maxBytes = type === "video" ? 100 * 1024 * 1024 : 10 * 1024 * 1024;
+  if (file.size > maxBytes) {
+    throw new Error(`File is too large (max ${Math.round(maxBytes / 1024 / 1024)} MB).`);
+  }
   const idToken = await user.getIdToken();
   const res = await fetch("/api/cloudinary/sign", {
     method: "POST",

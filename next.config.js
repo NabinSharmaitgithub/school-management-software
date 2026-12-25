@@ -2,6 +2,8 @@
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // Never ship browser source maps (debug/info disclosure probe target).
+  productionBrowserSourceMaps: false,
   images: {
     // Only the hosts the app actually loads images from. The image
     // optimizer must never become an open proxy / SSRF oracle.

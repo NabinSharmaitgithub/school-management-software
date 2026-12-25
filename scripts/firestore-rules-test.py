@@ -350,11 +350,11 @@ def main():
     s, b = delete("students/s1", teacher); check("teacher hard-delete student denied", False, s, b)
     # student documents & identity fields
     docs = {"name": "Student One", "class_id": "class1",
-            "birth_certificate_url": "https://example.com/bc.jpg",
+            "birth_certificate_url": "https://res.cloudinary.com/demo/image/authenticated/bc.jpg",
             "guardian_citizenship_number": "12-34-56-78901",
             "guardian_citizenship_issue_place": "Kathmandu",
             "guardian_citizenship_issue_date": "2015-01-02",
-            "guardian_photo_url": "https://example.com/g.jpg"}
+            "guardian_photo_url": "https://res.cloudinary.com/demo/image/upload/g.jpg"}
     s, b = patch("students/s1", docs, teacher)
     check("class teacher save student documents", True, s, b)
     s, b = patch("students/s2", {**docs, "name": "Student Two", "class_id": "class2"}, teacher)
@@ -643,6 +643,39 @@ def main():
         check(f"{label} unknown collection denied", False, s, b)
         s, b = patch("unknown_collection/u2", {"x": 1}, tok)
         check(f"{label} unknown collection write denied", False, s, b)
+
+    # ---- reel-hardening: provisioning, doc URLs, salary split ----
+    seed("students/sEmail", {"name": "Email Kid", "class_id": "class9",
+                             "email": "unprov@test.school"})
+    s, b = get("students/sEmail", unprov)
+    check("unprovisioned verified-email student read denied", False, s, b)
+    seed("students/sEmail2", {"name": "Email Kid2", "class_id": "class9",
+                              "email": "parent@test.school"})
+    s, b = get("students/sEmail2", parent)
+    check("provisioned verified-email student read allowed", True, s, b)
+    s, b = patch("students/sBadUrl", {"name": "X", "class_id": "class1",
+                                      "birth_certificate_url": "javascript:alert(1)"}, admin)
+    check("admin write javascript: document URL denied", False, s, b)
+    s, b = patch("students/sBadUrl2", {"name": "X", "class_id": "class1",
+                                       "photo_url": "https://evil.example/x.png"}, admin)
+    check("admin write non-Cloudinary photo URL denied", False, s, b)
+    s, b = patch("students/sGoodUrl", {"name": "X", "class_id": "class1",
+                                       "photo_url": "https://res.cloudinary.com/demo/image/upload/x.png"}, admin)
+    check("admin write Cloudinary photo URL allowed", True, s, b)
+    s, b = patch("staff/staffSal", {"name": "Sal", "basic_salary": 50000}, admin)
+    check("salary field on staff doc denied", False, s, b)
+    seed("staff_payroll/staff1", {"staff_id": "staff1", "basic_salary": 50000})
+    seed("staff_payroll/staff2", {"staff_id": "staff2", "basic_salary": 60000})
+    s, b = get("staff_payroll/staff1", teacher)
+    check("teacher read own payroll allowed", True, s, b)
+    s, b = get("staff_payroll/staff2", teacher)
+    check("teacher read colleague payroll denied", False, s, b)
+    s, b = list_coll("staff_payroll", teacher)
+    check("teacher list payroll denied", False, s, b)
+    s, b = get("staff_payroll/staff2", admin)
+    check("admin read payroll allowed", True, s, b)
+    s, b = patch("staff_payroll/staff1", {"staff_id": "staff1", "basic_salary": -5}, admin)
+    check("negative salary denied", False, s, b)
 
     failed = [r for r in results if not r[0]]
     print(f"\n{len(results) - len(failed)}/{len(results)} passed")

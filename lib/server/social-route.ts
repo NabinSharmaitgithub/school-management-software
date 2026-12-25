@@ -5,7 +5,7 @@
  * submit their own drafts for approval.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { jsonError, requireCaller } from "@/lib/server/notification-route";
+import { jsonError, readJsonCapped, requireCaller } from "@/lib/server/notification-route";
 import { socialDb, type SocialDb } from "@/lib/server/social-store";
 import { isEncryptionConfigured } from "@/lib/server/social-crypto";
 import type { Actor } from "@/lib/server/social-service";
@@ -64,8 +64,5 @@ export async function requireSocialDb(
 export async function readJsonBody(
   req: NextRequest
 ): Promise<Record<string, unknown> | null> {
-  const body = (await req.json().catch(() => null)) as unknown;
-  return body && typeof body === "object" && !Array.isArray(body)
-    ? (body as Record<string, unknown>)
-    : null;
+  return readJsonCapped(req, 65_536);
 }

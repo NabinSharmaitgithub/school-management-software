@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
-import { constantTimeEqual } from "@/lib/security";
 import { jsonError, jsonOk } from "@/lib/server/social-route";
+import { requireCron } from "@/lib/server/notification-route";
 import { socialDb, auditSocial } from "@/lib/server/social-store";
 import { isEncryptionConfigured } from "@/lib/server/social-crypto";
 import { dispatchDuePosts } from "@/lib/server/social-service";
@@ -16,13 +16,8 @@ export const dynamic = "force-dynamic";
  * without CRON_SECRET the endpoint is disabled entirely.
  */
 async function run(req: NextRequest) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return jsonError("Cron is not configured.", 503);
-  const header = req.headers.get("authorization") ?? "";
-  const presented = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
-  if (!presented || !constantTimeEqual(presented, secret)) {
-    return jsonError("Unauthorized.", 401);
-  }
+  const denied = requireCron(req);
+  if (denied) return denied;
   if (!isEncryptionConfigured()) {
     return jsonError(
       "SOCIAL_TOKEN_ENCRYPTION_KEY is not configured; cannot decrypt provider tokens.",

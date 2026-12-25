@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isPlatformId } from "@/lib/social";
-import { rateLimit } from "@/lib/security";
+import { clientIpFromHeaders, rateLimit } from "@/lib/security";
 import { decryptToken, encryptToken, isEncryptionConfigured } from "@/lib/server/social-crypto";
 import { ProviderError, exchangeCode } from "@/lib/server/social-providers";
 import { auditSocial, hashState, socialDb } from "@/lib/server/social-store";
@@ -23,10 +23,7 @@ export async function GET(
   const back = (query: string) =>
     NextResponse.redirect(new URL(`/dashboard/social?${query}`, req.nextUrl.origin));
 
-  const ip =
-    req.headers.get("x-forwarded-for")?.split(",")[0].trim() ||
-    req.headers.get("x-real-ip") ||
-    "unknown";
+  const ip = clientIpFromHeaders(req.headers);
   if (!rateLimit(`social-callback:ip:${ip}`, 20, 60_000).allowed) {
     return back("social_error=rate_limited");
   }

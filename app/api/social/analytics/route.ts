@@ -27,9 +27,7 @@ export async function GET(req: NextRequest) {
   try {
     return jsonOk({ analytics: await analyticsFor(db, platforms) });
   } catch (e) {
-    return jsonError(
-      e instanceof Error ? e.message : "Could not load analytics.",
-      502
-    );
+    console.error("Could not load analytics.", e);
+    return jsonError("Could not load analytics.", 502);
   }
 }

@@ -1,6 +1,5 @@
 import { NextRequest } from "next/server";
-import { constantTimeEqual } from "@/lib/security";
-import { jsonError, jsonOk } from "@/lib/server/notification-route";
+import { jsonOk, requireCron } from "@/lib/server/notification-route";
 import { processNotificationEvent, processStrandedOutbox } from "@/lib/server/notifications";
 
 export const runtime = "nodejs";
@@ -12,13 +11,8 @@ export const dynamic = "force-dynamic";
  * without CRON_SECRET set the endpoint is disabled entirely.
  */
 async function run(req: NextRequest) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return jsonError("Cron is not configured.", 503);
-  const header = req.headers.get("authorization") ?? "";
-  const presented = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
-  if (!presented || !constantTimeEqual(presented, secret)) {
-    return jsonError("Unauthorized.", 401);
-  }
+  const denied = requireCron(req);
+  if (denied) return denied;
   const feeReminders = await processNotificationEvent(
     { kind: "fee_reminders" },
     { uid: "cron", email: "", role: "Admin" }

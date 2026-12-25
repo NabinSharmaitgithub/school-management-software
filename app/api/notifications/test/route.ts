@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { jsonError, jsonOk, requireCaller } from "@/lib/server/notification-route";
+import { jsonError, jsonOk, readJsonCapped, requireCaller } from "@/lib/server/notification-route";
 import { parseEvent, processNotificationEvent } from "@/lib/server/notifications";
 
 export const runtime = "nodejs";
@@ -12,7 +12,7 @@ export async function POST(req: NextRequest) {
   if (auth.caller.role !== "Admin" && auth.caller.role !== "Teacher") {
     return jsonError("Staff only.", 403);
   }
-  const body = (await req.json().catch(() => ({}))) as { sms?: unknown; phone?: unknown };
+  const body = ((await readJsonCapped(req, 4096)) ?? {}) as { sms?: unknown; phone?: unknown };
   const event = parseEvent({
     kind: "test",
     channels: { push: true, sms: body?.sms === true },

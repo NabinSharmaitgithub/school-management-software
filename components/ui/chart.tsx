@@ -89,8 +89,19 @@ function ChartContainer({
 }
 
 const ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {
+  // Values are interpolated into a <style> block: only allow CSS-safe
+  // identifiers/colors so a future caller passing user-influenced config
+  // cannot break out of the declaration (CSS injection).
+  const safeIdent = /^[A-Za-z0-9_-]+$/;
+  const safeColor = /^[#A-Za-z0-9(),.\s%-]+$/;
+  if (!safeIdent.test(id)) return null;
   const colorConfig = Object.entries(config).filter(
-    ([, config]) => config.theme ?? config.color
+    ([key, config]) =>
+      safeIdent.test(key) &&
+      [config.color, config.theme?.light, config.theme?.dark].every(
+        (c) => c === undefined || safeColor.test(c)
+      ) &&
+      (config.theme ?? config.color)
   );
 
   if (!colorConfig.length) {

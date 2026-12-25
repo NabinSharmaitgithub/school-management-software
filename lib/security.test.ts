@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  clientIpFromHeaders,
   rateLimit,
   rateLimitStoreSize,
   RATE_LIMIT_MAX_KEYS,
@@ -13,6 +14,7 @@ import {
   uploadFolderPolicy,
   canUploadToFolder,
   parseAuthenticatedDocumentUrl,
+  safeCloudinaryUrl,
 } from "@/lib/security";
 
 describe("rateLimit", () => {
@@ -215,5 +217,44 @@ describe("upload folder policies", () => {
     expect(parseAuthenticatedDocumentUrl(`${base}/students/../settings/logo.jpg`, "myschool")).toBeNull();
     expect(parseAuthenticatedDocumentUrl("not a url", "myschool")).toBeNull();
     expect(parseAuthenticatedDocumentUrl(undefined, "myschool")).toBeNull();
+  });
+});
+
+describe("clientIpFromHeaders — X-Forwarded-For spoofing resistance", () => {
+  const h = (map: Record<string, string>) => ({
+    get: (n: string) => map[n.toLowerCase()] ?? null,
+  });
+  it("prefers platform-set headers over client-supplied XFF", () => {
+    expect(
+      clientIpFromHeaders(
+        h({ "x-vercel-forwarded-for": "203.0.113.9", "x-forwarded-for": "1.2.3.4" })
+      )
+    ).toBe("203.0.113.9");
+    expect(
+      clientIpFromHeaders(h({ "x-real-ip": "203.0.113.10", "x-forwarded-for": "1.2.3.4" }))
+    ).toBe("203.0.113.10");
+  });
+  it("falls back to the last (proxy-appended) XFF entry, not the spoofable first", () => {
+    expect(clientIpFromHeaders(h({ "x-forwarded-for": "1.2.3.4, 198.51.100.7" }))).toBe(
+      "198.51.100.7"
+    );
+  });
+  it("returns unknown with no headers", () => {
+    expect(clientIpFromHeaders(h({}))).toBe("unknown");
+  });
+});
+
+describe("safeCloudinaryUrl", () => {
+  it("allows only https Cloudinary URLs", () => {
+    expect(safeCloudinaryUrl("https://res.cloudinary.com/demo/image/upload/x.png"))
+      .toContain("res.cloudinary.com");
+    for (const bad of [
+      "javascript:alert(1)",
+      "data:text/html,<script>1</script>",
+      "https://evil.example/x.png",
+      "http://res.cloudinary.com/demo/x.png",
+      "https://res.cloudinary.com.evil.example/x.png",
+      "", null, undefined, 42,
+    ]) expect(safeCloudinaryUrl(bad)).toBe("");
   });
 });

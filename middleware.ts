@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { isProbePath } from "@/lib/probe-paths";
 
 /**
  * Security headers for every page and API route.
@@ -15,9 +16,18 @@ import type { NextRequest } from "next/server";
  * - frame-src allows the Firebase Auth handler + Google sign-in popup;
  *   frame-ancestors 'none' stops anyone framing this app.
  */
-export function middleware(_req: NextRequest) {
+export function middleware(req: NextRequest) {
   const isProd = process.env.NODE_ENV === "production";
-  const res = NextResponse.next();
+  // Bot probes (.env, wp-admin, .git/config, backups, credentials,
+  // traversal/encoded variants — lib/probe-paths.ts) get a bare 404
+  // before any page/API rendering. This is the WAF-equivalent layer
+  // available on Vercel; real authorisation still lives in Firestore
+  // rules + per-route token verification, not in path obscurity.
+  const probe = isProbePath(req.nextUrl.pathname);
+  const res = probe
+    ? new NextResponse("Not Found", { status: 404 })
+    : NextResponse.next();
+  if (probe) res.headers.set("Cache-Control", "no-store");
 
   const csp = [
     "default-src 'self'",
@@ -74,10 +84,10 @@ export function middleware(_req: NextRequest) {
 }
 
 export const config = {
-  // Everything except Next internals and known static-file extensions.
-  // (The old `.*\..*` exclusion also skipped dotted page/API paths such as
-  // /dashboard/students/john.doe, leaving them without security headers.)
-  matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|css|js|mjs|map|txt|xml|woff|woff2|ttf|otf)$).*)",
-  ],
+  // Everything except the image optimizer and favicon — including dotted
+  // paths and _next/static, so probe paths (.env, backup.zip, *.js.map)
+  // hit the blocker above and every response carries security headers.
+  // (The previous static-extension exclusion let dotted probes skip
+  // middleware entirely.)
+  matcher: ["/((?!_next/image|favicon.ico).*)"],
 };

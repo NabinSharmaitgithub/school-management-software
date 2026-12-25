@@ -14,11 +14,23 @@ export default function ForgotPasswordPage() {
     e.preventDefault();
     setError("");
     try {
-      await sendPasswordResetEmail(auth!, email);
-      setSent(true);
-    } catch {
-      setError("Could not send reset link. Check the email and try again.");
+      await sendPasswordResetEmail(auth!, email.trim());
+    } catch (err) {
+      // Account-enumeration guard: unknown-email and invalid-email get the
+      // exact same response as success, so this form cannot be used to
+      // probe which addresses have accounts. Only rate-limit / network
+      // failures (which reveal nothing about the account) are surfaced.
+      const code = (err as { code?: string })?.code ?? "";
+      if (code === "auth/too-many-requests") {
+        setError("Too many attempts. Please wait a few minutes and try again.");
+        return;
+      }
+      if (code === "auth/network-request-failed") {
+        setError("Network error. Check your connection and try again.");
+        return;
+      }
     }
+    setSent(true);
   }
 
   return (
@@ -36,7 +48,7 @@ export default function ForgotPasswordPage() {
             </div>
             <h1 className="text-2xl font-semibold mb-2 tracking-tight">Forgot Password</h1>
             <p className="text-sm text-on-surface/70">
-              {sent ? "Check your inbox for a reset link." : "Enter your email and we'll send you a reset link."}
+              {sent ? "If an account exists for that email, a reset link is on its way. Check your inbox." : "Enter your email and we'll send you a reset link."}
             </p>
           </div>
 
