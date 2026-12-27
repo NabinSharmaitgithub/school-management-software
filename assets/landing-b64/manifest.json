@@ -1,0 +1,122 @@
+[
+  {
+    "path": "public/landing/dashboard-mobile.webp",
+    "name": "public__landing__dashboard-mobile.webp",
+    "size": 22614,
+    "sha256": "ac914aec4453480e066ec699dd94b44e0f3e0034d3ae9b6db0a8cf15a5db8d0d"
+  },
+  {
+    "path": "public/landing/feature-analytics.webp",
+    "name": "public__landing__feature-analytics.webp",
+    "size": 37898,
+    "sha256": "1f2bfb6db85b69991f64b1ac5d3face0093cafbc59a92046de5f1afe7585e44e"
+  },
+  {
+    "path": "public/landing/feature-attendance.webp",
+    "name": "public__landing__feature-attendance.webp",
+    "size": 24282,
+    "sha256": "f86b0112ff06b5bc218b07a0b5e2052008106fb74892d9678a2b7eb9e1b87e17"
+  },
+  {
+    "path": "public/landing/feature-communication.webp",
+    "name": "public__landing__feature-communication.webp",
+    "size": 31494,
+    "sha256": "6cebcbd5dd00c4d07cd199d21e59e991b8cb1fb8655df36bcd6881d477666080"
+  },
+  {
+    "path": "public/landing/feature-exams.webp",
+    "name": "public__landing__feature-exams.webp",
+    "size": 21058,
+    "sha256": "4d659852c709386545fb6023f3857f9531aaeee21f5004fccee9905c5923a7a9"
+  },
+  {
+    "path": "public/landing/feature-fees.webp",
+    "name": "public__landing__feature-fees.webp",
+    "size": 20682,
+    "sha256": "c111146f8d42218e3ff7872b3f44715c54fc94d7b1fa564b1bc8ad47d06bb990"
+  },
+  {
+    "path": "public/landing/feature-guardians.webp",
+    "name": "public__landing__feature-guardians.webp",
+    "size": 30348,
+    "sha256": "4ec67c803ca9b7980515db2bfda899c33faf6933689d126a0caa34ca38e1fa35"
+  },
+  {
+    "path": "public/landing/feature-hostel.webp",
+    "name": "public__landing__feature-hostel.webp",
+    "size": 42872,
+    "sha256": "37798d40e76f056e79f4628b1751c89b199e9dcc011a1d9b7603fe3657c987fd"
+  },
+  {
+    "path": "public/landing/feature-iemis.webp",
+    "name": "public__landing__feature-iemis.webp",
+    "size": 9578,
+    "sha256": "21cfe3e5697674e7f28f08fb7fd486382cd1e6d79b6b2c1e06cd5e503c43e2e5"
+  },
+  {
+    "path": "public/landing/feature-library.webp",
+    "name": "public__landing__feature-library.webp",
+    "size": 31528,
+    "sha256": "f395f72f7ce38458a9398139c6dedb1147bff52418388af90a68f3e5ffe03982"
+  },
+  {
+    "path": "public/landing/feature-reports.webp",
+    "name": "public__landing__feature-reports.webp",
+    "size": 13820,
+    "sha256": "4f01316a5091430bdc27bbb6aeea1e88772be10bedf29f97b4fa7b81869b76e1"
+  },
+  {
+    "path": "public/landing/feature-social.webp",
+    "name": "public__landing__feature-social.webp",
+    "size": 26158,
+    "sha256": "8946ac4a11f8d3473bc3a59cdc33b70eaf8122b95bd24a378d6b2d6a05f49319"
+  },
+  {
+    "path": "public/landing/feature-students.webp",
+    "name": "public__landing__feature-students.webp",
+    "size": 30650,
+    "sha256": "23643a97ff355895e48965022b41f1f7e607f6ed93de39447e88c62a4fc9e53f"
+  },
+  {
+    "path": "public/landing/feature-timetable.webp",
+    "name": "public__landing__feature-timetable.webp",
+    "size": 17834,
+    "sha256": "155db3ab6a2af6a510db192c8a18c3ac48d96f6b2380758767afd476a9b98d5f"
+  },
+  {
+    "path": "public/landing/feature-transport.webp",
+    "name": "public__landing__feature-transport.webp",
+    "size": 35308,
+    "sha256": "2bd4cacf2b22be50221f05b571d602a9d9974703f4036a09f8ec379fd1bf04de"
+  },
+  {
+    "path": "public/fonts/orbit-inter.woff2",
+    "name": "public__fonts__orbit-inter.woff2",
+    "size": 26784,
+    "sha256": "e78d28e8e6d909ce9414082766b3efb1d14b9a8552afeaf3b1e1ac187086e4b9"
+  },
+  {
+    "path": "public/fonts/orbit-newsreader-italic.woff2",
+    "name": "public__fonts__orbit-newsreader-italic.woff2",
+    "size": 20704,
+    "sha256": "ebc85ddee961f870e20fbf9cb40b586353e04deea9f88f6cf863dd8767c4fcf5"
+  },
+  {
+    "path": "public/fonts/orbit-newsreader.woff2",
+    "name": "public__fonts__orbit-newsreader.woff2",
+    "size": 21300,
+    "sha256": "283dd5c8ed41388493b0f3ae21c2eaf3138b67f7902e4ff2d4dffdd95c67fa73"
+  },
+  {
+    "path": "public/og-image.jpg",
+    "name": "public__og-image.jpg",
+    "size": 84732,
+    "sha256": "6ae1c5e5097d5227581e2eabfa01d84739576f2a037cbab46cd61682664d6964"
+  },
+  {
+    "path": "public/cinematic/08-digital-reveal-poster.webp",
+    "name": "public__cinematic__08-digital-reveal-poster.webp",
+    "size": 6600,
+    "sha256": "557bb3c069d3e2d6e00b21b4ec8640f7e33d1d8ccb226ddc8bfe3aeada130acc"
+  }
+]
