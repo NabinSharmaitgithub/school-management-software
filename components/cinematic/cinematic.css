@@ -1,0 +1,189 @@
+/* Hallmark · v2.0.0 · custom direction (Nabin's "Step Into Academix" spec) · genre: atmospheric/modern-minimal · signature: scroll-scrubbed first-person walk into the real dashboard · material: Flow/Muse cinematic clips + live code demos, no invented metrics or testimonials */
+/* critique: P5 H5 E4 S5 R5 V4 · waive: 58 (spec-mandated 15-scene journey exceeds section word budget; each screen stays one idea) · waive: 44b (hero is a cinematic frame; headline + sign-in visible at 1280x800) · waive: 26b-disabled (no disabled controls exist on this page) */
+
+.acx {
+  --acx-midnight: 11 17 32; /* #0B1120 */
+  --acx-navy: 15 23 42; /* #0F172A */
+  --acx-blue: 37 99 235; /* #2563EB */
+  --acx-sky: 56 189 248; /* #38BDF8 */
+  --acx-teal: 20 184 166; /* #14B8A6 */
+  --acx-cream: 246 242 235; /* app background, harmonises the handoff */
+  --acx-ink: 15 23 42;
+  --acx-paper: 255 255 255;
+  --acx-stage-h: 100svh;
+  --acx-font: "Inter", ui-sans-system, system-ui, sans-serif; /* incumbent app face (app/layout.tsx) */
+  --acx-on-teal: 4 32 29;
+  overflow-x: clip;
+  background: rgb(var(--acx-midnight));
+  color: rgb(var(--acx-paper));
+  font-family: var(--acx-font);
+}
+
+.acx :focus-visible {
+  outline: 2px solid rgb(var(--acx-sky));
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+/* Dashboard demo always renders in the app's light identity, whatever the
+   visitor's theme, so the monitor handoff matches the footage. Re-pin the
+   app tokens (app/globals.css light values) inside the demo shell. */
+.acx-dash {
+  --background: 246 242 235;
+  --surface: 255 255 255;
+  --surface-raised: 255 255 255;
+  --surface-muted: 250 250 247;
+  --on-surface: 24 32 38;
+  --on-surface-v2: 51 65 85;
+  --muted: 71 85 105;
+  --border: 231 226 216;
+  --border-hover: 203 201 190;
+  --primary: 15 118 110;
+  --primary-hover: 17 94 89;
+  --primary-light: 204 251 241;
+  --on-primary: 255 255 255;
+  color-scheme: light;
+}
+.acx-dash :focus-visible {
+  outline-color: rgb(var(--primary));
+}
+
+.acx-stage {
+  position: relative;
+  height: var(--acx-stage-h);
+  overflow: clip;
+  background: rgb(var(--acx-midnight));
+}
+
+.acx-layer {
+  position: absolute;
+  inset: 0;
+  /* No blanket will-change: 18 permanently promoted full-screen layers
+     exhaust compositor memory on mid-range phones. GSAP opacity/transform
+     tweens composite fine without it. */
+  contain: paint;
+}
+
+.acx-layer video,
+.acx-layer img.acx-poster {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+  backface-visibility: hidden;
+}
+
+/* Legibility scrim for overlay headlines; warm at the school, cool inside. */
+.acx-scrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(to top, rgb(var(--acx-midnight) / 0.72), transparent 46%),
+    linear-gradient(to bottom, rgb(var(--acx-midnight) / 0.42), transparent 26%);
+}
+
+.acx-headline {
+  overflow-wrap: break-word;
+  min-width: 0;
+  text-wrap: balance;
+  letter-spacing: -0.02em;
+  text-shadow: 0 2px 24px rgb(var(--acx-midnight) / 0.55);
+}
+
+.acx-glass {
+  background: rgb(var(--acx-midnight) / 0.44);
+  backdrop-filter: blur(14px) saturate(1.2);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  border: 1px solid rgb(var(--acx-paper) / 0.16);
+}
+
+/* backdrop-filter over full-screen scrubbing video forces a re-blur of
+   the moving frame every repaint — a known phone jank source. Phones get
+   a more opaque solid instead; the look barely changes over dark footage. */
+@media (max-width: 767px) {
+  .acx-glass {
+    background: rgb(var(--acx-midnight) / 0.72);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+.acx-btn-primary {
+  background: rgb(var(--acx-teal));
+  color: rgb(var(--acx-on-teal));
+  transition: background-color 160ms ease, transform 160ms ease;
+}
+.acx-btn-primary:hover {
+  background: rgb(var(--acx-sky));
+}
+.acx-btn-ghost {
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+.acx-btn-ghost:hover {
+  background: rgb(var(--acx-paper) / 0.14);
+}
+.acx-btn-primary:active,
+.acx-btn-ghost:active {
+  transform: translateY(1px);
+}
+
+.acx-progress {
+  transform-origin: left center;
+  background: linear-gradient(to right, rgb(var(--acx-teal)), rgb(var(--acx-sky)));
+}
+
+.acx-scroll-cue {
+  animation: acx-cue 2.2s ease-in-out infinite;
+}
+.acx-scroll-cue:hover {
+  animation-play-state: paused;
+}
+@keyframes acx-cue {
+  0%, 100% { transform: translateY(0); opacity: 0.85; }
+  50% { transform: translateY(6px); opacity: 1; }
+}
+
+/* Dashboard demo micro-motion: bars grow, panels settle, modules stagger. */
+.acx-bar {
+  transform-origin: bottom center;
+  animation: acx-grow 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes acx-grow {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}
+.acx-panel-in {
+  animation: acx-panel 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes acx-panel {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.acx-module {
+  animation: acx-panel 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Static / reduced-motion narrative */
+.acx-static {
+  background: rgb(var(--acx-cream));
+  color: rgb(var(--acx-ink));
+}
+.acx-static-hero {
+  background: rgb(var(--acx-midnight));
+  color: rgb(var(--acx-paper));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .acx-scroll-cue,
+  .acx-bar,
+  .acx-panel-in,
+  .acx-module {
+    animation: none;
+  }
+  .acx-btn-primary,
+  .acx-btn-ghost {
+    transition: none;
+  }
+}

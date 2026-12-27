@@ -1,0 +1,30 @@
+# Academix
+
+> Academix is school management software built for Nepali schools. Students, attendance, fees, examinations, report cards and IEMIS-format reports share one student record in a single web platform, with Nepali BS dates and role-based access for school administrators, teachers, students and guardians.
+
+## What it does
+
+- Students and guardians: admissions and every student record, organised in one place
+- Attendance: period-by-period marking with attendance reports
+- Fees: fee structures, invoices, receipts and payment history
+- Examinations: marks entry, grading and report cards
+- Reports and analytics: the whole school at a glance
+- IEMIS-format reports: prepared in IEMIS format, ready for the school to review and submit through the official channel (no automatic government synchronisation is claimed)
+- Timetable, library, transport and hostel management
+- Communication with guardians, staff and students, plus social media scheduling
+
+## Who it is for
+
+Nepali schools that want attendance, fees, results and reporting to agree with each other instead of living in separate registers and spreadsheets.
+
+## Access
+
+Accounts are provisioned by the school administrator; there is no public registration. Sign in with a school-issued account.
+
+## Links
+
+- Home: https://school-management-software-nabins-projects-7d87875d.vercel.app/
+- Sign in: https://school-management-software-nabins-projects-7d87875d.vercel.app/login
+- Privacy Policy: https://school-management-software-nabins-projects-7d87875d.vercel.app/privacy-policy
+- Terms of Service: https://school-management-software-nabins-projects-7d87875d.vercel.app/terms-of-service
+- Contact: https://school-management-software-nabins-projects-7d87875d.vercel.app/contact
