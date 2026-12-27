@@ -31,7 +31,7 @@ import { ScrollReveal } from "@/components/dashboard/scroll-reveal";
 import { disablePushOnThisDevice } from "@/lib/notification-client";
 import { Avatar, Button, Modal, Skeleton, ThemeToggle } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import { LEGAL, LEGAL_LINKS, legalPlaceholderFields, mergeLegalSettings } from "@/lib/legal";
+import { LEGAL, legalPlaceholderFields, mergeLegalSettings } from "@/lib/legal";
 
 const COLLAPSE_KEY = "academix-sidebar-collapsed";
 const GROUPS_KEY = "academix-sidebar-groups";
@@ -414,18 +414,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           )}
           <ScrollReveal />
         </main>
-        <footer className="no-print px-4 py-4 sm:px-6">
-          <nav
-            aria-label="Legal"
-            className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted"
-          >
-            {LEGAL_LINKS.map((l) => (
-              <Link key={l.href} href={l.href} className="py-1 transition-colors hover:text-primary">
-                {l.label}
-              </Link>
-            ))}
-          </nav>
-        </footer>
+        {/* No legal-links footer inside the app (Nabin, 2026-12-28);
+            legal pages stay reachable from Help & Support. */}
       </div>
       <Modal open={!termsAccepted} onClose={() => {}} title="Terms of Service">
         <div className="space-y-4 text-sm text-on-surface-v2">
