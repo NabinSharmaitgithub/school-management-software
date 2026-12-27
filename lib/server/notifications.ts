@@ -175,7 +175,7 @@ export function decodeDoc(doc: { name?: string; fields?: Record<string, FsValue>
   return out;
 }
 
-class FirestoreAdmin {
+export class FirestoreAdmin {
   constructor(
     private token: string,
     private projectId: string
@@ -301,9 +301,56 @@ class FirestoreAdmin {
   async delete(collection: string, id: string) {
     await this.call(`/${collection}/${encodeURIComponent(id)}`, { method: "DELETE" });
   }
+
+  /** Raw documents (id + REST fields) for backup export. Throws on failure
+   *  so a backup can never silently omit a collection. */
+  async listRaw(
+    collection: string
+  ): Promise<{ id: string; fields: Record<string, unknown> }[]> {
+    const out: { id: string; fields: Record<string, unknown> }[] = [];
+    let pageToken = "";
+    for (;;) {
+      const qs = new URLSearchParams({ pageSize: "300" });
+      if (pageToken) qs.set("pageToken", pageToken);
+      const res = await this.call(`/${collection}?${qs}`);
+      if (!res?.ok) throw new Error(`Firestore list ${collection} failed (${res?.status})`);
+      const data = (await res.json().catch(() => null)) as {
+        documents?: { name?: string; fields?: Record<string, unknown> }[];
+        nextPageToken?: string;
+      } | null;
+      for (const d of data?.documents ?? []) {
+        out.push({
+          id: (d.name ?? "").split("/").pop() ?? "",
+          fields: d.fields ?? {},
+        });
+      }
+      if (!data?.nextPageToken) break;
+      pageToken = data.nextPageToken;
+    }
+    return out;
+  }
+
+  /** Batched writes via :commit (max 500 per call; caller chunks). */
+  async commitWrites(
+    writes: (
+      | { update: { name: string; fields: Record<string, unknown> } }
+      | { delete: string }
+    )[]
+  ): Promise<void> {
+    if (writes.length === 0) return;
+    const res = await this.call(`:commit`, {
+      method: "POST",
+      body: JSON.stringify({ writes }),
+    });
+    if (!res?.ok) throw new Error(`Firestore commit failed (${res?.status})`);
+  }
+
+  docName(collection: string, id: string): string {
+    return `projects/${this.projectId}/databases/(default)/documents/${collection}/${id}`;
+  }
 }
 
-async function adminDb(): Promise<FirestoreAdmin | null> {
+export async function adminDb(): Promise<FirestoreAdmin | null> {
   const projectId = serverProjectId();
   if (!projectId) return null;
   const token = await googleAccessToken();

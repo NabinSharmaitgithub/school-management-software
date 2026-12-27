@@ -264,3 +264,29 @@ These are NOT enabled by code; an admin with console access must do them:
 8. **Monitoring:** Vercel → project → Logs/Alerts for function errors and
    cron failures (`/api/notifications/cron`, `/api/social/cron`); the app
    logs error digests only (no personal data) from its error page.
+
+## 9. In-app Backup & Restore (Admin Settings → Backup)
+
+Admins can download a full backup and restore it from the app itself.
+The backup is one versioned JSON file with every school collection
+(students, staff + payroll, fees, marks, attendance, settings incl.
+legal, user roles, audit history, IEMIS, social posts, …) in raw
+Firestore form, so IDs and timestamps restore exactly.
+
+- **Never included:** login accounts/passwords, API secrets, social
+  OAuth tokens, push device tokens, notification queues. Photo/document
+  files stay in Cloudinary; only their links are backed up.
+- **Restore replaces** current data in each backed-up collection with
+  the backup contents (records created after the backup are removed),
+  except append-only audit/history collections and user records, which
+  are merged by ID and never deleted. The restoring admin's own user
+  record is never overwritten, so admin access cannot be lost.
+- Downloads and restores are Admin-only (verified server-side),
+  rate-limited and written to the audit log. Uploads are validated
+  strictly (format, version, collections, document shapes, size caps:
+  20 MB compressed / 100 MB JSON).
+- The file contains sensitive personal data (including payroll and
+  identity-document links). Store backups encrypted/offline, keep
+  several dated copies, and download a fresh backup before restoring.
+  This complements — not replaces — Firestore PITR/scheduled backups
+  in section 8.

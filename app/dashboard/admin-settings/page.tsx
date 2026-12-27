@@ -4,20 +4,16 @@
  * Admin Settings — honest version.
  * School identity lives ONLY in Settings (settings/school); this page
  * reads it, never duplicates it. No feature toggles that control nothing,
- * no invented activity, no fake backup system: Backup is a real JSON
- * data export, restore points at the Firebase Console.
+ * no invented activity. Backup is a real full-data export with an
+ * in-app restore (Admin Settings -> Backup).
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Download, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import {
-  deleteUserRecord, getAdminSettings, getPayslips, getSchoolSettings, listAnnouncements,
-  listAssignments, listAttendance, listBooks, listClasses, listExamSessions,
-  listExams, listFeeStructures, listHostelFees, listInvoices, listLoans,
-  listMarks, listPayments, listRooms, listRouteAssignments, listRoutes,
-  listStaff, listStudents, listSubjects, listTimetable, listUsers,
-  listVehicles, saveAdminSettings, updateSchoolSettings, updateUserRole,
-  getLegalSettings, saveLegalSettings,
+  deleteUserRecord, getAdminSettings, getSchoolSettings, listClasses,
+  listSubjects, listUsers, saveAdminSettings, updateSchoolSettings,
+  updateUserRole, getLegalSettings, saveLegalSettings,
 } from "@/lib/data";
 import {
   LEGAL, LEGAL_EDITABLE_FIELDS, legalPlaceholderFields, mergeLegalSettings,
@@ -28,6 +24,7 @@ import type { Class, SchoolSettings, Subject, UserRecord, UserRole } from "@/lib
 import { useTeacherScope } from "@/components/dashboard/teacher-scope";
 import { AdminNotifications } from "@/components/dashboard/admin-notifications";
 import { DataRequestsAdmin } from "@/components/dashboard/privacy-requests";
+import { BackupRestore } from "@/components/dashboard/backup-restore";
 import {
   Alert, Button, Card, Field, Input, Modal, PageHeader, Select, Skeleton,
   StatusPill, Tabs, Textarea, Toast,
@@ -76,7 +73,6 @@ export default function AdminSettingsPage() {
   const [grades, setGrades] = useState<GradeRow[]>(defaultGrades());
   const [q, setQ] = useState("");
   const [confirmDeleteUser, setConfirmDeleteUser] = useState<UserRecord | null>(null);
-  const [exporting, setExporting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [legalForm, setLegalForm] = useState<Record<LegalEditableField, string>>(
     () => Object.fromEntries(LEGAL_EDITABLE_FIELDS.map((f) => [f, ""])) as Record<LegalEditableField, string>,
@@ -170,49 +166,6 @@ export default function AdminSettingsPage() {
       setSaved("Legal details saved. The public legal pages now show them.");
       setError("");
     } catch (e) { setError((e as Error).message); } finally { setSaving(false); }
-  }
-
-  async function onExport() {
-    setExporting(true);
-    setError("");
-    try {
-      // Fetch everything fresh at export time — page state (users/classes/
-      // subjects/school) can be stale if records changed since load.
-      const [students, staff, invoices, payments, marks, attendance, feeStructures,
-        exams, examSessions, timetable, rooms, hostelFees, routes, routeAssignments,
-        vehicles, freshUsers, freshClasses, freshSubjects, freshSchool,
-        assignments, announcements, payslips, books, loans] =
-        await Promise.all([
-          listStudents(), listStaff(), listInvoices(), listPayments(), listMarks(),
-          listAttendance(), listFeeStructures(), listExams(), listExamSessions(),
-          listTimetable(), listRooms(), listHostelFees(), listRoutes(),
-          listRouteAssignments(), listVehicles(), listUsers(), listClasses(),
-          listSubjects(), getSchoolSettings(), listAssignments(),
-          listAnnouncements({ isAdmin: true }), getPayslips(), listBooks(), listLoans(),
-        ]);
-      const payload = {
-        exported_at: new Date().toISOString(),
-        exported_on_nepal_date: todayLocal(),
-        note: "JSON data export from Academix. Not a full Firestore backup; restore via Firebase Console managed export/import.",
-        school_settings: freshSchool, users: freshUsers, classes: freshClasses,
-        subjects: freshSubjects, students, staff,
-        invoices, payments, marks, attendance, fee_structures: feeStructures,
-        exams, exam_sessions: examSessions, timetable, assignments,
-        announcements, payslips, books, loans,
-        hostel_rooms: rooms, hostel_fees: hostelFees,
-        routes, route_assignments: routeAssignments, vehicles,
-      };
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `academix-export-${todayLocal()}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-      setSaved("Data export downloaded.");
-    } catch (e) {
-      setError((e as Error).message || "Export failed.");
-    } finally { setExporting(false); }
   }
 
   if (!scope.ready || loading) {
@@ -527,33 +480,7 @@ export default function AdminSettingsPage() {
         </div>
       )}
 
-      {tab === "Backup" && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <Card className="space-y-3 p-5">
-            <h2 className="text-base font-bold tracking-tight text-on-surface">Export school data (JSON)</h2>
-            <p className="text-sm text-muted">
-              Downloads students, staff, classes, subjects, users, invoices, payments,
-              marks, attendance, fee structures, exams and sessions, timetable,
-              assignments, announcements, payslips, library, hostel and transport
-              records you can read as admin. This is a data export, not a full
-              Firestore backup.
-            </p>
-            <Button onClick={() => void onExport()} disabled={exporting} title={exporting ? "Preparing export…" : undefined}>
-              <Download className="h-4 w-4" aria-hidden="true" />
-              {exporting ? "Exporting…" : "Download JSON export"}
-            </Button>
-          </Card>
-          <Card className="space-y-3 p-5">
-            <h2 className="text-base font-bold tracking-tight text-on-surface">Restore &amp; automatic backups</h2>
-            <p className="text-sm text-muted">
-              Restore and scheduled backups are not available in this app. Use the Firebase
-              Console&rsquo;s managed Firestore export/import (and scheduled backups on
-              supported plans) for real backup and restore. No automatic backup is running
-              from this page.
-            </p>
-          </Card>
-        </div>
-      )}
+      {tab === "Backup" && <BackupRestore />}
 
       <Modal open={!!confirmDeleteUser} onClose={() => setConfirmDeleteUser(null)} title="Delete user record?">
         <p className="mb-6 text-sm text-on-surface-v2">
