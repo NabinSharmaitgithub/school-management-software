@@ -197,11 +197,12 @@ const CSS = `/* Hallmark · v2.0.0 · custom direction (Nabin-supplied Orbit Car
 .oh-m .m-chips{display:flex;flex-wrap:wrap;gap:7px;justify-content:center;margin-top:26px}
 .oh-m .m-chips span{font-size:13px;font-weight:500;color:#0f766e;background:#ccfbf1;border-radius:999px;padding:8px 13px}
 .oh-m .m-corner{text-align:center;color:#6f6e6a;font-size:15px;line-height:21px;margin-top:28px}
-.oh-m .m-scene{position:relative;height:312px;margin-top:30px;perspective:650px;perspective-origin:50% 46%}
-.oh-m .m-centre{position:absolute;left:50%;top:50%;width:min(238px,64vw);transform:translate(-50%,-50%)}
+.oh-m .m-scene{position:relative;height:336px;margin-top:30px;perspective:800px;perspective-origin:50% 50%}
+.oh-m .m-world{position:absolute;inset:0;transform-style:preserve-3d}
+.oh-m .m-centre{position:absolute;left:50%;top:47%;width:min(204px,56vw);transform:translate(-50%,-50%) translateZ(0)}
 .oh-m .m-centre .frame{border-radius:18px;overflow:hidden;background:#0f172a;box-shadow:0 24px 44px -24px rgba(15,23,42,.45);transform:rotate(-1.2deg)}
 .oh-m .m-centre img{display:block;width:100%;height:auto;aspect-ratio:720/520;object-fit:cover;object-position:top center}
-.oh-m .m-ringwrap{position:absolute;left:50%;top:55%;width:0;height:0;transform-style:preserve-3d;animation:oh-ringin 1.6s cubic-bezier(.2,.8,.2,1) .5s both}
+.oh-m .m-ringwrap{position:absolute;left:50%;top:62%;width:0;height:0;transform-style:preserve-3d;animation:oh-ringin 1.6s cubic-bezier(.2,.8,.2,1) .5s both}
 .oh-m .m-orb{position:absolute;left:0;top:0;transform-style:preserve-3d;transform:rotateX(15.7deg) rotateZ(-2.8deg)}
 .oh-m .spin,.oh-m .pnl{position:absolute;left:0;top:0;transform-style:preserve-3d}
 .oh-m .path{position:absolute;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(30,30,30,.15);clip-path:inset(0 0 50% 0)}
@@ -211,11 +212,11 @@ const CSS = `/* Hallmark · v2.0.0 · custom direction (Nabin-supplied Orbit Car
 .oh-m .pn.tile{background:#e8e6e1 center/cover no-repeat;box-shadow:inset 0 0 0 2px rgba(255,255,255,.6)}
 .oh-m .pn.tile .tag{position:absolute;left:8px;bottom:7px;background:rgba(15,23,42,.88);color:#fff;font-size:11.5px;font-weight:600;letter-spacing:-.01em;padding:3px 9px;border-radius:999px;white-space:nowrap}
 .oh-m .pn .ct{position:absolute;inset:0;transition:opacity .35s}
-.oh-m .bk .pn .ct,.oh-m .bk .pn .tag{opacity:0}
-.oh-m .bk .pn,.oh-m .bk .pn.tile{background:#ebebe9!important;box-shadow:none}
-.oh-m .pn i{position:absolute;left:9px;top:9px;width:24px;height:24px;border-radius:7px;display:grid;place-items:center;box-shadow:inset 0 1px 0 rgba(255,255,255,.55);color:#0b2b28}
+.oh-m .pnl{transition:opacity .45s ease}
+.oh-m .bk{opacity:0}
+.oh-m .pn i{position:absolute;left:8px;top:8px;width:21px;height:21px;border-radius:7px;display:grid;place-items:center;box-shadow:inset 0 1px 0 rgba(255,255,255,.55);color:#0b2b28}
 .oh-m .pn i svg{width:13px;height:13px}
-.oh-m .pn b{position:absolute;left:10px;bottom:8px;font-size:14px;font-weight:600;letter-spacing:-.02em;color:#191919;line-height:16px;white-space:nowrap}
+.oh-m .pn b{position:absolute;left:9px;bottom:7px;font-size:12.5px;font-weight:600;letter-spacing:-.02em;color:#191919;line-height:16px;white-space:nowrap}
 .oh-m .ic-t{background:linear-gradient(150deg,#99f6e4,#14b8a6)}.oh-m .ic-n{background:linear-gradient(150deg,#b9d4ff,#2563eb);color:#fff}.oh-m .ic-s{background:linear-gradient(150deg,#bae6fd,#38bdf8)}.oh-m .ic-a{background:linear-gradient(150deg,#fde68a,#f59e0b)}.oh-m .ic-r{background:linear-gradient(150deg,#fecdd3,#f43f5e);color:#fff}.oh-m .ic-v{background:linear-gradient(150deg,#ddd6fe,#8b5cf6);color:#fff}
 @media (prefers-reduced-motion:reduce){.oh-m *,.oh-m *::before{animation:none!important}}
 }
@@ -258,19 +259,18 @@ function inner(k: string, x: any, W: string, H: number) {
   return '<div class="pn ' + k + '" style="width:' + W + 'px;height:' + H + 'px"></div>';
 }
 
-// Mobile ring: same circling animation, fewer and larger panels so labels
-// stay legible at 360-430px. 10 features, 36 degrees apart, R=148.
+// Mobile ring: same circling animation, 8 smaller panels 45 degrees apart
+// (R=120) circling around the dashboard with clear space, back panels
+// faded out instead of blank slabs, one consistent card label style.
 const MP: Panel[] = [
-  [-18,33,-14,66,'card',['ic-t','students','Students']],
-  [18,33,10,62,'card',['ic-n','attendance','Attendance']],
-  [54,33,-4,68,'card',['ic-a','fees','Fees']],
-  [90,33,16,64,'tile',['transport','Transport']],
-  [126,33,-10,66,'card',['ic-s','exams','Exams']],
-  [162,33,6,62,'card',['ic-v','reports','Reports']],
-  [198,33,-16,68,'card',['ic-t','iemis','IEMIS']],
-  [234,33,12,64,'tile',['hostel','Hostel']],
-  [270,33,0,66,'tile',['timetable','Timetable']],
-  [306,33,-6,62,'tile',['social','Social Media']],
+  [-22.5,33,-6,54,'card',['ic-t','students','Students']],
+  [22.5,33,4,52,'card',['ic-n','attendance','Attendance']],
+  [67.5,33,-2,55,'card',['ic-a','fees','Fees']],
+  [112.5,33,6,52,'card',['ic-s','exams','Exams']],
+  [157.5,33,-6,54,'card',['ic-v','reports','Reports']],
+  [202.5,33,3,52,'card',['ic-t','iemis','IEMIS']],
+  [247.5,33,-3,55,'card',['ic-n','transport','Transport']],
+  [292.5,33,5,52,'card',['ic-r','hostel','Hostel']],
 ];
 
 function innerMobile(k: string, x: any, W: string, H: number) {
@@ -360,7 +360,7 @@ export function OrbitHero({ onJourney, onFeatures, ringSeconds = 46, className }
 
   // Same circling ring on phones: fewer, larger panels around the dashboard.
   useLayoutEffect(() => {
-    return buildRing(mSpinRef.current!, mRoot.current!, MP, 148, ringSeconds, innerMobile, -26);
+    return buildRing(mSpinRef.current!, mRoot.current!, MP, 120, ringSeconds, innerMobile, -20);
   }, [ringSeconds]);
 
   const journey = onJourney
@@ -457,6 +457,7 @@ export function OrbitHero({ onJourney, onFeatures, ringSeconds = 46, className }
           <a {...journey} className="m-watch"><i><svg aria-hidden viewBox="0 0 8 8"><path d="M1 .6v6.8L7 4z" fill="#fff" /></svg></i>Explore modules</a>
         </div>
         <div className="m-scene" aria-hidden>
+          <div className="m-world">
           <div className="m-centre">
             <div className="frame">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -465,6 +466,7 @@ export function OrbitHero({ onJourney, onFeatures, ringSeconds = 46, className }
             </div>
           </div>
           <div className="m-ringwrap"><div className="m-orb"><div className="spin" ref={mSpinRef} /></div></div>
+          </div>
         </div>
         <div className="m-chips" aria-label="Modules">
           {MODULE_CHIPS.map((m) => <span key={m}>{m}</span>)}
