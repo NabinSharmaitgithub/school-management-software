@@ -23,8 +23,8 @@ Accounts are provisioned by the school administrator; there is no public registr
 
 ## Links
 
-- Home: https://school-management-software-nabins-projects-7d87875d.vercel.app/
-- Sign in: https://school-management-software-nabins-projects-7d87875d.vercel.app/login
-- Privacy Policy: https://school-management-software-nabins-projects-7d87875d.vercel.app/privacy-policy
-- Terms of Service: https://school-management-software-nabins-projects-7d87875d.vercel.app/terms-of-service
-- Contact: https://school-management-software-nabins-projects-7d87875d.vercel.app/contact
+- Home: https://academixgo.vercel.app/
+- Sign in: https://academixgo.vercel.app/login
+- Privacy Policy: https://academixgo.vercel.app/privacy-policy
+- Terms of Service: https://academixgo.vercel.app/terms-of-service
+- Contact: https://academixgo.vercel.app/contact

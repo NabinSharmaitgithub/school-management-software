@@ -8,7 +8,7 @@
  */
 export const SITE_URL = (
   process.env.NEXT_PUBLIC_APP_URL ||
-  "https://school-management-software-nabins-projects-7d87875d.vercel.app"
+  "https://academixgo.vercel.app"
 ).replace(/\/+$/, "");
 
 /** Public, indexable content only — no dashboard, API or auth pages. */
