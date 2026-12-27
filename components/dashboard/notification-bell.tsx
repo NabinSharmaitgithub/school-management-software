@@ -169,7 +169,7 @@ export function NotificationBell({
         <div
           role="region"
           aria-label="Notification centre"
-          className="absolute right-0 top-full z-50 mt-2 w-[min(24rem,calc(100vw-2rem))] rounded-lg border border-border bg-surface p-3 shadow-lg"
+          className="fixed inset-x-3 top-[4.75rem] z-50 max-h-[calc(100dvh-6rem)] overflow-y-auto rounded-lg border border-border bg-surface p-3 shadow-lg sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:max-h-none sm:w-[min(24rem,calc(100vw-2rem))] sm:overflow-visible"
         >
           <div className="flex items-center justify-between gap-2 px-1">
             <p className="text-sm font-semibold text-on-surface">Notifications</p>
