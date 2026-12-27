@@ -10,6 +10,7 @@ export const metadata: Metadata = {
   title: "Academix Portal",
   description: "School Management System",
   // Public Google Search Console ownership token (safe in code).
+  icons: { icon: [{ url: "/icon-192.png", sizes: "192x192", type: "image/png" }] },
   verification: { google: "XBv0qIzHvI-_Fabf0WRKZW9-O3jHOuBw5eNsQfGYJvA" },
 };
 

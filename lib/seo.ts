@@ -23,3 +23,21 @@ export const PUBLIC_PATHS = [
   "/data-deletion",
   "/contact",
 ] as const;
+
+/** Explicit index/follow + canonical for public pages in the sitemap. */
+export function publicPageMetadata(path: string, title: string, description: string) {
+  return {
+    title,
+    description,
+    alternates: { canonical: path },
+    robots: {
+      index: true,
+      follow: true,
+      googleBot: { index: true, follow: true, "max-image-preview": "large" as const, "max-snippet": -1 },
+    },
+    openGraph: { title, description, url: path, siteName: "Academix", locale: "en_NP", type: "website" as const },
+  };
+}
+
+/** Private/app routes: never indexed (robots.txt also disallows them). */
+export const PRIVATE_ROBOTS = { index: false, follow: false } as const;
