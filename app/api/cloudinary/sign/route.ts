@@ -6,6 +6,7 @@ import {
   uploadFolderPolicy,
   canUploadToFolder,
   parseAuthenticatedDocumentUrl,
+  parseCloudinaryAssetUrl,
 } from "@/lib/security";
 import { firebaseServerConfig, verifyCaller } from "@/lib/server/firebase-auth";
 import { readJsonCapped } from "@/lib/server/notification-route";
@@ -94,9 +95,10 @@ export async function POST(req: NextRequest) {
   if (!rateLimit(`sign-pre:ip:${ip}`, 240, 60_000).allowed) {
     return jsonError("Too many requests.", 429);
   }
-  const body = (await readJsonCapped(req, 4096)) as {
+  const body = (await readJsonCapped(req, 16384)) as {
     folder?: unknown;
     deliveryUrl?: unknown;
+    deleteUrls?: unknown;
   } | null;
   if (!body) return jsonError("A valid upload folder is required.", 400);
 
@@ -104,15 +106,17 @@ export async function POST(req: NextRequest) {
   // per-document read (a student page mints several), so it gets its own,
   // roomier bucket. Both are checked before any signing happens.
   const isDelivery = body.deliveryUrl !== undefined;
+  const isDelete = body.deleteUrls !== undefined;
   const limit = isDelivery ? 240 : 30;
-  if (!rateLimit(`${isDelivery ? "deliver" : "sign"}:ip:${ip}`, limit, 60_000).allowed) {
+  const bucket = isDelete ? "delete" : isDelivery ? "deliver" : "sign";
+  if (!rateLimit(`${bucket}:ip:${ip}`, limit, 60_000).allowed) {
     return jsonError("Too many requests.", 429);
   }
 
   const user = await verifyCaller(req.headers.get("authorization"));
   if (!user) return jsonError("Invalid or expired sign-in.", 401);
 
-  if (!rateLimit(`${isDelivery ? "deliver" : "sign"}:uid:${user.uid}`, limit, 60_000).allowed) {
+  if (!rateLimit(`${bucket}:uid:${user.uid}`, limit, 60_000).allowed) {
     return jsonError("Too many requests.", 429);
   }
 
@@ -135,6 +139,46 @@ export async function POST(req: NextRequest) {
       {
         url: `https://res.cloudinary.com/${cloudName}/image/authenticated/s--${signature}--/${parsed.path}`,
       },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  // Asset deletion (data-deletion completeness): Admin only, only our own
+  // allowlisted-folder assets, max 20 per call. Destroy is signed with the
+  // API secret server-side; the client never sees it.
+  if (isDelete) {
+    if (user.role !== "Admin") {
+      return jsonError("Only admins can delete uploaded files.", 403);
+    }
+    if (!Array.isArray(body.deleteUrls) || body.deleteUrls.length > 20) {
+      return jsonError("deleteUrls must be an array of at most 20 URLs.", 400);
+    }
+    let deleted = 0;
+    for (const value of body.deleteUrls) {
+      const asset = parseCloudinaryAssetUrl(value, cloudName);
+      if (!asset) continue;
+      const timestamp = Math.floor(Date.now() / 1000);
+      const toSign = `public_id=${asset.publicId}&timestamp=${timestamp}&type=${asset.type}${apiSecret}`;
+      const signature = createHash("sha1").update(toSign, "utf8").digest("hex");
+      const form = new FormData();
+      form.append("public_id", asset.publicId);
+      form.append("type", asset.type);
+      form.append("timestamp", String(timestamp));
+      form.append("api_key", cloudinaryApiKey);
+      form.append("signature", signature);
+      try {
+        const res = await fetch(
+          `https://api.cloudinary.com/v1_1/${cloudName}/image/destroy`,
+          { method: "POST", body: form, signal: AbortSignal.timeout(15_000) }
+        );
+        const data = (await res.json().catch(() => ({}))) as { result?: string };
+        if (data.result === "ok" || data.result === "not found") deleted += 1;
+      } catch {
+        // Best effort per asset; count only confirmed deletions.
+      }
+    }
+    return NextResponse.json(
+      { deleted, requested: body.deleteUrls.length },
       { headers: { "Cache-Control": "no-store" } }
     );
   }

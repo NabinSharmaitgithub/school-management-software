@@ -14,6 +14,7 @@ import {
   uploadFolderPolicy,
   canUploadToFolder,
   parseAuthenticatedDocumentUrl,
+  parseCloudinaryAssetUrl,
   safeCloudinaryUrl,
 } from "@/lib/security";
 
@@ -217,6 +218,24 @@ describe("upload folder policies", () => {
     expect(parseAuthenticatedDocumentUrl(`${base}/students/../settings/logo.jpg`, "myschool")).toBeNull();
     expect(parseAuthenticatedDocumentUrl("not a url", "myschool")).toBeNull();
     expect(parseAuthenticatedDocumentUrl(undefined, "myschool")).toBeNull();
+  });
+
+  it("parses only our own asset URLs for deletion", () => {
+    expect(parseCloudinaryAssetUrl(
+      "https://res.cloudinary.com/myschool/image/authenticated/v1700000000/students/abc123.pdf", "myschool"))
+      .toEqual({ publicId: "students/abc123", type: "authenticated" });
+    expect(parseCloudinaryAssetUrl(
+      "https://res.cloudinary.com/myschool/image/upload/photos/students/abc123.jpg", "myschool"))
+      .toEqual({ publicId: "photos/students/abc123", type: "upload" });
+    expect(parseCloudinaryAssetUrl(
+      "https://res.cloudinary.com/other/image/upload/students/abc123.jpg", "myschool")).toBeNull();
+    expect(parseCloudinaryAssetUrl(
+      "https://res.cloudinary.com/myschool/image/upload/evil/abc123.jpg", "myschool")).toBeNull();
+    expect(parseCloudinaryAssetUrl(
+      "https://res.cloudinary.com/myschool/image/authenticated/s--deadbeef--/students/abc123.jpg", "myschool")).toBeNull();
+    expect(parseCloudinaryAssetUrl(
+      "https://res.cloudinary.com/myschool/image/upload/students/../settings/logo.jpg", "myschool")).toBeNull();
+    expect(parseCloudinaryAssetUrl("https://example.com/x.jpg", "myschool")).toBeNull();
   });
 });
 

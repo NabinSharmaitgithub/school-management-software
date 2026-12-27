@@ -1004,7 +1004,7 @@ export function parseEvent(raw: unknown): NotificationEvent | null {
       return {
         kind: "attendance_absent",
         date: e.date,
-        class_id: typeof e.class_id === "string" ? e.class_id : undefined,
+        class_id: typeof e.class_id === "string" && e.class_id.length <= 200 ? e.class_id : undefined,
         student_ids: ids,
         occurrence: occurrence(e),
       };
@@ -1152,6 +1152,18 @@ export async function processNotificationEvent(
       db.get("settings", "notifications_private"),
       needsScope ? db.list("assignments") : Promise.resolve([]),
     ]);
+  // Guardian SMS consent recorded at admission: an explicit "no"
+  // (guardian_consent.sms === false) is honoured as an opt-out for that
+  // student's phone, alongside the admin-managed opt-out list. Students
+  // with no recorded consent keep operational SMS (existing behaviour).
+  const consentOptOutPhones = new Set<string>();
+  for (const st of students as Record<string, unknown>[]) {
+    const consent = st.guardian_consent as { sms?: unknown } | undefined;
+    if (consent?.sms === false && typeof st.phone === "string") {
+      const n = normalizeNepalPhone(st.phone);
+      if (n) consentOptOutPhones.add(n);
+    }
+  }
   const school = mergeSchoolNotificationSettings(
     schoolSettings as SchoolNotificationSettings | null,
     privateSettings as SchoolNotificationSettings | null,
@@ -1398,7 +1410,7 @@ export async function processNotificationEvent(
         const deliveryId = dedupeKey([job.dedupeBase, recipient.key, "sms"]);
         let status: string;
         if (!channelAllowed(prefs, school, job.category, "sms")) status = "skipped_opt_out";
-        else if (isPhoneOptedOut(phone, school?.sms_opt_out_phones)) status = "skipped_opt_out";
+        else if (isPhoneOptedOut(phone, school?.sms_opt_out_phones) || (phone && consentOptOutPhones.has(phone))) status = "skipped_opt_out";
         else if (!phone) status = "skipped_no_phone";
         else if (smsPhonesDone.has(phone)) status = "skipped_duplicate_phone";
         else if (!smsProvider()?.configured) status = "not_configured";

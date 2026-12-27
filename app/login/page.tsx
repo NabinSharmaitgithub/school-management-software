@@ -47,7 +47,7 @@ function mapAuthError(code?: string): string {
   if (code === "auth/invalid-credential" || code === "auth/user-not-found" || code === "auth/wrong-password")
     return "Invalid email or password.";
   if (code === "auth/invalid-email") return "Please enter a valid email address.";
-  if (code === "auth/user-disabled") return "This account has been disabled. Contact your school administrator.";
+  if (code === "auth/user-disabled") return "Invalid email or password."; // same as bad credentials: no account-existence leak
   if (code === "auth/too-many-requests") return "Too many failed attempts. Please try again later.";
   if (code === "auth/network-request-failed") return "Network error. Check your connection and try again.";
   return "Sign-in failed. Please try again.";

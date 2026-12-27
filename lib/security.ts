@@ -244,6 +244,43 @@ export function parseAuthenticatedDocumentUrl(
 }
 
 /**
+ * Parse one of OUR Cloudinary asset URLs (any allowlisted upload folder,
+ * public or authenticated delivery) back to { publicId, type } for
+ * server-side deletion. Returns null for other clouds/hosts, signed
+ * delivery URLs, unknown folders, or traversal. Deletion itself is
+ * Admin-only in the sign route; this parser only bounds what can be named.
+ */
+export function parseCloudinaryAssetUrl(
+  value: unknown,
+  cloudName: string
+): { publicId: string; type: "upload" | "authenticated" } | null {
+  if (typeof value !== "string" || !cloudName) return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.hostname !== "res.cloudinary.com") return null;
+  const match = new RegExp(
+    `^/${cloudName}/image/(upload|authenticated)/(.+)$`
+  ).exec(url.pathname);
+  if (!match) return null;
+  let rest = decodeURIComponent(match[2]).replace(/^v\d+\//, "");
+  if (rest.startsWith("s--")) return null; // signed delivery URL, not stored form
+  const ext = /\.([a-z0-9]+)$/.exec(rest);
+  if (!ext) return null;
+  rest = rest.slice(0, -ext[0].length);
+  const segments = rest.split("/");
+  const id = segments[segments.length - 1];
+  const folder = segments.slice(0, -1).join("/");
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(id)) return null;
+  if (folder && !(ALLOWED_UPLOAD_FOLDERS as readonly string[]).includes(folder))
+    return null;
+  return { publicId: rest, type: match[1] as "upload" | "authenticated" };
+}
+
+/**
  * Validate a client-supplied Cloudinary public_id: a single path segment of
  * word characters/dashes. Returns the value, or null if it must be rejected
  * (slashes, dots, traversal, empty, over-long). Prefer server-generated ids.

@@ -639,17 +639,22 @@ export async function listDocs<T>(c: ReturnType<typeof col[keyof typeof col]>): 
 /** Paginated list. Returns { items, lastDoc, hasMore }.
  * Pass `lastDoc` (a QueryDocumentSnapshot from a previous page) to continue.
  */
+/** Hard cap so a caller can never request an unbounded page (audit 6.4). */
+function clampPageSize(pageSize: number): number {
+  return Math.min(200, Math.max(1, Math.floor(pageSize) || 1));
+}
+
 export async function listDocsPaginated<T>(
   c: ReturnType<typeof col[keyof typeof col]>,
   pageSize: number,
   lastDoc?: QueryDocumentSnapshot | null
 ): Promise<{ items: (T & { id: string })[]; lastDoc: QueryDocumentSnapshot | null; hasMore: boolean }> {
-  const baseQuery = query(c, limit(pageSize));
+  const baseQuery = query(c, limit(clampPageSize(pageSize)));
   const q = lastDoc ? query(baseQuery, startAfter(lastDoc)) : baseQuery;
   const snap = await getDocs(q);
   const items = snap.docs.map((d) => ({ id: d.id, ...(d.data() as T) }));
   const last = snap.docs[snap.docs.length - 1] ?? null;
-  const hasMore = snap.docs.length === pageSize && !!last;
+  const hasMore = snap.docs.length === clampPageSize(pageSize) && !!last;
   return { items, lastDoc: last, hasMore };
 }
 
@@ -659,7 +664,7 @@ export async function listStudentsPaginated(
   lastDoc?: QueryDocumentSnapshot | null,
   { includeArchived = false }: { includeArchived?: boolean } = {}
 ): Promise<{ items: Student[]; lastDoc: QueryDocumentSnapshot | null; hasMore: boolean }> {
-  const baseQuery = query(col.students(), orderBy("name"), limit(pageSize));
+  const baseQuery = query(col.students(), orderBy("name"), limit(clampPageSize(pageSize)));
   const q = lastDoc ? query(baseQuery, startAfter(lastDoc)) : baseQuery;
   const snap = await getDocs(q);
   let items = snap.docs.map((d) => ({ ...(d.data() as Student), id: d.id }));
@@ -667,7 +672,7 @@ export async function listStudentsPaginated(
     items = items.filter((s) => !s.archived);
   }
   const last = snap.docs[snap.docs.length - 1] ?? null;
-  const hasMore = snap.docs.length === pageSize && !!last;
+  const hasMore = snap.docs.length === clampPageSize(pageSize) && !!last;
   return { items, lastDoc: last, hasMore };
 }
 
@@ -676,12 +681,12 @@ export async function listPaymentsPaginated(
   pageSize: number,
   lastDoc?: QueryDocumentSnapshot | null
 ): Promise<{ items: Payment[]; lastDoc: QueryDocumentSnapshot | null; hasMore: boolean }> {
-  const baseQuery = query(col.payments(), orderBy("date", "desc"), limit(pageSize));
+  const baseQuery = query(col.payments(), orderBy("date", "desc"), limit(clampPageSize(pageSize)));
   const q = lastDoc ? query(baseQuery, startAfter(lastDoc)) : baseQuery;
   const snap = await getDocs(q);
   const items = snap.docs.map((d) => ({ ...(d.data() as Payment), id: d.id }));
   const last = snap.docs[snap.docs.length - 1] ?? null;
-  const hasMore = snap.docs.length === pageSize && !!last;
+  const hasMore = snap.docs.length === clampPageSize(pageSize) && !!last;
   return { items, lastDoc: last, hasMore };
 }
 
@@ -690,12 +695,12 @@ export async function listInvoicesPaginated(
   pageSize: number,
   lastDoc?: QueryDocumentSnapshot | null
 ): Promise<{ items: FeeInvoice[]; lastDoc: QueryDocumentSnapshot | null; hasMore: boolean }> {
-  const baseQuery = query(col.fee_invoices(), limit(pageSize));
+  const baseQuery = query(col.fee_invoices(), limit(clampPageSize(pageSize)));
   const q = lastDoc ? query(baseQuery, startAfter(lastDoc)) : baseQuery;
   const snap = await getDocs(q);
   const items = snap.docs.map((d) => ({ ...(d.data() as FeeInvoice), id: d.id }));
   const last = snap.docs[snap.docs.length - 1] ?? null;
-  const hasMore = snap.docs.length === pageSize && !!last;
+  const hasMore = snap.docs.length === clampPageSize(pageSize) && !!last;
   return { items, lastDoc: last, hasMore };
 }
 
@@ -704,12 +709,12 @@ export async function listAttendancePaginated(
   pageSize: number,
   lastDoc?: QueryDocumentSnapshot | null
 ): Promise<{ items: AttendanceEntry[]; lastDoc: QueryDocumentSnapshot | null; hasMore: boolean }> {
-  const baseQuery = query(col.attendance(), orderBy("date", "desc"), limit(pageSize));
+  const baseQuery = query(col.attendance(), orderBy("date", "desc"), limit(clampPageSize(pageSize)));
   const q = lastDoc ? query(baseQuery, startAfter(lastDoc)) : baseQuery;
   const snap = await getDocs(q);
   const items = snap.docs.map((d) => ({ ...(d.data() as AttendanceEntry), id: d.id }));
   const last = snap.docs[snap.docs.length - 1] ?? null;
-  const hasMore = snap.docs.length === pageSize && !!last;
+  const hasMore = snap.docs.length === clampPageSize(pageSize) && !!last;
   return { items, lastDoc: last, hasMore };
 }
 
@@ -718,12 +723,12 @@ export async function listMarksPaginated(
   pageSize: number,
   lastDoc?: QueryDocumentSnapshot | null
 ): Promise<{ items: Mark[]; lastDoc: QueryDocumentSnapshot | null; hasMore: boolean }> {
-  const baseQuery = query(col.marks(), orderBy("student_id"), limit(pageSize));
+  const baseQuery = query(col.marks(), orderBy("student_id"), limit(clampPageSize(pageSize)));
   const q = lastDoc ? query(baseQuery, startAfter(lastDoc)) : baseQuery;
   const snap = await getDocs(q);
   const items = snap.docs.map((d) => ({ ...(d.data() as Mark), id: d.id }));
   const last = snap.docs[snap.docs.length - 1] ?? null;
-  const hasMore = snap.docs.length === pageSize && !!last;
+  const hasMore = snap.docs.length === clampPageSize(pageSize) && !!last;
   return { items, lastDoc: last, hasMore };
 }
 
@@ -732,12 +737,12 @@ export async function listStaffPaginated(
   pageSize: number,
   lastDoc?: QueryDocumentSnapshot | null
 ): Promise<{ items: Staff[]; lastDoc: QueryDocumentSnapshot | null; hasMore: boolean }> {
-  const baseQuery = query(col.staff(), orderBy("name"), limit(pageSize));
+  const baseQuery = query(col.staff(), orderBy("name"), limit(clampPageSize(pageSize)));
   const q = lastDoc ? query(baseQuery, startAfter(lastDoc)) : baseQuery;
   const snap = await getDocs(q);
   const items = snap.docs.map((d) => ({ ...(d.data() as Staff), id: d.id }));
   const last = snap.docs[snap.docs.length - 1] ?? null;
-  const hasMore = snap.docs.length === pageSize && !!last;
+  const hasMore = snap.docs.length === clampPageSize(pageSize) && !!last;
   return { items, lastDoc: last, hasMore };
 }
 
@@ -746,12 +751,12 @@ export async function listBooksPaginated(
   pageSize: number,
   lastDoc?: QueryDocumentSnapshot | null
 ): Promise<{ items: Book[]; lastDoc: QueryDocumentSnapshot | null; hasMore: boolean }> {
-  const baseQuery = query(col.books(), orderBy("title"), limit(pageSize));
+  const baseQuery = query(col.books(), orderBy("title"), limit(clampPageSize(pageSize)));
   const q = lastDoc ? query(baseQuery, startAfter(lastDoc)) : baseQuery;
   const snap = await getDocs(q);
   const items = snap.docs.map((d) => ({ ...(d.data() as Book), id: d.id }));
   const last = snap.docs[snap.docs.length - 1] ?? null;
-  const hasMore = snap.docs.length === pageSize && !!last;
+  const hasMore = snap.docs.length === clampPageSize(pageSize) && !!last;
   return { items, lastDoc: last, hasMore };
 }
 
@@ -760,12 +765,12 @@ export async function listLoansPaginated(
   pageSize: number,
   lastDoc?: QueryDocumentSnapshot | null
 ): Promise<{ items: Loan[]; lastDoc: QueryDocumentSnapshot | null; hasMore: boolean }> {
-  const baseQuery = query(col.loans(), orderBy("issued_date", "desc"), limit(pageSize));
+  const baseQuery = query(col.loans(), orderBy("issued_date", "desc"), limit(clampPageSize(pageSize)));
   const q = lastDoc ? query(baseQuery, startAfter(lastDoc)) : baseQuery;
   const snap = await getDocs(q);
   const items = snap.docs.map((d) => ({ ...(d.data() as Loan), id: d.id }));
   const last = snap.docs[snap.docs.length - 1] ?? null;
-  const hasMore = snap.docs.length === pageSize && !!last;
+  const hasMore = snap.docs.length === clampPageSize(pageSize) && !!last;
   return { items, lastDoc: last, hasMore };
 }
 
@@ -891,9 +896,44 @@ export async function restoreGraduate(id: string) {
 }
 
 /** Hard delete — use only for true data cleanup, not archival. */
+/**
+ * Best-effort removal of a record's Cloudinary files (photos + identity
+ * documents) via the Admin-only server delete mode, so hard deletion does
+ * not leave uploaded documents behind. Failures are swallowed: the record
+ * deletion proceeds and the audit log notes the file count attempted.
+ */
+export async function deleteRecordFiles(record: Record<string, unknown>): Promise<number> {
+  const urls = Object.entries(record)
+    .filter(([k, v]) => k.endsWith("_url") && typeof v === "string" && v)
+    .map(([, v]) => v as string)
+    .slice(0, 20);
+  const user = auth?.currentUser;
+  if (!urls.length || !user) return 0;
+  try {
+    const idToken = await user.getIdToken();
+    const res = await fetch("/api/cloudinary/sign", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ deleteUrls: urls }),
+    });
+    if (!res.ok) return 0;
+    const data = (await res.json().catch(() => ({}))) as { deleted?: number };
+    return typeof data.deleted === "number" ? data.deleted : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export async function deleteStudent(id: string) {
+  const snap = await getDoc(doc(db!, "students", id));
+  const filesDeleted = snap.exists()
+    ? await deleteRecordFiles(snap.data() as Record<string, unknown>)
+    : 0;
   await deleteDoc(doc(db!, "students", id));
-  await writeAuditLog("student_deleted", id);
+  await writeAuditLog("student_deleted", id, `files_deleted=${filesDeleted}`);
 }
 
 /** Promote a student to a new class. Records history and prevents duplicate promotion. */

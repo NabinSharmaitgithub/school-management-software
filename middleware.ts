@@ -74,6 +74,12 @@ export function middleware(req: NextRequest) {
     "Permissions-Policy",
     "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
   );
+  if (req.nextUrl.pathname.startsWith("/api/")) {
+    // API is same-origin only (Bearer auth, no CORS consumers): pin ACAO
+    // to our own origin instead of the platform default "*".
+    res.headers.set("Access-Control-Allow-Origin", req.nextUrl.origin);
+    res.headers.set("Vary", "Origin");
+  }
   if (isProd) {
     res.headers.set(
       "Strict-Transport-Security",

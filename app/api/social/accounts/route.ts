@@ -28,10 +28,14 @@ export async function GET(req: NextRequest) {
   if ("response" in auth) return auth.response;
   const db = await socialDb();
   try {
-    return jsonOk({
-      module: socialModuleStatus(),
-      accounts: await listAccountStatus(db),
-    });
+    const accounts = await listAccountStatus(db);
+    // Teachers need connected/configured status for the composer, not who
+    // connected it, the external account id, or missing env var names.
+    const visible =
+      auth.actor.role === "Admin"
+        ? accounts
+        : accounts.map(({ connectedBy, externalId, missingEnv, ...rest }) => rest);
+    return jsonOk({ module: socialModuleStatus(), accounts: visible });
   } catch (e) {
     // Store failure must not masquerade as "not connected".
     console.error("Could not load social accounts.", e);

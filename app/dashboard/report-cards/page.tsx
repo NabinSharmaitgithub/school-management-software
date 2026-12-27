@@ -297,10 +297,6 @@ csvRow([r.st.roll_number, r.st.name, ...r.cells, r.pct === null ? "" : r.total, 
         pdf.addImage(img, "JPEG", 0, -(i * pageH), imgW, imgH);
       }
 
-      console.log(
-        `Report card PDF: canvas=${canvas.width}x${canvas.height}px, ` +
-        `content height=${imgH.toFixed(1)}pt, page height=${pageH}pt, pages=${pdf.getNumberOfPages()}`
-      );
 
       pdf.save(`report-card-${safeFilenamePart(student?.name, "student")}.pdf`);
     } catch (err) {

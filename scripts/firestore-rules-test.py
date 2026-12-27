@@ -729,6 +729,17 @@ def main():
     check("data request for someone else denied", False, s, b)
     s, b = get("data_requests/dr1", teacher)
     check("teacher read parent data request denied", False, s, b)
+    s, b = get("data_requests/dr1", parent)
+    check("requester read own data request allowed", True, s, b)
+    s, b = get("data_requests/dr1", imp)
+    check("unverified email impersonator read data request denied", False, s, b)
+    seed("mark_revisions/rev3", {"mark_id": "m9", "student_id": "s2",
+         "subject_id": "sub1", "class_id": "class2",
+         "changed_by": "teacher@test.school"})
+    s, b = get("mark_revisions/rev3", teacher)
+    check("verified author read own mark revision allowed", True, s, b)
+    s, b = get("mark_revisions/rev3", imp2)
+    check("unverified email impersonator read mark revision denied", False, s, b)
     s, b = patch("data_requests/dr1", {"type": "deletion",
                  "message": "Please delete my data",
                  "requester_email": "parent@test.school",

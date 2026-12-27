@@ -638,7 +638,7 @@ export function xWeightedLength(text: string): number {
 export function isHttpUrl(v: string): boolean {
   try {
     const u = new URL(v);
-    return u.protocol === "https:" || u.protocol === "http:";
+    return u.protocol === "https:";
   } catch {
     return false;
   }
@@ -680,7 +680,7 @@ export function validateCaption(platform: PlatformId, input: CaptionInput): Capt
   if (info.mediaRequired && media.length === 0 && info.capabilities.scheduleViaQueue)
     errors.push(`${info.label} requires a photo or video — text-only posts are not possible.`);
   for (const m of media) {
-    if (!isHttpUrl(m.url)) errors.push("Media URL must be a public http(s) URL.");
+    if (!isHttpUrl(m.url)) errors.push("Media URL must be a public https URL.");
     else if (m.type === "image" && !info.capabilities.publishImage && platform !== "whatsapp")
       errors.push(`${info.label} cannot publish images through this module.`);
     else if (m.type === "video" && !info.capabilities.publishVideo && platform !== "whatsapp")
@@ -695,7 +695,7 @@ export function validateCaption(platform: PlatformId, input: CaptionInput): Capt
       warnings.push("YouTube titles are capped at 100 characters; it will be truncated.");
   }
   if (input.link?.trim() && !isHttpUrl(input.link.trim()))
-    errors.push("Link must be a valid http(s) URL.");
+    errors.push("Link must be a valid https URL.");
   if (input.link?.trim() && info.linksNotClickable)
     warnings.push(`Links are not clickable in ${info.label} captions; put the link in the bio/profile too.`);
   if (platform === "whatsapp")

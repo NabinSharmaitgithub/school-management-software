@@ -7,7 +7,7 @@ import { dispatchNotification, notifySafely } from "@/lib/notification-client";
 import type { DispatchSummary } from "@/lib/notification-client";
 import { normalizeAcademicYear, num, todayLocal } from "@/lib/utils";
 import type { LegalSettings } from "@/lib/legal";
-import { assertStudentInClass, assertStudentsInClass, clean, col, isPermissionDenied, ownAssignments, getInvoice, getLateFee, hydrate, listStudents, listSubjects, occurrence, writeFeeAuditLog, writeAuditLog } from "./data-core";
+import { assertStudentInClass, assertStudentsInClass, clean, col, isPermissionDenied, ownAssignments, getInvoice, getLateFee, hydrate, listStudents, listSubjects, occurrence, writeFeeAuditLog, writeAuditLog, deleteRecordFiles } from "./data-core";
 import type { DataRequest, Announcement, Assignment, AttendanceEntry, Book, Broadcast, BulkMarkEntry, Exam, ExamSession, FeeInvoice, FeeStructure, HostelFee, HostelRoom, LeaveRequest, Loan, Mark, MarkRevision, Payslip, Route, RouteAssignment, SchoolSettings, Staff, StaffAttendance, Student, Subject, TeacherRoles, Thread, ThreadMessage, TimetableEntry, UserRecord, UserRole, Vehicle, VehicleService } from "./data-core";
 
 export async function getInvoiceHydrated(id: string): Promise<FeeInvoice | null> {
@@ -583,6 +583,8 @@ export async function updateStaff(id: string, data: Partial<Staff>) {
 }
 
 export async function deleteStaff(id: string) {
+  const snap = await getDoc(doc(db!, "staff", id));
+  if (snap.exists()) await deleteRecordFiles(snap.data() as Record<string, unknown>);
   const batch = writeBatch(db!);
   batch.delete(doc(db!, "staff", id));
   batch.delete(doc(db!, "staff_payroll", id));

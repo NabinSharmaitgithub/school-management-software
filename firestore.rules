@@ -1203,7 +1203,7 @@ service cloud.firestore {
       // Scoped like marks: admin, the subject/class teacher, or the author.
       // Legacy revisions without class_id are admin/author only.
       allow read: if isAdmin()
-        || resource.data.get('changed_by', '').lower() == tokenEmail().lower()
+        || (emailVerified() && resource.data.get('changed_by', '').lower() == tokenEmail().lower())
         || teachesSubject(resource.data.get('class_id', ''),
                           resource.data.get('subject_id', ''));
       allow create: if isStaffRole() && saneDoc(request.resource.data)
@@ -1263,8 +1263,10 @@ service cloud.firestore {
     // never deletes anything by itself.
     match /data_requests/{requestId} {
       allow read: if isAdmin()
-        || resource.data.get('requester_email', '').lower()
-             == tokenEmail().lower();
+        || resource.data.get('requester_uid', '') == uid()
+        || (emailVerified()
+            && resource.data.get('requester_email', '').lower()
+               == tokenEmail().lower());
       allow create: if provisioned() && saneDoc(request.resource.data)
         && request.resource.data.keys().hasOnly(
              ['type', 'message', 'requester_email', 'requester_uid',

@@ -61,8 +61,15 @@ export function NotificationBell({
 
   useEffect(() => {
     load();
-    const timer = setInterval(load, 120_000);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => {
+      if (!document.hidden) load();
+    }, 120_000);
+    const onVisible = () => { if (!document.hidden) load(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [load]);
 
   useEffect(() => {
