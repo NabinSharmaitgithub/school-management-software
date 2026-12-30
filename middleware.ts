@@ -70,6 +70,10 @@ export function middleware(req: NextRequest) {
   res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   // allow-popups keeps the Google sign-in popup able to talk back.
   res.headers.set("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+  // Responses (pages + API JSON) are not meant to be embedded/fetched
+  // cross-origin; CORP same-origin blocks no-cors cross-site reads.
+  res.headers.set("Cross-Origin-Resource-Policy", "same-origin");
+  res.headers.set("X-Permitted-Cross-Domain-Policies", "none");
   res.headers.set(
     "Permissions-Policy",
     "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
